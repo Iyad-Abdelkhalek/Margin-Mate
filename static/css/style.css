@@ -73,12 +73,11 @@ select option { background: var(--s2); }
   align-items: center;
   gap: 10px;
 }
-.brand-icon {
-  width: 30px; height: 30px;
-  background: linear-gradient(135deg, var(--indigo), var(--indigo2));
+.brand-logo {
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 15px;
+  object-fit: cover;
 }
 .brand-name {
   font-family: 'Playfair Display', serif;
