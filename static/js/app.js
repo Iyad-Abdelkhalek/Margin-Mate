@@ -189,7 +189,7 @@ const App = (() => {
     if (name === "preorders") { loadPreorders(); }
     if (name === "expenses")  { loadExpenses(); }
     if (name === "summary")   { loadSummary(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
   }

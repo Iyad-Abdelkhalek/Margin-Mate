@@ -235,6 +235,38 @@
       <div class="settings-grid">
 
         <div class="card">
+          <h3 class="card-title">Appearance</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Pick a theme. Your choice is saved on this device.</p>
+          <div class="theme-swatches">
+            <button class="theme-swatch" data-theme="money-ink" onclick="App.setTheme('money-ink')">
+              <span class="theme-swatch-pv" style="background:#f6f2e8">
+                <span class="tsd" style="background:#14301f"></span>
+                <span class="tsd" style="background:#1f7a4d"></span>
+                <span class="tsd" style="background:#e7b53c"></span>
+              </span>
+              <span class="theme-swatch-name">Money &amp; Ink</span>
+              <span class="theme-swatch-tag">Default</span>
+            </button>
+            <button class="theme-swatch" data-theme="daylight" onclick="App.setTheme('daylight')">
+              <span class="theme-swatch-pv" style="background:#f5f6f9">
+                <span class="tsd" style="background:#ffffff;border:1px solid #e3e6ec"></span>
+                <span class="tsd" style="background:#0e9f6e"></span>
+                <span class="tsd" style="background:#11151c"></span>
+              </span>
+              <span class="theme-swatch-name">Daylight</span>
+            </button>
+            <button class="theme-swatch" data-theme="midnight" onclick="App.setTheme('midnight')">
+              <span class="theme-swatch-pv" style="background:#0a0d14">
+                <span class="tsd" style="background:#070a10"></span>
+                <span class="tsd" style="background:#34e39a"></span>
+                <span class="tsd" style="background:#e7ecf5"></span>
+              </span>
+              <span class="theme-swatch-name">Midnight</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
           <h3 class="card-title">Email Accounts</h3>
           <div id="imap-accounts-list"></div>
           <button class="btn btn-ghost btn-sm" onclick="App.addImapAccount()" style="margin-top:12px">+ Add Account</button>

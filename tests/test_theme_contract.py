@@ -68,3 +68,9 @@ def test_no_fouc_boot_script_present():
 def test_fraunces_font_imported():
     css = pathlib.Path("static/css/style.css").read_text(encoding="utf-8")
     assert "Fraunces" in css, "Fraunces serif must be imported for Money&Ink headings"
+
+
+def test_appearance_picker_present():
+    for theme in ("money-ink", "daylight", "midnight"):
+        assert f"App.setTheme('{theme}')" in HTML, f"missing theme swatch for {theme}"
+    assert "theme-swatch" in HTML, "theme swatches must use .theme-swatch class"

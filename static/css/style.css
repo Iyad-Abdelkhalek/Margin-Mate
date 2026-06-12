@@ -385,6 +385,29 @@ input, select, textarea { font-family: var(--font); }
   font-family: var(--font-display);
 }
 .modal-head h2 { font-family: var(--font-display); }
+
+/* ── Appearance theme picker ───────────────────────────────────────── */
+.theme-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.theme-swatch {
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+  padding: 10px; border-radius: var(--radius); cursor: pointer;
+  background: var(--bg-input); border: 1.5px solid var(--b1);
+  transition: border-color var(--transition), transform var(--transition), box-shadow var(--transition);
+}
+.theme-swatch:hover { transform: translateY(-2px); border-color: var(--b3); }
+.theme-swatch.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.theme-swatch-pv {
+  width: 100%; height: 46px; border-radius: var(--radius-sm);
+  display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.05);
+}
+.theme-swatch-pv .tsd { width: 14px; height: 14px; border-radius: 50%; }
+.theme-swatch-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.theme-swatch-tag {
+  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--accent); background: var(--accent-dim); padding: 1px 6px; border-radius: 999px;
+}
+@media (max-width: 560px) { .theme-swatches { grid-template-columns: 1fr; } }
 .page-head-right {
   display: flex;
   align-items: center;
