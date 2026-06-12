@@ -54,3 +54,17 @@ def test_core_tokens_present():
     required = {"--bg", "--bg-card", "--text", "--accent", "--border", "--font-display"}
     base = _tokens(THEME_SELECTORS["money-ink"])
     assert required <= base, f"core tokens missing from money-ink: {sorted(required - base)}"
+
+
+def test_no_fouc_boot_script_present():
+    # Must set data-theme from localStorage BEFORE the stylesheet, defaulting to money-ink.
+    assert "localStorage.getItem('mm-theme')" in HTML or \
+           'localStorage.getItem("mm-theme")' in HTML, "boot script must read mm-theme"
+    assert "setAttribute('data-theme'" in HTML or \
+           'setAttribute("data-theme"' in HTML, "boot script must set data-theme"
+    assert "money-ink" in HTML, "boot script must default to money-ink"
+
+
+def test_fraunces_font_imported():
+    css = pathlib.Path("static/css/style.css").read_text(encoding="utf-8")
+    assert "Fraunces" in css, "Fraunces serif must be imported for Money&Ink headings"
