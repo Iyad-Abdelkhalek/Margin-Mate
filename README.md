@@ -1,6 +1,8 @@
-# Email Order Tracker
+# Margin Mate
 
-A local dashboard that connects to your Gmail via IMAP, automatically detects order emails from major Australian retailers, and tracks them from confirmation through to delivery.
+The profit & inventory tracker for online resellers — *every sale, every cent, every margin.*
+
+A local dashboard that connects to your inbox via IMAP, auto-detects order emails, tracks inventory with FIFO costing, and shows your true margins after fees, postage, and cost of goods — from sourcing through to tax time. Your data stays on your machine. Pick from three built-in themes (Money & Ink, Daylight, Midnight) in Settings → Appearance.
 
 ## Features
 
