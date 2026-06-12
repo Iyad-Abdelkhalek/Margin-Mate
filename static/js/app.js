@@ -5,11 +5,13 @@ const App = (() => {
   // ── State ──────────────────────────────────────────────────────
   let _orders     = [];
   let _inventory  = [];
+  let _preorders  = [];
   let _config     = {};
   let _statusPoll = null;
   let _expanded   = null;        // currently expanded order id
   let _filterStatus   = "all";
   let _filterMerchant = "all";
+  let _selectedOrders = new Set();
   let _invSubtab  = "inventory";
 
   // ── API ────────────────────────────────────────────────────────
@@ -50,7 +52,70 @@ const App = (() => {
 
   const esc = s => String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 
-  const MERCHANT_EMOJI = { Amazon:"📦", Target:"🛒", Kmart:"🛍️", Shopify:"🏪", BigW:"🏬" };
+  // ── Theme manager ──────────────────────────────────────────────
+  const THEMES = ["money-ink", "daylight", "midnight"];
+  function getTheme() {
+    try { return localStorage.getItem("mm-theme") || "money-ink"; }
+    catch (e) { return "money-ink"; }
+  }
+  function setTheme(name) {
+    if (!THEMES.includes(name)) name = "money-ink";
+    document.documentElement.setAttribute("data-theme", name);
+    try { localStorage.setItem("mm-theme", name); } catch (e) {}
+    _syncThemePicker(name);
+  }
+  function _syncThemePicker(name) {
+    document.querySelectorAll(".theme-swatch").forEach(el =>
+      el.classList.toggle("selected", el.dataset.theme === name));
+  }
+
+  // ── eBay AU fee engine (shared by fee calculator, sale modal, research) ──────
+  let _ebaySelling = { selling_plan: "pro", below_standard: false, abn_exempt: false };
+
+  async function loadEbaySelling() {
+    try {
+      const cfg = await api.get("/api/config");
+      const e = cfg.ebay || {};
+      _ebaySelling = {
+        selling_plan:   e.selling_plan   || "pro",
+        below_standard: !!e.below_standard,
+        abn_exempt:     !!e.abn_exempt,
+      };
+    } catch(_) {}
+    return _ebaySelling;
+  }
+
+  function calcEbayFees({ salePrice = 0, postage = 0, plan, belowStandard, intl, abnExempt }) {
+    plan          = plan          ?? _ebaySelling.selling_plan;
+    belowStandard = belowStandard ?? _ebaySelling.below_standard;
+    abnExempt     = abnExempt     ?? _ebaySelling.abn_exempt;
+    intl          = !!intl;
+
+    const total = (parseFloat(salePrice) || 0) + (parseFloat(postage) || 0);
+
+    let fvf1 = 0, fvf2 = 0, fvf = 0, fvfCapped = false;
+    if (plan === "pro" && total > 0) {
+      fvf1 = Math.min(total, 4000) * 0.134;
+      fvf2 = Math.max(0, total - 4000) * 0.024;
+      fvf  = fvf1 + fvf2;
+      if (fvf > 440) { fvf = 440; fvfCapped = true; }
+    }
+    const penalty = belowStandard ? total * 0.055 : 0;
+    const intlFee = intl          ? total * 0.03  : 0;
+    const gst     = abnExempt ? 0 : (fvf + penalty + intlFee) * 0.10;
+    const totalFees = fvf + penalty + intlFee + gst;
+    const takeHome  = total - totalFees;
+    return {
+      total, plan, belowStandard, intl, abnExempt,
+      fvf1, fvf2, fvf, fvfCapped, penalty, intlFee, gst,
+      totalFees, takeHome,
+    };
+  }
+
+  const planLabel = p => (p === "free" ? "Free Selling" : "Pro Plan");
+
+  const MERCHANT_EMOJI  = { Amazon:"📦", Target:"🛒", Kmart:"🛍️", Shopify:"🏪", BigW:"🏬", eBay:"🏷️" };
+  const MERCHANT_ABBREV = { Amazon:"AMZ", Target:"TGT", Kmart:"KMT", Shopify:"SHF", BigW:"BGW", eBay:"EBY" };
 
   function badge(status) {
     const labels = { confirmed:"Confirmed", shipped:"Shipped", delivered:"Delivered", cancelled:"Cancelled", refunded:"Refunded" };
@@ -71,6 +136,19 @@ const App = (() => {
       if (_timers.has(fn)) clearTimeout(_timers.get(fn));
       _timers.set(fn, setTimeout(() => { fn(...args); _timers.delete(fn); }, ms));
     };
+  }
+
+  // ── Empty state ────────────────────────────────────────────────
+  function emptyState(icon, title, msg, cta) {
+    const btn = cta
+      ? `<button class="btn btn-primary btn-sm" onclick="${cta.onclick}">${esc(cta.label)}</button>`
+      : "";
+    return `<div class="empty-state">
+      <div class="empty-state-icon">${icon}</div>
+      ${title ? `<div class="empty-state-title">${esc(title)}</div>` : ""}
+      <p>${esc(msg)}</p>
+      ${btn}
+    </div>`;
   }
 
   // ── Toast ──────────────────────────────────────────────────────
@@ -99,13 +177,21 @@ const App = (() => {
   // ── Tab switching ──────────────────────────────────────────────
   function switchTab(name) {
     document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
-    document.querySelectorAll(".tab-pill").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".mtab").forEach(b => b.classList.remove("active"));
     document.getElementById(`tab-${name}`).classList.add("active");
-    document.querySelector(`[data-tab="${name}"]`).classList.add("active");
+    document.querySelector(`.nav-item[data-tab="${name}"]`)?.classList.add("active");
+    document.querySelector(`.mtab[data-tab="${name}"]`)?.classList.add("active");
+    document.querySelector(".app-content")?.scrollTo(0, 0);
     if (name === "orders")    { loadStats(); loadOrders(); }
-    if (name === "inventory") { loadStats(); loadInventory(); loadSalesData(); }
+    if (name === "inventory") { loadStats(); loadInventory(); }
     if (name === "sales")     { loadStats(); loadSalesTab(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); }
+    if (name === "preorders") { loadPreorders(); }
+    if (name === "expenses")  { loadExpenses(); }
+    if (name === "summary")   { loadSummary(); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); }
+    if (name === "feecalc")   { _initFeeCalc(); }
+    // utilities tab shows kmart checker directly — no index needed
   }
 
   // ── Stats ──────────────────────────────────────────────────────
@@ -121,55 +207,56 @@ const App = (() => {
 
       // Order stats cards
       document.getElementById("order-stats").innerHTML = [
-        { label:"Total Orders",   value:s.orders_total,     icon:"📋", cls:"" },
-        { label:"Confirmed",      value:s.orders_confirmed, icon:"⏳", cls:"indigo" },
-        { label:"Shipped",        value:s.orders_shipped,   icon:"🚚", cls:"" },
-        { label:"Delivered",      value:s.orders_delivered, icon:"✅", cls:"green" },
-        { label:"Cancelled",      value:s.orders_cancelled, icon:"✕",  cls:"red" },
+        { label:"Total Orders",   value:s.orders_total,     icon:"≡",  cls:"",       accentCls:"stat-card--total"   },
+        { label:"Confirmed",      value:s.orders_confirmed, icon:"○",  cls:"",       accentCls:"stat-card--confirm" },
+        { label:"Shipped",        value:s.orders_shipped,   icon:"◎",  cls:"yellow", accentCls:"stat-card--ship"    },
+        { label:"Delivered",      value:s.orders_delivered, icon:"●",  cls:"green",  accentCls:"stat-card--deliver" },
+        { label:"Cancelled",      value:s.orders_cancelled, icon:"✕",  cls:"red",    accentCls:"stat-card--cancel"  },
       ].map((c,i) => statCard(c, i)).join("");
+      _renderOrderValueStat();
 
-      // Inventory stats
+      // Inventory stats — Stock Value is hero
       document.getElementById("inv-stats").innerHTML = [
-        { label:"Inventory Items",  value:s.inventory_items,           icon:"📦",  cls:"" },
-        { label:"Inventory Value",  value:fmtAUD(s.inventory_value),   icon:"💸",  cls:"yellow" },
-        { label:"Total Revenue",    value:fmtAUD(s.revenue),           icon:"💰",  cls:"green" },
-        { label:"Total Profit",     value:fmtAUD(s.profit),            icon: s.profit>=0?"📈":"📉", cls: s.profit>=0?"green":"red" },
-        { label:"Margin",           value:s.margin_pct.toFixed(1)+"%", icon:"🎯",  cls: s.margin_pct>=0?"green":"red" },
+        { label:"Products",    value:s.inventory_items,         icon:"◫", cls:"",       accentCls:"stat-card--total" },
+        { label:"Stock Value", value:fmtAUD(s.inventory_value), icon:"◈", cls:"yellow", accentCls:"stat-card--inv stat-card--glow" },
       ].map((c,i) => statCard(c, i)).join("");
 
-      // Sales stats
+      // Sales stats — Net Profit is hero
       document.getElementById("sales-stats").innerHTML = [
-        { label:"Revenue",  value:fmtAUD(s.revenue), icon:"💰", cls:"green" },
-        { label:"Cost",     value:fmtAUD(s.cost),    icon:"💸", cls:"yellow" },
-        { label:"Profit",   value:fmtAUD(s.profit),  icon: s.profit>=0?"📈":"📉", cls: s.profit>=0?"green":"red" },
-        { label:"Margin",   value:s.margin_pct.toFixed(1)+"%", icon:"🎯", cls: s.margin_pct>=0?"green":"red" },
+        { label:"Revenue",  value:fmtAUD(s.revenue), icon:"↑",  cls:"green",                            accentCls:"stat-card--revenue" },
+        { label:"Cost",     value:fmtAUD(s.cost),    icon:"↓",  cls:"yellow",                           accentCls:"stat-card--inv"     },
+        { label:"Net Profit", value:fmtAUD(s.profit), icon: s.profit>=0?"↗":"↘", cls: s.profit>=0?"green":"red", accentCls:"stat-card--profit stat-card--glow" },
+        { label:"Margin",   value:s.margin_pct.toFixed(1)+"%", icon:"%", cls: s.margin_pct>=0?"green":"red", accentCls:"stat-card--margin" },
       ].map((c,i) => statCard(c, i)).join("");
 
     } catch(e) { console.error(e); }
   }
 
-  function statCard({label, value, icon, cls}, i) {
-    return `<div class="stat-card" style="animation-delay:${i*0.07}s">
+  function statCard({label, value, icon, cls, accentCls}, i) {
+    return `<div class="stat-card ${accentCls||""}" style="animation-delay:${i*0.06}s">
       <div class="stat-card-top">
         <p class="stat-label">${label}</p>
-        <span class="stat-icon">${icon}</span>
+        ${icon ? `<span class="stat-icon">${icon}</span>` : ""}
       </div>
-      <p class="stat-value ${cls}">${value}</p>
+      <p class="stat-value ${cls||""}">${value}</p>
     </div>`;
   }
 
-  // ── Sidebar filters ────────────────────────────────────────────
+  // ── Order filters ──────────────────────────────────────────────
   function setSidebarFilter(val, btn) {
     _filterStatus = val;
-    document.querySelectorAll(".sidebar-btn[data-filter]").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
+    document.querySelectorAll(".filter-pill[data-filter]").forEach(b => b.classList.remove("active"));
+    btn?.classList.add("active");
     loadOrders();
   }
 
   function setSidebarMerchant(val, btn) {
     _filterMerchant = val;
-    document.querySelectorAll(".sidebar-btn[data-merchant]").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
+    loadOrders();
+  }
+
+  function _merchantSelectChange() {
+    _filterMerchant = document.getElementById("merchant-filter-select")?.value || "all";
     loadOrders();
   }
 
@@ -194,10 +281,31 @@ const App = (() => {
     const el = document.getElementById("orders-list");
     if (!el) return;
     if (!_orders.length) {
-      el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📭</div><p>No orders found.</p></div>`;
-      return;
+      el.innerHTML = emptyState("📭", "No orders yet", "Orders from your connected emails and eBay will appear here. Add one manually to get started.", { label: "+ Add Order", onclick: "App.openOrderModal()" });
+    } else {
+      el.innerHTML = `<div class="orders-list">${_orders.map((o,i) => renderOrder(o,i)).join("")}</div>`;
     }
-    el.innerHTML = `<div class="orders-list">${_orders.map((o,i) => renderOrder(o,i)).join("")}</div>`;
+    _renderOrderValueStat();
+  }
+
+  function _renderOrderValueStat() {
+    const row = document.getElementById("order-stats");
+    if (!row) return;
+    const total = _orders.reduce((s, o) => s + (parseFloat(o.amount) || 0), 0);
+    const label = _filterStatus === "all" ? "View Total" : `${_filterStatus.charAt(0).toUpperCase() + _filterStatus.slice(1)} Total`;
+    let card = document.getElementById("order-value-stat");
+    if (!card) {
+      card = document.createElement("div");
+      card.id = "order-value-stat";
+      card.className = "stat-card";
+      row.appendChild(card);
+    }
+    card.innerHTML = `
+      <div class="stat-card-top">
+        <p class="stat-label">${label}</p>
+        <span class="stat-icon">💵</span>
+      </div>
+      <p class="stat-value green">${fmtAUD(total)}</p>`;
   }
 
   function renderOrderExpanded(o) {
@@ -206,6 +314,7 @@ const App = (() => {
         { label:"Order #",    value: o.order_number || "—", mono:true },
         { label:"Order Date", value: fmtDate(o.order_date), mono:true },
         { label:"Merchant",   value: o.merchant || "—" },
+        { label:"Quantity",   value: o.quantity ?? 1 },
         { label:"Amount",     value: fmtAUD(o.amount) },
         { label:"Tracking",   value: "__tracking__" },
         { label:"Carrier",    value: o.carrier || "—" },
@@ -217,26 +326,36 @@ const App = (() => {
     </div>`;
   }
 
+  const MERCHANT_TAG_CLS = { Amazon:"m-amz", eBay:"m-eby", Target:"m-tgt", Kmart:"m-kmt", Shopify:"m-shf", BigW:"m-bgw" };
+
   function renderOrder(o, i) {
-    const emoji = MERCHANT_EMOJI[o.merchant] || "🛍️";
-    const title = o.item_description || o.email_subject || "Order";
-    return `<div class="order-card" data-order-id="${o.id}" style="animation-delay:${i*0.04}s" onclick="App.toggleOrder(${o.id})">
+    const title     = o.item_description || o.email_subject || "Untitled Order";
+    const checked   = _selectedOrders.has(o.id) ? "checked" : "";
+    const abbrev    = MERCHANT_ABBREV[o.merchant] || (o.merchant||"?").slice(0,3).toUpperCase();
+    const tagCls    = MERCHANT_TAG_CLS[o.merchant] || "m-def";
+    return `<div class="order-card" data-order-id="${o.id}" style="animation-delay:${i*0.03}s" onclick="App.toggleOrder(${o.id})">
       <div class="order-card-main">
-        <div class="order-icon">${emoji}</div>
+        <div onclick="event.stopPropagation()" style="display:flex;align-items:center;justify-content:center">
+          <input type="checkbox" class="order-cb" ${checked} onchange="App._onOrderSelect(${o.id},this.checked)" />
+        </div>
+        <div style="display:flex;align-items:center;justify-content:center">
+          <span class="order-merchant-tag ${tagCls}">${abbrev}</span>
+        </div>
         <div class="order-info">
           <div class="order-title" title="${esc(title)}">${esc(title)}</div>
           <div class="order-meta">
-            <span class="order-store">${esc(o.merchant)}</span>
-            ${o.order_number ? `<span class="order-meta-sep">·</span><span class="order-num">${esc(o.order_number)}</span>` : ""}
-            ${o.order_date   ? `<span class="order-meta-sep">·</span><span class="order-date-m">${fmtDate(o.order_date)}</span>` : ""}
+            ${o.order_number ? `<span class="order-num">${esc(o.order_number)}</span><span class="order-meta-sep">·</span>` : ""}
+            ${o.order_date   ? `<span class="order-date-m">${fmtDate(o.order_date)}</span>` : ""}
+            ${o.quantity > 1 ? `<span class="order-meta-sep">·</span><span class="order-date-m">×${o.quantity}</span>` : ""}
           </div>
         </div>
         <div class="order-right">
           ${o.amount ? `<span class="order-amount">${fmtAUD(o.amount)}</span>` : ""}
           ${badge(o.status)}
           <div class="order-actions" onclick="event.stopPropagation()">
-            <button class="btn-icon" title="Edit"   onclick="App.openOrderModal(${o.id})">✏</button>
-            <button class="btn-icon" title="Delete" onclick="App.deleteOrder(${o.id})">🗑</button>
+            <button class="btn-icon" title="Duplicate" onclick="App.duplicateOrder(${o.id})">⧉</button>
+            <button class="btn-icon" title="Edit"      onclick="App.openOrderModal(${o.id})">✏</button>
+            <button class="btn-icon" title="Delete"    onclick="App.deleteOrder(${o.id})">🗑</button>
           </div>
         </div>
       </div>
@@ -286,10 +405,12 @@ const App = (() => {
         <div class="form-row">
           <div class="form-group">
             <label class="label">Merchant</label>
-            <select id="o-merchant" class="select input-full" required>
-              <option value="">Select…</option>
-              ${merchants.map(m => `<option ${o.merchant===m?"selected":""} value="${m}">${m}</option>`).join("")}
-            </select>
+            <input id="o-merchant" class="input input-full" list="merchant-list"
+              required placeholder="e.g. Amazon, Nike, eBay…"
+              value="${esc(o.merchant)}" />
+            <datalist id="merchant-list">
+              ${merchants.map(m => `<option value="${m}">`).join("")}
+            </datalist>
           </div>
           <div class="form-group">
             <label class="label">Status</label>
@@ -312,9 +433,13 @@ const App = (() => {
             <input id="o-amount" class="input input-full" type="number" step="0.01" value="${o.amount??""}" placeholder="0.00" />
           </div>
           <div class="form-group">
-            <label class="label">Order Date</label>
-            <input id="o-date" class="input input-full" type="date" value="${(o.order_date||"").slice(0,10)}" />
+            <label class="label">Quantity</label>
+            <input id="o-qty" class="input input-full" type="number" min="1" value="${o.quantity??1}" placeholder="1" />
           </div>
+        </div>
+        <div class="form-group">
+          <label class="label">Order Date</label>
+          <input id="o-date" class="input input-full" type="date" value="${(o.order_date||"").slice(0,10)}" />
         </div>
         <div id="tracking-fields" style="display:none">
           <div class="form-group">
@@ -358,6 +483,7 @@ const App = (() => {
           status,
           item_description: document.getElementById("o-desc").value,
           amount:           parseFloat(document.getElementById("o-amount").value) || null,
+          quantity:         parseInt(document.getElementById("o-qty").value) || 1,
           order_date:       document.getElementById("o-date").value,
           tracking_number:  document.getElementById("o-tracking").value || null,
           carrier:          document.getElementById("o-carrier").value  || null,
@@ -386,69 +512,159 @@ const App = (() => {
     if (!confirm("Delete this order?")) return;
     try {
       await api.del(`/api/orders/${id}`);
+      _selectedOrders.delete(id);
+      _updateBulkBar();
       toast("Deleted", "info");
       loadOrders(); loadStats();
     } catch(e) { toast(e.message, "error"); }
   }
 
-  // ── Inventory ──────────────────────────────────────────────────
-  function switchInvSubtab(tab) {
-    _invSubtab = tab;
-    document.getElementById("inv-subtab-inventory").classList.toggle("active", tab === "inventory");
-    document.getElementById("inv-subtab-sales").classList.toggle("active",     tab === "sales");
-    document.getElementById("inventory-list").style.display = tab === "inventory" ? "" : "none";
-    document.getElementById("inv-sales-wrap").style.display = tab === "sales"     ? "" : "none";
+  function _onOrderSelect(id, checked) {
+    if (checked) _selectedOrders.add(id); else _selectedOrders.delete(id);
+    _updateBulkBar();
+  }
 
+  function _updateBulkBar() {
+    const bar   = document.getElementById("bulk-actions");
+    const label = document.getElementById("selected-count-label");
+    const n = _selectedOrders.size;
+    if (bar) bar.style.display = n > 0 ? "flex" : "none";
+    if (label) label.textContent = `${n} selected`;
+  }
+
+  function clearOrderSelection() {
+    _selectedOrders.clear();
+    _updateBulkBar();
+    document.querySelectorAll(".order-cb").forEach(cb => cb.checked = false);
+  }
+
+  async function deleteSelectedOrders() {
+    const n = _selectedOrders.size;
+    if (!n) return;
+    if (!confirm(`Delete ${n} order${n > 1 ? "s" : ""}? This cannot be undone.`)) return;
+    try {
+      await api.post("/api/orders/bulk-delete", { ids: [..._selectedOrders] });
+      _selectedOrders.clear();
+      _updateBulkBar();
+      toast(`${n} order${n > 1 ? "s" : ""} deleted`, "info");
+      loadOrders(); loadStats();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function bulkUpdateOrderStatus() {
+    const status = document.getElementById("bulk-status-select")?.value;
+    if (!status) { toast("Select a status first", "error"); return; }
+    const n = _selectedOrders.size;
+    if (!n) return;
+    try {
+      await api.post("/api/orders/bulk-update", { ids: [..._selectedOrders], status });
+      _selectedOrders.clear();
+      _updateBulkBar();
+      document.getElementById("bulk-status-select").value = "";
+      toast(`${n} order${n > 1 ? "s" : ""} updated to "${status}"`, "success");
+      loadOrders(); loadStats();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function duplicateOrder(id) {
+    try {
+      await api.post(`/api/orders/${id}/duplicate`, {});
+      toast("Order duplicated", "success");
+      loadOrders(); loadStats();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  // ── Inventory ──────────────────────────────────────────────────
+  let _invShowOutOfStock = false;
+
+  function switchInvSubtab() {
     const btn = document.getElementById("inv-action-btn");
-    btn.innerHTML = tab === "inventory"
-      ? `<button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`
-      : `<button class="btn btn-success" onclick="App.openSaleModal()">+ Record Sale</button>`;
+    if (btn) btn.innerHTML = `
+      <button class="btn btn-ghost btn-sm" id="inv-oos-toggle" onclick="App._toggleOutOfStock()">
+        ${_invShowOutOfStock ? "Hide out of stock" : "Show out of stock"}
+      </button>
+      <button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`;
+  }
+
+  function _toggleOutOfStock() {
+    _invShowOutOfStock = !_invShowOutOfStock;
+    _renderInventoryList();
+    const btn = document.getElementById("inv-oos-toggle");
+    if (btn) btn.textContent = _invShowOutOfStock ? "Hide out of stock" : "Show out of stock";
+  }
+
+  function _renderInventoryList() {
+    const el = document.getElementById("inventory-list");
+    if (!el) return;
+    const visible = _invShowOutOfStock ? _inventory : _inventory.filter(i => i.quantity > 0);
+    const outOfStockCount = _inventory.filter(i => i.quantity <= 0).length;
+
+    if (!_inventory.length) {
+      el.innerHTML = emptyState("📦", "No inventory yet", "Items are added automatically when orders are marked delivered, or add one manually.", { label: "+ Add Item", onclick: "App.openInventoryModal()" });
+      return;
+    }
+    if (!visible.length) {
+      el.innerHTML = emptyState("📦", "All out of stock", "Every tracked item is currently at zero. Toggle below to view out-of-stock items.", { label: "Show out of stock", onclick: "App._toggleOutOfStock()" });
+      return;
+    }
+
+    const oosNote = !_invShowOutOfStock && outOfStockCount > 0
+      ? `<tr><td colspan="6" style="text-align:center;padding:10px;font-size:12px;color:var(--t4)">
+           ${outOfStockCount} out-of-stock item${outOfStockCount !== 1 ? "s" : ""} hidden —
+           <button onclick="App._toggleOutOfStock()" style="background:none;border:none;color:var(--t3);font-size:12px;cursor:pointer;text-decoration:underline">show</button>
+         </td></tr>`
+      : "";
+
+    el.innerHTML = `<div class="ic-grid">
+      ${visible.map(item => renderInventoryCard(item)).join("")}
+    </div>${oosNote.replace("<tr>","<div style='grid-column:1/-1'>").replace("</tr>","</div>").replace(/<td[^>]*>/g,"").replace(/<\/td>/g,"")}`;
   }
 
   async function loadInventory() {
     _inventory = await api.get("/api/inventory").catch(() => []);
-    const el = document.getElementById("inventory-list");
-    if (!_inventory.length) {
-      el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📦</div><p>No inventory items yet.</p></div>`;
-      return;
-    }
-    el.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px">
-      ${_inventory.map((item, i) => renderInventoryCard(item, i)).join("")}
-    </div>`;
-
-    // update subtab button
-    switchInvSubtab(_invSubtab);
+    _renderInventoryList();
+    switchInvSubtab();
   }
 
-  function renderInventoryCard(item, i) {
+  const SOURCE_BADGE_CLS = { Amazon:"ic-badge-amz", eBay:"ic-badge-eby", Target:"ic-badge-tgt", Kmart:"ic-badge-kmt", Shopify:"ic-badge-shf", BigW:"ic-badge-bgw" };
+
+  function renderInventoryCard(item) {
     const qty = item.quantity || 0;
-    const qtyColor = qty === 0 ? "var(--red)" : qty < 5 ? "var(--yellow)" : "var(--green)";
-    const margin = item.sale_price > 0
-      ? ((item.sale_price - item.cost_price) / item.sale_price * 100).toFixed(1) + "%"
-      : "—";
-    return `<div class="item-card" style="animation-delay:${i*0.04}s">
-      <div class="item-card-main">
-        <div class="item-icon">📦</div>
-        <div class="item-info">
-          <div class="item-name">${esc(item.product_name)}</div>
-          <div class="item-sub">
-            ${item.sku ? esc(item.sku) + " · " : ""}
-            ${item.category ? esc(item.category) + " · " : ""}
-            Margin: ${margin}
-          </div>
+    const qtyValCls = qty === 0 ? "red" : qty <= 3 ? "yellow" : "green";
+    const statusBadge = qty === 0
+      ? `<span class="inv-status-outstock">Out of Stock</span>`
+      : qty <= 3
+        ? `<span class="inv-status-low">Low Stock</span>`
+        : `<span class="inv-status-instock">In Stock</span>`;
+    const srcCls = SOURCE_BADGE_CLS[item.retailer] || "ic-badge-src";
+    const srcBadge = item.retailer
+      ? `<span class="ic-badge ${srcCls}">${esc(item.retailer)}</span>`
+      : "";
+    return `<div class="ic">
+      <div class="ic-head">
+        <div class="ic-head-left">${srcBadge}</div>
+        ${statusBadge}
+      </div>
+      <p class="ic-title">${esc(item.product_name)}</p>
+      <div class="ic-stats">
+        <div class="ic-stat">
+          <span class="ic-stat-label">Cost</span>
+          <span class="ic-stat-value">${fmtAUD(item.cost_price)}</span>
         </div>
-        <div class="item-right">
-          <div class="item-price-block">
-            <div class="item-price">${fmtAUD(item.cost_price)} <span style="color:var(--t3);font-weight:400;font-size:12px">cost</span></div>
-            <div class="item-price-sub">${fmtAUD(item.sale_price)} sale · <span style="color:${qtyColor};font-weight:600">${qty} in stock</span></div>
-          </div>
-          <div class="item-actions">
-            ${qty > 0 ? `<button class="btn-sell" onclick="App.openSaleModal(${item.id})">💵 Sell</button>` : ""}
-            <button class="btn-icon" title="Edit"   onclick="App.openInventoryModal(${item.id})">✏</button>
-            <button class="btn-icon" title="Delete" onclick="App.deleteInventoryItem(${item.id})">🗑</button>
-          </div>
+        <div class="ic-stat">
+          <span class="ic-stat-label">In Stock</span>
+          <span class="ic-stat-value ${qtyValCls}">${qty}</span>
+        </div>
+        <div class="ic-actions">
+          ${qty > 0 ? `<button class="btn-sell" onclick="App.openSaleModal(${item.id})">Sell</button>` : ""}
+          <button class="btn-icon" title="Edit"   onclick="App.openInventoryModal(${item.id})">✏</button>
+          <button class="btn-icon" title="Delete" onclick="App.deleteInventoryItem(${item.id})">🗑</button>
         </div>
       </div>
+      <button class="ic-research-btn" onclick="App.openEbayResearch(${item.id})">
+        <svg width="13" height="13" viewBox="0 0 15 15" fill="none"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        eBay Research
+      </button>
     </div>`;
   }
 
@@ -486,12 +702,12 @@ const App = (() => {
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label class="label">SKU</label>
-            <input id="i-sku" class="input input-full" placeholder="e.g. NK-AM-42" value="${esc(item.sku)}" />
+            <label class="label">Retailer</label>
+            <input id="i-retailer" class="input input-full" placeholder="e.g. Nike, Amazon" value="${esc(item.retailer)}" />
           </div>
           <div class="form-group">
-            <label class="label">Category</label>
-            <input id="i-cat" class="input input-full" placeholder="e.g. Footwear" value="${esc(item.category)}" />
+            <label class="label">Order Number</label>
+            <input id="i-ordernum" class="input input-full" placeholder="e.g. ORD-12345" value="${esc(item.order_number)}" />
           </div>
         </div>
         <div class="form-row">
@@ -530,8 +746,8 @@ const App = (() => {
         e.preventDefault();
         const data = {
           product_name: document.getElementById("i-name").value,
-          sku:          document.getElementById("i-sku").value  || null,
-          category:     document.getElementById("i-cat").value  || null,
+          retailer:     document.getElementById("i-retailer").value  || null,
+          order_number: document.getElementById("i-ordernum").value  || null,
           quantity:     parseInt(document.getElementById("i-qty").value)  || 0,
           cost_price:   parseFloat(document.getElementById("i-cost").value) || 0,
           sale_price:   parseFloat(document.getElementById("i-sale").value) || 0,
@@ -584,79 +800,343 @@ const App = (() => {
   }
 
   // ── Sales ──────────────────────────────────────────────────────
-  async function loadSalesData() {
-    const sales = await api.get("/api/sales").catch(() => []);
-    renderSalesList("sales-list", sales);
-  }
-
   async function loadSalesTab() {
     const sales = await api.get("/api/sales").catch(() => []);
     renderSalesList("sales-list2", sales);
+  }
+
+  const PLATFORM_BADGE_CLS = {
+    "ebay":                 "ic-badge-ebay",
+    "facebook marketplace": "ic-badge-fb",
+    "facebook":             "ic-badge-fb",
+    "discord":              "ic-badge-fb",
+    "gumtree":              "ic-badge-gumtree",
+    "amazon":               "ic-badge-amazon",
+    "depop":                "ic-badge-depop",
+    "vinted":               "ic-badge-vinted",
+    "jb hi-fi":             "ic-badge-jbhifi",
+    "jbhifi":               "ic-badge-jbhifi",
+    "in person":            "ic-badge-inperson",
+  };
+
+  function _platformBadge(platform) {
+    if (!platform) return "";
+    const cls = PLATFORM_BADGE_CLS[(platform||"").toLowerCase()] || "ic-badge-default";
+    return `<span class="ic-badge ${cls}">${esc(platform)}</span>`;
   }
 
   function renderSalesList(elId, sales) {
     const el = document.getElementById(elId);
     if (!el) return;
     if (!sales.length) {
-      el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">💵</div><p>No sales recorded yet.</p></div>`;
+      el.innerHTML = emptyState("💵", "No sales yet", "Record your first sale to start tracking profit and margins.", { label: "+ Record Sale", onclick: "App.openSaleModal()" });
       return;
     }
-    el.innerHTML = sales.map((s, i) => {
-      const profit = (s.sale_price - s.cost_price) * s.quantity_sold;
-      return `<div class="sale-row" style="animation-delay:${i*0.03}s">
-        <div style="min-width:0">
-          <div class="sale-name">${esc(s.product_name || "—")}</div>
-          ${s.quantity_sold > 1 ? `<div style="color:var(--t4);font-size:11px">×${s.quantity_sold} units</div>` : ""}
+    el.innerHTML = `<div class="ic-grid">${sales.map((s, i) => {
+      const isPresale  = s.status === "presale";
+      const revenue    = s.sale_price * s.quantity_sold;
+      const cost       = s.cost_price * s.quantity_sold;
+      const profit     = revenue - cost - (s.shipping_cost || 0);
+      const margin     = revenue > 0 ? profit / revenue : 0;
+      const borderCls  = profit < 0 ? "ic--profit-neg" : margin >= 0.15 ? "ic--profit-high" : "ic--profit-mid";
+      const profitCls  = profit >= 0 ? "green" : "red";
+      const profitStr  = `${profit >= 0 ? "+" : ""}${fmtAUD(profit)}`;
+      return `<div class="ic ${borderCls}" style="animation-delay:${i*0.03}s">
+        <div class="ic-head">
+          <div class="ic-head-left">
+            ${_platformBadge(s.platform || s.order_ref)}
+            ${isPresale ? `<span class="badge badge-presale"><span class="badge-dot"></span>Pre-sale</span>` : ""}
+          </div>
+          <span class="ic-date">${fmtDate(s.sale_date)}</span>
         </div>
-        <span class="sale-platform">${esc(s.order_ref||"—")}</span>
-        <span class="sale-num" style="color:var(--text)">${fmtAUD(s.sale_price)}</span>
-        <span class="sale-profit ${profit>=0?"profit-pos":"profit-neg"}">${profit>=0?"+":""}${fmtAUD(profit)}</span>
-        <span class="sale-num" style="color:var(--t3)">${fmtAUD(s.cost_price)}</span>
-        <span style="color:var(--t4);font-size:11px">${fmtDate(s.sale_date)}</span>
-        <div class="item-actions">
-          <button class="btn-icon" title="Delete" onclick="App.deleteSale(${s.id})">🗑</button>
+        <p class="ic-title">${esc(s.product_name || "—")}${s.quantity_sold > 1 ? ` <span style="font-size:13px;font-weight:400;color:var(--t3)">×${s.quantity_sold}</span>` : ""}</p>
+        <div class="ic-stats">
+          <div class="ic-stat">
+            <span class="ic-stat-label">Revenue</span>
+            <span class="ic-stat-value">${fmtAUD(revenue)}</span>
+          </div>
+          <div class="ic-stat">
+            <span class="ic-stat-label">Profit</span>
+            <span class="ic-profit-pill ${profitCls}">${profitStr}</span>
+          </div>
+          <div class="ic-stat">
+            <span class="ic-stat-label">Cost</span>
+            <span class="ic-stat-value muted">${fmtAUD(cost)}</span>
+          </div>
+          <div class="ic-actions">
+            ${isPresale ? `<button class="btn-fulfill" onclick="App.fulfillPresale(${s.id})">Fulfill</button>` : ""}
+            <button class="btn-icon" title="Delete" onclick="App.deleteSale(${s.id})">🗑</button>
+          </div>
         </div>
       </div>`;
-    }).join("");
+    }).join("")}</div>`;
+  }
+
+  // ── Sale modal (multi-item) ────────────────────────────────────
+  let _saleRowIds     = [];
+  let _saleNextId     = 0;
+  let _saleIsPresale  = false;
+  let _saleRowFifoCost = {};   // rowId → total FIFO cost for selected qty
+
+  function _invOptsHtml(preselectedId) {
+    const inStock = _inventory.filter(i => i.quantity > 0);
+    return [
+      `<option value="">— select item —</option>`,
+      ...inStock.map(i =>
+        `<option value="${i.id}" data-cost="${i.cost_price}" data-sale="${i.sale_price}" ${i.id===preselectedId?"selected":""}>
+          ${esc(i.product_name)} (${i.quantity} in stock)</option>`
+      ),
+    ].join("");
+  }
+
+  function _preorderOptsHtml() {
+    return [
+      `<option value="">— select pre-order —</option>`,
+      ..._preorders.filter(p => p.status === "pending").map(p =>
+        `<option value="${p.id}" data-cost="${p.unit_cost||0}" data-name="${esc(p.product_name)}">
+          ${esc(p.product_name)}${p.order_number?" · "+esc(p.order_number):""} (qty: ${p.quantity})</option>`
+      ),
+    ].join("");
+  }
+
+  function _buildSaleRow(rowId, preselectedId) {
+    const canRemove = _saleRowIds.length > 1;
+    const opts = _saleIsPresale ? _preorderOptsHtml() : _invOptsHtml(preselectedId);
+    const label = _saleIsPresale ? "Pre-order Item" : "Inventory Item";
+    return `<div class="sale-multi-row" id="smr-${rowId}">
+      <div class="sale-multi-row-top">
+        <div class="form-group" style="flex:1;min-width:0">
+          <label class="label">${label}</label>
+          <select class="select input-full smr-item" id="smr-item-${rowId}"
+            onchange="App._saleRowChange(${rowId})">${opts}</select>
+          <p class="hint smr-hint" id="smr-hint-${rowId}"></p>
+        </div>
+        ${canRemove
+          ? `<button type="button" class="btn-icon smr-remove" title="Remove" onclick="App._removeSaleRow(${rowId})">✕</button>`
+          : `<span style="width:28px"></span>`}
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Qty</label>
+          <input class="input input-full smr-qty" id="smr-qty-${rowId}" type="number" min="1" value="1"
+            oninput="App._saleRowChange(${rowId})" />
+        </div>
+        <div class="form-group">
+          <label class="label">Total Price (AUD)</label>
+          <input class="input input-full smr-price" id="smr-price-${rowId}" type="number" step="0.01"
+            placeholder="0.00" oninput="App._saleTotalProfit()" />
+        </div>
+        <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:2px">
+          <p class="hint smr-profit" id="smr-profit-${rowId}" style="white-space:nowrap"></p>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function _saveSaleRowValues() {
+    const saved = {};
+    _saleRowIds.forEach(id => {
+      saved[id] = {
+        item:  document.getElementById(`smr-item-${id}`)?.value  || "",
+        qty:   document.getElementById(`smr-qty-${id}`)?.value   || "1",
+        price: document.getElementById(`smr-price-${id}`)?.value || "",
+      };
+    });
+    return saved;
+  }
+
+  function _restoreSaleRowValues(saved) {
+    Object.entries(saved).forEach(([id, v]) => {
+      const itemEl  = document.getElementById(`smr-item-${id}`);
+      const qtyEl   = document.getElementById(`smr-qty-${id}`);
+      const priceEl = document.getElementById(`smr-price-${id}`);
+      if (itemEl)  itemEl.value  = v.item;
+      if (qtyEl)   qtyEl.value   = v.qty;
+      if (priceEl) priceEl.value = v.price;
+    });
+  }
+
+  function _renderSaleRows(preselectedId) {
+    const c = document.getElementById("s-rows");
+    if (!c) return;
+    c.innerHTML = _saleRowIds.map(id => _buildSaleRow(id, preselectedId)).join("");
+    _saleRowIds.forEach(id => _saleRowChange(id));
+  }
+
+  function _addSaleRow() {
+    const saved = _saveSaleRowValues();
+    _saleRowIds.push(_saleNextId++);
+    _renderSaleRows();
+    _restoreSaleRowValues(saved);
+    // Re-fetch FIFO cost for restored rows (their selects now have correct values)
+    Object.keys(saved).forEach(id => _saleRowChange(parseInt(id)));
+  }
+
+  function _removeSaleRow(rowId) {
+    if (_saleRowIds.length <= 1) return;
+    const saved = _saveSaleRowValues();
+    _saleRowIds = _saleRowIds.filter(id => id !== rowId);
+    delete _saleRowFifoCost[rowId];
+    _renderSaleRows();
+    _restoreSaleRowValues(saved);
+    _saleRowIds.forEach(id => _saleRowChange(id));
+  }
+
+  function _saleRowChange(rowId) {
+    const sel = document.getElementById(`smr-item-${rowId}`);
+    if (!sel) return;
+    const opt  = sel.options[sel.selectedIndex];
+    const qty  = parseInt(document.getElementById(`smr-qty-${rowId}`)?.value) || 1;
+    const hintEl = document.getElementById(`smr-hint-${rowId}`);
+
+    if (!_saleIsPresale && opt.value) {
+      const priceEl = document.getElementById(`smr-price-${rowId}`);
+      if (priceEl && !priceEl.value && opt.dataset.sale)
+        priceEl.value = (parseFloat(opt.dataset.sale) * qty).toFixed(2);
+      const stock = parseInt(opt.text.match(/\((\d+) in stock\)/)?.[1] ?? "0");
+      if (hintEl) {
+        hintEl.textContent = stock === 0 ? "⚠ Out of stock" : `${stock} in stock`;
+        hintEl.style.color = stock === 0 ? "var(--red)" : "var(--t4)";
+      }
+      // Fetch FIFO cost asynchronously
+      const invId = parseInt(opt.value);
+      delete _saleRowFifoCost[rowId];
+      api.get(`/api/inventory/${invId}/fifo-cost?qty=${qty}`)
+        .then(r => { _saleRowFifoCost[rowId] = r.total_cost; _saleTotalProfit(); })
+        .catch(() => { _saleRowFifoCost[rowId] = parseFloat(opt.dataset.cost) * qty; _saleTotalProfit(); });
+    } else {
+      delete _saleRowFifoCost[rowId];
+      if (hintEl) hintEl.textContent = "";
+    }
+    _saleTotalProfit();
+  }
+
+  function _saleTotalProfit() {
+    let totalProfit = 0, totalSale = 0, totalCost = 0;
+    let anyPrice = false;
+    const shipping = parseFloat(document.getElementById("s-shipping")?.value) || 0;
+    const perRow   = _saleRowIds.length > 0 ? shipping / _saleRowIds.length : 0;
+
+    _saleRowIds.forEach(id => {
+      const opt   = document.getElementById(`smr-item-${id}`)?.options[document.getElementById(`smr-item-${id}`)?.selectedIndex];
+      const price = parseFloat(document.getElementById(`smr-price-${id}`)?.value) || 0;
+      const qty   = parseInt(document.getElementById(`smr-qty-${id}`)?.value) || 1;
+      // Use FIFO cost if available, fall back to avg cost from option data
+      const rowCost = _saleRowFifoCost[id] !== undefined
+        ? _saleRowFifoCost[id]
+        : (parseFloat(opt?.dataset.cost) || 0) * qty;
+      const profit = price - rowCost - perRow;
+      const pEl   = document.getElementById(`smr-profit-${id}`);
+      if (pEl && price) {
+        pEl.textContent = `${profit>=0?"+":""}${fmtAUD(profit)}`;
+        pEl.style.color = profit >= 0 ? "var(--green)" : "var(--red)";
+      } else if (pEl) { pEl.textContent = ""; }
+      totalProfit += profit;
+      totalSale   += price;
+      totalCost   += rowCost;
+      if (price) anyPrice = true;
+    });
+
+    const el = document.getElementById("profit-preview");
+    if (el) {
+      if (!anyPrice) { el.innerHTML = ""; }
+      else {
+        const pos = totalProfit >= 0;
+        el.innerHTML = `<div class="profit-preview ${pos?"pos":"neg"}">
+          <span style="color:var(--t3);font-size:12px">${_saleRowIds.length > 1 ? "Total estimated profit" : "Estimated profit"}</span>
+          <span style="font-size:16px;font-weight:700;color:${pos?"var(--green)":"var(--red)"}">${pos?"+":""}${fmtAUD(totalProfit)}</span>
+        </div>`;
+      }
+    }
+
+    _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice);
+  }
+
+  function _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice) {
+    const box = document.getElementById("ebay-fee-preview");
+    if (!box) return;
+    const platform = (document.getElementById("s-platform")?.value || "").toLowerCase();
+    const isEbay = platform.includes("ebay");
+    box.style.display = isEbay && anyPrice ? "" : "none";
+    if (!isEbay || !anyPrice) return;
+
+    const intl = !!document.getElementById("s-ebay-intl")?.checked;
+    const fees = calcEbayFees({ salePrice: totalSale, intl });
+    const netRevenue = totalSale - fees.totalFees;
+    const profit = netRevenue - totalCost - shipping;
+    const pcls = profit >= 0 ? "green" : "red";
+
+    box.innerHTML = `
+      <label class="sale-intl-toggle">
+        <input type="checkbox" id="s-ebay-intl" ${intl ? "checked" : ""} onchange="App._saleTotalProfit()" />
+        International sale (+3% fee)
+      </label>
+      <div class="sale-fee-rows">
+        <div class="sfr"><span>Sale Price</span><span>${fmtAUD(totalSale)}</span></div>
+        <div class="sfr"><span>eBay Fees</span><span class="red">-${fmtAUD(fees.totalFees)}</span></div>
+        <div class="sfr"><span>Net Revenue</span><span class="green">${fmtAUD(netRevenue)}</span></div>
+        <div class="sfr sfr-profit"><span>Profit</span><span class="${pcls}">${profit>=0?"+":""}${fmtAUD(profit)}</span></div>
+      </div>
+      <p class="sale-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}</p>`;
+  }
+
+  function _saleModeChange() {
+    _saleIsPresale = document.getElementById("s-presale")?.checked || false;
+    const hint   = document.getElementById("s-presale-hint");
+    const submit = document.getElementById("s-submit");
+    if (hint)   hint.textContent   = _saleIsPresale ? "Stock deducted when fulfilled" : "Stock deducted now";
+    if (submit) submit.textContent = _saleIsPresale ? "Record Pre-sale" : "Record Sale";
+    _renderSaleRows();
   }
 
   function openSaleModal(preselectedId = null) {
     const go = async () => {
-      if (!_inventory.length) _inventory = await api.get("/api/inventory").catch(() => []);
-      if (!_inventory.length) { toast("Add inventory items first", "error"); return; }
+      [_inventory, _preorders] = await Promise.all([
+        api.get("/api/inventory").catch(() => []),
+        api.get("/api/preorders").catch(() => []),
+      ]);
+      _saleRowIds      = [0];
+      _saleNextId      = 1;
+      _saleIsPresale   = false;
+      _saleRowFifoCost = {};
 
       const today = new Date().toISOString().slice(0,10);
-      const opts  = _inventory.map(i =>
-        `<option value="${i.id}" data-sale="${i.sale_price}" data-cost="${i.cost_price}" ${i.id===preselectedId?"selected":""}>
-          ${esc(i.product_name)} (${i.quantity} in stock)
-        </option>`
-      ).join("");
-
       const html = `<form id="sale-form">
-        <div class="form-group">
-          <label class="label">Product *</label>
-          <select id="s-item" class="select input-full" required onchange="App._saleItemChange()">${opts}</select>
+        <div class="presale-toggle-row">
+          <span class="label" style="margin:0">Pre-sale</span>
+          <label class="toggle" style="margin-left:8px">
+            <input type="checkbox" id="s-presale" onchange="App._saleModeChange()" />
+            <span class="toggle-track"></span>
+          </label>
+          <span id="s-presale-hint" style="font-size:11px;color:var(--t4);margin-left:10px">Stock deducted now</span>
         </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label class="label">Quantity *</label>
-            <input id="s-qty" class="input input-full" type="number" min="1" value="1" required oninput="App._saleProfit()" />
-          </div>
-          <div class="form-group">
-            <label class="label">Sale Price (AUD) *</label>
-            <input id="s-price" class="input input-full" type="number" step="0.01" required oninput="App._saleProfit()" />
-          </div>
+        <div id="s-rows"></div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="App._addSaleRow()" style="margin:4px 0 12px">+ Add Item</button>
+        <div class="form-group">
+          <label class="label">Shipping Cost (AUD) <span style="color:var(--t4);font-weight:400;font-size:11px">— total for this sale</span></label>
+          <input id="s-shipping" class="input input-full" type="number" step="0.01" placeholder="0.00" oninput="App._saleTotalProfit()" />
         </div>
         <div id="profit-preview"></div>
-        <div class="form-row">
+        <div class="form-row" style="margin-top:12px">
+          <div class="form-group">
+            <label class="label">Sold On</label>
+            <input id="s-platform" class="input input-full" list="platform-list" placeholder="e.g. eBay, Facebook" oninput="App._saleTotalProfit()" />
+            <datalist id="platform-list">
+              <option value="eBay"><option value="Facebook Marketplace">
+              <option value="Gumtree"><option value="Amazon">
+              <option value="Depop"><option value="Vinted">
+              <option value="Instagram"><option value="In Person">
+            </datalist>
+          </div>
           <div class="form-group">
             <label class="label">Sale Date</label>
             <input id="s-date" class="input input-full" type="date" value="${today}" style="color-scheme:dark" />
           </div>
-          <div class="form-group">
-            <label class="label">Order Reference</label>
-            <input id="s-ref" class="input input-full" placeholder="Optional" />
-          </div>
+        </div>
+        <div id="ebay-fee-preview" class="ebay-fee-preview" style="display:none"></div>
+        <div class="form-group">
+          <label class="label">Order / Reference Number</label>
+          <input id="s-ref" class="input input-full" placeholder="Optional" />
         </div>
         <div class="form-group">
           <label class="label">Notes</label>
@@ -664,67 +1144,498 @@ const App = (() => {
         </div>
         <div class="form-actions">
           <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
-          <button type="submit" class="btn btn-success">Record Sale</button>
+          <button type="submit" id="s-submit" class="btn btn-success">Record Sale</button>
         </div>
       </form>`;
 
       showModal("Record Sale", html);
-      _saleItemChange();
+      _renderSaleRows(preselectedId);
 
       document.getElementById("sale-form").onsubmit = async e => {
         e.preventDefault();
-        const data = {
-          inventory_id:  parseInt(document.getElementById("s-item").value),
-          quantity_sold: parseInt(document.getElementById("s-qty").value),
-          sale_price:    parseFloat(document.getElementById("s-price").value),
-          sale_date:     document.getElementById("s-date").value,
-          order_ref:     document.getElementById("s-ref").value   || null,
-          notes:         document.getElementById("s-notes").value || null,
-        };
+        const isPresale = document.getElementById("s-presale").checked;
+        const platform  = document.getElementById("s-platform").value || null;
+        const saleDate  = document.getElementById("s-date").value;
+        const orderRef  = document.getElementById("s-ref").value || null;
+        const notes     = document.getElementById("s-notes").value || null;
+        const totalShipping = parseFloat(document.getElementById("s-shipping").value) || 0;
+        const perRowShipping = _saleRowIds.length > 0
+          ? Math.round(totalShipping / _saleRowIds.length * 100) / 100 : 0;
+
+        const rows = _saleRowIds.map(id => {
+          const sel   = document.getElementById(`smr-item-${id}`);
+          const opt   = sel?.options[sel.selectedIndex];
+          return {
+            selVal: sel?.value || "",
+            selOpt: opt,
+            qty:    parseInt(document.getElementById(`smr-qty-${id}`)?.value) || 1,
+            price:  parseFloat(document.getElementById(`smr-price-${id}`)?.value) || 0,
+          };
+        });
+
+        for (const row of rows) {
+          if (!isPresale && !row.selVal) { toast("Select an inventory item for each row, or enable Pre-sale", "error"); return; }
+          if (isPresale && !row.selVal)  { toast("Select a pre-order item for each row", "error"); return; }
+          if (!row.price) { toast("Enter a sale price for each item", "error"); return; }
+        }
+
         try {
-          await api.post("/api/sales", data);
-          toast("Sale recorded", "success");
+          for (const row of rows) {
+            const data = {
+              inventory_id:  (!isPresale && row.selVal) ? parseInt(row.selVal) : null,
+              preorder_id:   (isPresale && row.selVal)  ? parseInt(row.selVal) : null,
+              product_name:  isPresale ? (row.selOpt?.dataset.name || null) : null,
+              cost_price:    isPresale ? (parseFloat(row.selOpt?.dataset.cost) || 0) : undefined,
+              quantity_sold:  row.qty,
+              sale_price:     row.price,
+              shipping_cost:  perRowShipping,
+              sale_date:     saleDate,
+              platform,
+              order_ref:     orderRef,
+              notes,
+              status:        isPresale ? "presale" : "completed",
+            };
+            await api.post("/api/sales", data);
+          }
+          const n = rows.length;
+          toast(isPresale
+            ? `${n} pre-sale${n>1?"s":""} recorded`
+            : `${n} sale${n>1?"s":""} recorded`, "success");
           _hideModal();
-          loadInventory(); loadSalesData(); loadSalesTab(); loadStats();
+          loadInventory(); loadSalesTab(); loadStats();
         } catch(err) { toast(err.message, "error"); }
       };
     };
     go();
   }
 
-  function _saleItemChange() {
-    const sel = document.getElementById("s-item");
-    if (!sel) return;
-    const opt = sel.options[sel.selectedIndex];
-    const priceEl = document.getElementById("s-price");
-    if (priceEl && opt.dataset.sale) priceEl.value = parseFloat(opt.dataset.sale).toFixed(2);
-    _saleProfit();
+  // stubs kept for any legacy inline references
+  function _saleItemChange()        { _saleTotalProfit(); }
+  function _saleProfit()            { _saleTotalProfit(); }
+  function _presalePreorderChange() {}
+
+  async function fulfillPresale(id) {
+    document.getElementById("modal-title").textContent = "Fulfill Pre-sale";
+    document.getElementById("modal-body").innerHTML = `
+      <div class="form-group">
+        <label class="label">Shipping Cost (AUD)</label>
+        <input id="fulfill-shipping" class="input input-full" type="number" step="0.01" placeholder="0.00" />
+        <p class="hint">Enter the shipping cost you paid — it will be subtracted from profit. Leave blank if none.</p>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button class="btn btn-success" onclick="App._doFulfill(${id})">Fulfill &amp; Deduct Stock</button>
+      </div>`;
+    document.getElementById("modal-overlay").classList.remove("hidden");
+    document.getElementById("fulfill-shipping").focus();
   }
 
-  function _saleProfit() {
-    const sel = document.getElementById("s-item");
-    if (!sel) return;
-    const opt    = sel.options[sel.selectedIndex];
-    const cost   = parseFloat(opt?.dataset.cost) || 0;
-    const price  = parseFloat(document.getElementById("s-price")?.value) || 0;
-    const qty    = parseInt(document.getElementById("s-qty")?.value) || 1;
-    const profit = (price - cost) * qty;
-    const el     = document.getElementById("profit-preview");
-    if (!el) return;
-    if (!price) { el.innerHTML = ""; return; }
-    const pos = profit >= 0;
-    el.innerHTML = `<div class="profit-preview ${pos?"pos":"neg"}">
-      <span style="color:var(--t3);font-size:12px">Estimated profit</span>
-      <span style="color:${pos?"var(--green)":"var(--red)"};font-size:16px;font-weight:700">${pos?"+":""}${fmtAUD(profit)}</span>
-    </div>`;
+  async function _doFulfill(id) {
+    const shipping = parseFloat(document.getElementById("fulfill-shipping")?.value) || 0;
+    try {
+      const res = await api.post(`/api/sales/${id}/fulfill`, { shipping_cost: shipping });
+      closeModal();
+      const msg = res.preorder_arrived
+        ? "Pre-order marked arrived & stock added — pre-sale fulfilled"
+        : "Pre-sale fulfilled — stock deducted";
+      toast(msg, "success");
+      loadInventory(); loadSalesTab(); loadStats(); loadPreorders();
+    } catch(err) { toast(err.message, "error"); }
   }
 
   async function deleteSale(id) {
-    if (!confirm("Delete this sale? Stock will be restored.")) return;
+    if (!confirm("Delete this sale? Fulfilled sales will restore stock.")) return;
     try {
       await api.del(`/api/sales/${id}`);
       toast("Deleted", "info");
-      loadInventory(); loadSalesData(); loadSalesTab(); loadStats();
+      loadInventory(); loadSalesTab(); loadStats();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  // ── Pre-orders ─────────────────────────────────────────────────
+  async function loadPreorders() {
+    const el = document.getElementById("preorder-list");
+    if (el) el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⏳</div><p>Loading…</p></div>`;
+    try {
+      const [items, stats] = await Promise.all([
+        api.get("/api/preorders"),
+        api.get("/api/preorders/stats"),
+      ]);
+      _preorders = items;
+      _renderPreorderStats(stats);
+      _renderPreorders();
+    } catch(e) { toast("Failed to load pre-orders", "error"); }
+  }
+
+  function _renderPreorderStats(s) {
+    const el = document.getElementById("preorder-stats");
+    if (!el) return;
+    el.innerHTML = [
+      { label:"Pending",          value: s.pending_count,         icon:"⏳", cls:"" },
+      { label:"Arrived",          value: s.arrived_count,         icon:"✅", cls:"green" },
+      { label:"Total Paid",       value: fmtAUD(s.total_paid),    icon:"💳", cls:"green" },
+      { label:"Total Owed",       value: fmtAUD(s.total_owed),    icon:"💸", cls: s.total_owed > 0 ? "red" : "green" },
+      { label:"Total Ordered",    value: fmtAUD(s.total_cost),    icon:"🛒", cls:"" },
+      { label:"Pre-sales Owed",   value: fmtAUD(s.presales_owed), icon:"🏷️", cls: s.presales_owed > 0 ? "red" : "green" },
+    ].map((c, i) => statCard(c, i)).join("");
+  }
+
+  function _renderPreorders() {
+    const el = document.getElementById("preorder-list");
+    if (!el) return;
+    if (!_preorders.length) {
+      el.innerHTML = emptyState("🛒", "No pre-orders yet", "Track stock you've paid for but not yet received. Add one or parse an order email.", { label: "+ Add Pre-order", onclick: "App.openPreorderModal()" });
+      return;
+    }
+    el.innerHTML = `<div class="ic-grid">
+      ${_preorders.map((p, i) => _renderPreorderCard(p, i)).join("")}
+    </div>`;
+  }
+
+  function _preorderBadge(status) {
+    const map = {
+      pending:   ["badge-preorder-pending",   "Pending"],
+      arrived:   ["badge-preorder-arrived",   "Arrived"],
+      cancelled: ["badge-cancelled",          "Cancelled"],
+    };
+    const [cls, label] = map[status] || ["badge-confirmed", status];
+    return `<span class="badge ${cls}"><span class="badge-dot"></span>${label}</span>`;
+  }
+
+  function _renderPreorderCard(p, i) {
+    const pct      = p.total_cost > 0 ? Math.min((p.amount_paid / p.total_cost) * 100, 100) : 0;
+    const owed     = p.amount_owed || 0;
+    const fillCls  = pct >= 100 ? "po-fill-full" : "po-fill-part";
+    return `<div class="ic" style="animation-delay:${i * 0.04}s">
+      <div class="ic-head">
+        <div class="ic-head-left">
+          ${p.supplier ? `<span class="ic-badge ic-badge-src">${esc(p.supplier)}</span>` : ""}
+        </div>
+        ${_preorderBadge(p.status)}
+      </div>
+
+      <p class="ic-title">${esc(p.product_name)}</p>
+      <p class="ic-sub-meta">
+        Qty ${p.quantity || 1}${p.order_number ? ` · <span class="mono">${esc(p.order_number)}</span>` : ""}${p.expected_date ? ` · Due ${fmtDate(p.expected_date)}` : ""}
+      </p>
+
+      <div class="po-progress">
+        <div class="po-progress-track"><div class="po-progress-fill ${fillCls}" style="width:${pct.toFixed(1)}%"></div></div>
+        <span class="po-progress-label">${pct.toFixed(0)}% paid</span>
+      </div>
+
+      <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
+        <div class="ic-stat">
+          <span class="ic-stat-label">Total</span>
+          <span class="ic-stat-value">${fmtAUD(p.total_cost)}</span>
+        </div>
+        <div class="ic-stat">
+          <span class="ic-stat-label">Paid</span>
+          <span class="ic-stat-value green">${fmtAUD(p.amount_paid)}</span>
+        </div>
+        <div class="ic-stat">
+          <span class="ic-stat-label">Owed</span>
+          <span class="ic-stat-value ${owed > 0 ? "red" : "green"}">${fmtAUD(owed)}</span>
+        </div>
+        <div class="ic-actions">
+          ${p.status === "pending"
+            ? `<button class="btn btn-success btn-sm" onclick="App.markPreorderArrived(${p.id})" title="Mark as arrived and add to inventory">✓ Arrived</button>`
+            : ""}
+          <button class="btn-icon" title="Duplicate" onclick="App.duplicatePreorder(${p.id})">⧉</button>
+          <button class="btn-icon" title="Edit"      onclick="App.openPreorderModal(${p.id})">✏</button>
+          <button class="btn-icon" title="Delete"    onclick="App.deletePreorder(${p.id})">🗑</button>
+        </div>
+      </div>
+      ${p.notes ? `<div style="padding-top:10px;border-top:1px solid var(--b1);color:var(--t3);font-size:12px;line-height:1.5">${esc(p.notes)}</div>` : ""}
+    </div>`;
+  }
+
+  // ── Email import for pre-orders ─────────────────────────────────
+  function openPasteEmailModal() {
+    showModal("Parse Email", `
+      <div class="form-group">
+        <label class="label">Paste email content</label>
+        <textarea id="paste-email-text" class="input input-full"
+          style="min-height:180px;font-size:12px;font-family:'DM Mono',monospace"
+          placeholder="Paste the full email text here…"></textarea>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="button" class="btn btn-primary" onclick="App._extractPastedEmail()">Extract</button>
+      </div>`);
+  }
+
+  async function _extractPastedEmail() {
+    const text = document.getElementById("paste-email-text")?.value || "";
+    if (!text.trim()) { toast("Paste some email text first", "error"); return; }
+    try {
+      const prefill = await api.post("/api/preorders/parse-email", { text });
+      _hideModal();
+      openPreorderModal(null, prefill);
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  function openScanEmailsModal() {
+    const today = new Date().toISOString().slice(0, 10);
+    const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+    showModal("Scan Emails for Pre-orders", `
+      <p style="color:var(--t3);font-size:13px;margin-bottom:16px">
+        Scans your inbox in the selected date range and extracts any emails that look like purchase orders.
+      </p>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">From</label>
+          <input id="scan-from" class="input input-full" type="date" value="${weekAgo}" style="color-scheme:dark" />
+        </div>
+        <div class="form-group">
+          <label class="label">To</label>
+          <input id="scan-to" class="input input-full" type="date" value="${today}" style="color-scheme:dark" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Subject keyword <span style="color:var(--t5);font-weight:400">(optional — leave blank to scan all)</span></label>
+        <input id="scan-keyword" class="input input-full" placeholder="e.g. order, invoice, purchase" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="button" class="btn btn-primary" id="scan-btn" onclick="App._runEmailScan()">Scan Emails</button>
+      </div>`);
+  }
+
+  async function _runEmailScan() {
+    const from_date = document.getElementById("scan-from")?.value;
+    const to_date   = document.getElementById("scan-to")?.value;
+    const keyword   = document.getElementById("scan-keyword")?.value || "";
+    if (!from_date || !to_date) { toast("Select a date range", "error"); return; }
+
+    const btn = document.getElementById("scan-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Scanning…"; }
+    document.getElementById("modal-body").innerHTML =
+      `<div class="empty-state"><div class="empty-state-icon" style="font-size:32px">📬</div><p>Scanning emails…</p></div>`;
+
+    try {
+      const results = await api.post("/api/preorders/scan-emails", { from_date, to_date, keyword });
+      _showScanResults(results);
+    } catch(e) {
+      toast(e.message, "error");
+      _hideModal();
+    }
+  }
+
+  function _showScanResults(results) {
+    document.getElementById("modal-title").textContent = `Found ${results.length} potential order${results.length !== 1 ? "s" : ""}`;
+    if (!results.length) {
+      document.getElementById("modal-body").innerHTML =
+        `<div class="empty-state"><div class="empty-state-icon">📭</div><p>No order emails found in that range.</p><div class="form-actions" style="justify-content:center;margin-top:16px"><button class="btn btn-ghost" onclick="App.closeModal()">Close</button></div></div>`;
+      return;
+    }
+
+    const rows = results.map((r, i) => `
+      <label class="scan-result-row">
+        <input type="checkbox" class="scan-cb" data-idx="${i}" checked />
+        <div class="scan-result-info">
+          <div class="scan-result-subject">${esc(r._subject || "No subject")}</div>
+          <div class="scan-result-meta">
+            <span>${esc(r._from || "")}</span>
+            <span style="color:var(--t5)">·</span>
+            <span>${esc(r._date || "")}</span>
+          </div>
+          <div class="scan-result-extracted">
+            ${r.order_number  ? `<span class="scan-tag">🔢 ${esc(r.order_number)}</span>` : ""}
+            ${r.product_name  ? `<span class="scan-tag">📦 ${esc(r.product_name.slice(0, 40))}</span>` : ""}
+            ${r.unit_cost     ? `<span class="scan-tag">💵 ${fmtAUD(r.unit_cost)}</span>` : ""}
+            ${r.supplier      ? `<span class="scan-tag">🏪 ${esc(r.supplier)}</span>` : ""}
+          </div>
+        </div>
+      </label>`).join("");
+
+    document.getElementById("modal-body").innerHTML = `
+      <div style="max-height:400px;overflow-y:auto;margin-bottom:16px">
+        <div style="display:flex;flex-direction:column;gap:6px">${rows}</div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <label style="font-size:12px;color:var(--t3);cursor:pointer">
+          <input type="checkbox" id="scan-check-all" checked onchange="App._scanToggleAll(this.checked)" style="margin-right:6px" />
+          Select all
+        </label>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+          <button class="btn btn-primary" onclick="App._importScannedPreorders(${JSON.stringify(esc(JSON.stringify(results)))})">
+            Create Pre-orders
+          </button>
+        </div>
+      </div>`;
+
+    // Store results on window for the import step
+    window._scanResults = results;
+  }
+
+  function _scanToggleAll(checked) {
+    document.querySelectorAll(".scan-cb").forEach(cb => cb.checked = checked);
+  }
+
+  async function _importScannedPreorders() {
+    const selected = [...document.querySelectorAll(".scan-cb:checked")]
+      .map(cb => window._scanResults[parseInt(cb.dataset.idx)])
+      .filter(Boolean);
+    if (!selected.length) { toast("Select at least one email", "error"); return; }
+
+    let created = 0;
+    for (const r of selected) {
+      try {
+        await api.post("/api/preorders", {
+          product_name:  r.product_name  || r._subject || "Unknown",
+          supplier:      r.supplier      || null,
+          order_number:  r.order_number  || null,
+          quantity:      r.quantity      || 1,
+          unit_cost:     r.unit_cost     || 0,
+          amount_paid:   0,
+          expected_date: r.expected_date || null,
+          status:        "pending",
+          notes:         `Imported from: ${r._subject || ""}`.trim(),
+        });
+        created++;
+      } catch(e) { /* skip failed rows */ }
+    }
+    _hideModal();
+    toast(`Created ${created} pre-order${created !== 1 ? "s" : ""}`, "success");
+    loadPreorders();
+  }
+
+  function openPreorderModal(id = null, prefill = null) {
+    const isEdit = id !== null;
+    const go = async () => {
+      let p = prefill || {};
+      if (isEdit) p = _preorders.find(x => x.id === id) || {};
+
+      const html = `<form id="preorder-form">
+        <div class="form-group">
+          <label class="label">Product Name *</label>
+          <input id="p-name" class="input input-full" required placeholder="e.g. Nike Air Max 90 (×10)" value="${esc(p.product_name)}" />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label">Supplier</label>
+            <input id="p-supplier" class="input input-full" placeholder="e.g. Alibaba, Brand Rep" value="${esc(p.supplier)}" />
+          </div>
+          <div class="form-group">
+            <label class="label">Order Number</label>
+            <input id="p-ordernum" class="input input-full" placeholder="e.g. ORD-12345" value="${esc(p.order_number)}" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="label">Status</label>
+          <select id="p-status" class="select input-full">
+            ${["pending","arrived","cancelled"].map(s =>
+              `<option value="${s}" ${p.status===s?"selected":""}>${s[0].toUpperCase()+s.slice(1)}</option>`
+            ).join("")}
+          </select>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label">Quantity</label>
+            <input id="p-qty" class="input input-full" type="number" min="1" value="${p.quantity ?? 1}" required oninput="App._preorderCalc()" />
+          </div>
+          <div class="form-group">
+            <label class="label">Unit Cost (AUD)</label>
+            <input id="p-unit" class="input input-full" type="number" step="0.01" value="${p.unit_cost ?? ""}" placeholder="0.00" oninput="App._preorderCalc()" />
+          </div>
+        </div>
+        <div id="p-total-preview" style="margin-bottom:12px"></div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label">Amount Paid (AUD)</label>
+            <input id="p-paid" class="input input-full" type="number" step="0.01" value="${p.amount_paid ?? ""}" placeholder="0.00" oninput="App._preorderCalc()" />
+          </div>
+          <div class="form-group">
+            <label class="label">Expected Arrival</label>
+            <input id="p-date" class="input input-full" type="date" value="${(p.expected_date||"").slice(0,10)}" style="color-scheme:dark" />
+          </div>
+        </div>
+        <div id="p-owed-preview" style="margin-bottom:12px"></div>
+        <div class="form-group">
+          <label class="label">Notes</label>
+          <textarea id="p-notes" class="input input-full" placeholder="Optional">${esc(p.notes)}</textarea>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Add Pre-order"}</button>
+        </div>
+      </form>`;
+
+      showModal(isEdit ? "Edit Pre-order" : "Add Pre-order", html);
+      _preorderCalc();
+
+      document.getElementById("preorder-form").onsubmit = async e => {
+        e.preventDefault();
+        const data = {
+          product_name:  document.getElementById("p-name").value,
+          supplier:      document.getElementById("p-supplier").value  || null,
+          order_number:  document.getElementById("p-ordernum").value  || null,
+          quantity:      parseInt(document.getElementById("p-qty").value) || 1,
+          unit_cost:     parseFloat(document.getElementById("p-unit").value) || 0,
+          amount_paid:   parseFloat(document.getElementById("p-paid").value) || 0,
+          expected_date: document.getElementById("p-date").value || null,
+          status:        document.getElementById("p-status").value,
+          notes:         document.getElementById("p-notes").value || null,
+        };
+        try {
+          if (isEdit) await api.put(`/api/preorders/${id}`, data);
+          else        await api.post("/api/preorders", data);
+          toast(isEdit ? "Pre-order updated" : "Pre-order added", "success");
+          _hideModal();
+          loadPreorders();
+        } catch(err) { toast(err.message, "error"); }
+      };
+    };
+    go();
+  }
+
+  function _preorderCalc() {
+    const qty   = parseFloat(document.getElementById("p-qty")?.value)  || 0;
+    const unit  = parseFloat(document.getElementById("p-unit")?.value) || 0;
+    const paid  = parseFloat(document.getElementById("p-paid")?.value) || 0;
+    const total = qty * unit;
+    const owed  = Math.max(total - paid, 0);
+
+    const tEl = document.getElementById("p-total-preview");
+    if (tEl) {
+      tEl.innerHTML = total > 0
+        ? `<div class="profit-preview pos"><span style="color:var(--t3);font-size:12px">Total cost</span><span style="font-size:15px;font-weight:700">${fmtAUD(total)}</span></div>`
+        : "";
+    }
+    const oEl = document.getElementById("p-owed-preview");
+    if (oEl && total > 0) {
+      const pos = owed === 0;
+      oEl.innerHTML = `<div class="profit-preview ${pos?"pos":"neg"}">
+        <span style="color:var(--t3);font-size:12px">Amount still owed</span>
+        <span style="color:${pos?"var(--green)":"var(--red)"};font-size:15px;font-weight:700">${fmtAUD(owed)}</span>
+      </div>`;
+    } else if (oEl) { oEl.innerHTML = ""; }
+  }
+
+  async function markPreorderArrived(id) {
+    try {
+      await api.put(`/api/preorders/${id}`, { status: "arrived" });
+      toast("Pre-order marked as arrived — stock added to inventory", "success");
+      loadPreorders(); loadInventory(); loadStats();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function duplicatePreorder(id) {
+    try {
+      await api.post(`/api/preorders/${id}/duplicate`, {});
+      toast("Pre-order duplicated", "success");
+      loadPreorders();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function deletePreorder(id) {
+    if (!confirm("Delete this pre-order?")) return;
+    try {
+      await api.del(`/api/preorders/${id}`);
+      toast("Deleted", "info");
+      loadPreorders();
     } catch(e) { toast(e.message, "error"); }
   }
 
@@ -735,6 +1646,14 @@ const App = (() => {
     try {
       await api.post("/api/email/check", {});
       toast("Email check started…", "info");
+      pollEmailStatus();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function checkEmailsToday() {
+    try {
+      await api.post("/api/email/check", { today_only: true });
+      toast("Checking today's emails…", "info");
       pollEmailStatus();
     } catch(e) { toast(e.message, "error"); }
   }
@@ -777,17 +1696,79 @@ const App = (() => {
   }
 
   // ── Settings / Config ──────────────────────────────────────────
+  function _renderImapAccounts(accounts) {
+    const container = document.getElementById("imap-accounts-list");
+    if (!container) return;
+    if (!accounts.length) accounts = [{ host: "imap.gmail.com", port: 993, username: "", password: "" }];
+    container.innerHTML = accounts.map((acc, i) => `
+      <div class="imap-account-card" data-idx="${i}" style="${i > 0 ? "border-top:1px solid var(--b1);margin-top:16px;padding-top:16px" : ""}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <span style="font-weight:600;font-size:13px;color:var(--t2)">Account ${i + 1}${acc.username ? " · " + esc(acc.username) : ""}</span>
+          ${accounts.length > 1 ? `<button class="btn btn-ghost btn-sm" onclick="App.removeImapAccount(${i})" style="color:var(--red)">Remove</button>` : ""}
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label">IMAP Host</label>
+            <input class="input input-full acc-host" placeholder="imap.gmail.com" value="${esc(acc.host || "imap.gmail.com")}" />
+          </div>
+          <div class="form-group">
+            <label class="label">Port</label>
+            <input class="input input-full acc-port" type="number" placeholder="993" value="${acc.port || 993}" style="width:80px" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="label">Email / Username</label>
+          <input class="input input-full acc-user" type="email" value="${esc(acc.username || "")}" />
+        </div>
+        <div class="form-group">
+          <label class="label">App Password</label>
+          <input class="input input-full acc-pass" type="password" placeholder="••••••••" value="${esc(acc.password || "")}" />
+          <p class="hint">Gmail requires an <strong>App Password</strong> — not your account password.</p>
+        </div>
+      </div>`).join("");
+  }
+
+  function _collectImapAccounts() {
+    return [...document.querySelectorAll(".imap-account-card")].map(card => ({
+      host:     card.querySelector(".acc-host")?.value || "imap.gmail.com",
+      port:     parseInt(card.querySelector(".acc-port")?.value) || 993,
+      username: card.querySelector(".acc-user")?.value || "",
+      password: card.querySelector(".acc-pass")?.value || "",
+    }));
+  }
+
+  function addImapAccount() {
+    const accounts = _collectImapAccounts();
+    accounts.push({ host: "imap.gmail.com", port: 993, username: "", password: "" });
+    _renderImapAccounts(accounts);
+  }
+
+  function removeImapAccount(idx) {
+    const accounts = _collectImapAccounts();
+    accounts.splice(idx, 1);
+    _renderImapAccounts(accounts);
+  }
+
   async function loadConfig() {
     try {
       _config = await api.get("/api/config");
       const imap = _config.imap || {};
-      document.getElementById("cfg-host").value        = imap.host     || "";
-      document.getElementById("cfg-port").value        = imap.port     || 993;
-      document.getElementById("cfg-user").value        = imap.username || "";
-      document.getElementById("cfg-pass").value        = imap.password || "";
-      document.getElementById("cfg-interval").value    = imap.check_interval_seconds || 300;
-      document.getElementById("cfg-days").value        = imap.scan_days_back || 30;
-const container = document.getElementById("merchant-toggles");
+      // Populate accounts — support both old single-account and new accounts array
+      const accounts = imap.accounts && imap.accounts.length
+        ? imap.accounts
+        : [{ host: imap.host || "imap.gmail.com", port: imap.port || 993,
+             username: imap.username || "", password: imap.password || "" }];
+      _renderImapAccounts(accounts);
+      const autoCheck = imap.auto_check !== false;
+      document.getElementById("cfg-auto-check").checked = autoCheck;
+      const wrap = document.getElementById("cfg-interval-wrap");
+      if (wrap) wrap.style.display = autoCheck ? "" : "none";
+      document.getElementById("cfg-auto-check").onchange = function() {
+        if (wrap) wrap.style.display = this.checked ? "" : "none";
+      };
+      document.getElementById("cfg-interval").value = imap.check_interval_seconds || 300;
+      document.getElementById("cfg-days").value      = imap.scan_days_back || 30;
+      const container = document.getElementById("merchant-toggles");
       container.innerHTML = Object.entries(_config.merchants || {}).map(([name, cfg]) => `
         <div class="merchant-row">
           <div>
@@ -804,17 +1785,15 @@ const container = document.getElementById("merchant-toggles");
     } catch(e) { toast("Failed to load config", "error"); }
   }
 
-  async function saveConfig(e) {
-    e.preventDefault();
+  async function saveConfig() {
+    const autoCheck = document.getElementById("cfg-auto-check")?.checked ?? true;
     const data = { imap: {
-      host:                   document.getElementById("cfg-host").value,
-      port:                   parseInt(document.getElementById("cfg-port").value),
-      username:               document.getElementById("cfg-user").value,
-      password:               document.getElementById("cfg-pass").value,
-      check_interval_seconds: parseInt(document.getElementById("cfg-interval").value),
-      scan_days_back:         parseInt(document.getElementById("cfg-days").value),
+      auto_check:             autoCheck,
+      accounts:               _collectImapAccounts(),
+      check_interval_seconds: parseInt(document.getElementById("cfg-interval").value) || 300,
+      scan_days_back:         parseInt(document.getElementById("cfg-days").value) || 30,
     }};
-    try { await api.put("/api/config", data); toast("Saved", "success"); }
+    try { await api.put("/api/config", data); toast("Saved", "success"); loadConfig(); }
     catch(e) { toast(e.message, "error"); }
   }
 
@@ -827,11 +1806,818 @@ const container = document.getElementById("merchant-toggles");
     catch(e) { toast(e.message, "error"); }
   }
 
+// ── eBay Integration ───────────────────────────────────────────
+  async function loadEbaySettings() {
+    try {
+      const [cfg, status] = await Promise.all([
+        api.get("/api/config"),
+        api.get("/api/ebay/status"),
+      ]);
+      const ebay = cfg.ebay || {};
+      const envEl = document.getElementById("ebay-env");
+      if (envEl) envEl.value = ebay.environment || "sandbox";
+      _setVal("ebay-client-id",     ebay.client_id     || "");
+      _setVal("ebay-client-secret", ebay.client_secret ? "••••••••" : "");
+      _setVal("ebay-ru-name",       ebay.ru_name       || "");
+      const mktEl = document.getElementById("ebay-marketplace");
+      if (mktEl) mktEl.value = ebay.marketplace || "EBAY_AU";
+      const planEl = document.getElementById("ebay-plan");
+      if (planEl) planEl.value = ebay.selling_plan || "pro";
+      const bsEl = document.getElementById("ebay-below-standard");
+      if (bsEl) bsEl.checked = !!ebay.below_standard;
+      const abnEl = document.getElementById("ebay-abn-exempt");
+      if (abnEl) abnEl.checked = !!ebay.abn_exempt;
+      // keep the shared fee engine in sync
+      _ebaySelling = {
+        selling_plan:   ebay.selling_plan   || "pro",
+        below_standard: !!ebay.below_standard,
+        abn_exempt:     !!ebay.abn_exempt,
+      };
+
+      const urlEl = document.getElementById("ebay-callback-url");
+      if (urlEl) urlEl.textContent = status.callback_url || "—";
+
+      const badge      = document.getElementById("ebay-status-badge");
+      const disconnBtn = document.getElementById("ebay-disconnect-btn");
+      const syncBtn    = document.getElementById("ebay-sync-btn");
+      if (status.connected) {
+        if (badge)      { badge.className = "badge badge-delivered"; badge.textContent = "Connected"; }
+        if (disconnBtn) disconnBtn.style.display = "";
+        if (syncBtn)    syncBtn.disabled = false;
+      } else {
+        if (badge)      { badge.className = "badge badge-confirmed"; badge.textContent = "Not connected"; }
+        if (disconnBtn) disconnBtn.style.display = "none";
+        if (syncBtn)    syncBtn.disabled = true;
+      }
+    } catch(e) { /* settings not loaded yet */ }
+  }
+
+  function _setVal(id, val) {
+    const el = document.getElementById(id);
+    if (el) el.value = val;
+  }
+
+  function _ebayEnvChange() { /* could update placeholder text */ }
+
+  function _copyEbayCallback() {
+    const url = document.getElementById("ebay-callback-url")?.textContent || "";
+    navigator.clipboard?.writeText(url).then(() => toast("Callback URL copied", "success"))
+      .catch(() => toast("Copy failed — select the URL manually", "error"));
+  }
+
+  async function saveEbaySettings() {
+    const env    = document.getElementById("ebay-env")?.value || "sandbox";
+    const cid    = document.getElementById("ebay-client-id")?.value.trim()     || "";
+    const secret = document.getElementById("ebay-client-secret")?.value.trim() || "";
+    const ruName = document.getElementById("ebay-ru-name")?.value.trim()        || "";
+    const mkt    = document.getElementById("ebay-marketplace")?.value || "EBAY_AU";
+    const data   = { environment: env, client_id: cid, ru_name: ruName, marketplace: mkt };
+    if (secret && secret !== "••••••••") data.client_secret = secret;
+    const planEl = document.getElementById("ebay-plan");
+    if (planEl) {
+      data.selling_plan   = planEl.value;
+      data.below_standard = !!document.getElementById("ebay-below-standard")?.checked;
+      data.abn_exempt     = !!document.getElementById("ebay-abn-exempt")?.checked;
+      _ebaySelling = { selling_plan: data.selling_plan, below_standard: data.below_standard, abn_exempt: data.abn_exempt };
+    }
+    try {
+      await api.post("/api/ebay/save-settings", data);
+      toast("eBay settings saved", "success");
+      loadEbaySettings();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function connectEbay() {
+    try {
+      await saveEbaySettings();
+      const { url } = await api.get("/api/ebay/auth-url");
+      window.open(url, "_blank", "width=650,height=750,noopener");
+      toast("eBay login opened — authorise, then click Sync Orders", "info");
+      // Poll for connection every 3 seconds for up to 2 minutes
+      let tries = 0;
+      const poll = setInterval(async () => {
+        tries++;
+        const s = await api.get("/api/ebay/status").catch(() => ({}));
+        if (s.connected) {
+          clearInterval(poll);
+          loadEbaySettings();
+          toast("eBay connected!", "success");
+        }
+        if (tries >= 40) clearInterval(poll);
+      }, 3000);
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function syncEbay() {
+    const resultEl = document.getElementById("ebay-sync-result");
+    if (resultEl) resultEl.textContent = "Syncing…";
+    try {
+      const r = await api.post("/api/ebay/sync", { days_back: 90 });
+      const msg = `Synced ${r.total} orders — ${r.imported} new, ${r.updated} already tracked`;
+      if (resultEl) resultEl.textContent = msg;
+      toast(msg, "success");
+      loadOrders(); loadStats();
+    } catch(e) {
+      if (resultEl) resultEl.textContent = "";
+      toast(e.message, "error");
+    }
+  }
+
+  async function disconnectEbay() {
+    if (!confirm("Disconnect eBay? Your existing orders will remain.")) return;
+    try {
+      await api.post("/api/ebay/disconnect", {});
+      toast("eBay disconnected", "info");
+      loadEbaySettings();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+// ── Expenses ───────────────────────────────────────────────────
+  const EXPENSE_CATEGORIES = ["Shipping","Packaging","Platform Fees","Subscriptions","Equipment","Other"];
+  let _expenses = [];
+
+  async function loadExpenses() {
+    try {
+      const [items, stats] = await Promise.all([
+        api.get("/api/expenses"),
+        api.get("/api/expenses/stats"),
+      ]);
+      const search = (document.getElementById("exp-search")?.value || "").toLowerCase();
+      const cat    = document.getElementById("exp-category-filter")?.value || "";
+      _expenses = items.filter(e =>
+        (!search || e.description.toLowerCase().includes(search) || (e.notes||"").toLowerCase().includes(search)) &&
+        (!cat || e.category === cat)
+      );
+      _renderExpenseStats(stats);
+      _renderExpenses();
+    } catch(e) { toast("Failed to load expenses", "error"); }
+  }
+
+  function _renderExpenseStats(s) {
+    const el = document.getElementById("expense-stats");
+    if (!el) return;
+    const cards = [
+      { label: "Total Expenses", value: fmtAUD(s.total), icon: "↓", cls: "red", accentCls: "stat-card--cancel stat-card--glow" },
+      ...s.by_category.slice(0, 4).map(c => ({
+        label: c.category, value: fmtAUD(c.total), icon: "−", cls: "", accentCls: "stat-card--total"
+      })),
+    ];
+    el.innerHTML = cards.map((c, i) => statCard(c, i)).join("");
+  }
+
+  const CAT_BADGE_CLS = {
+    "shipping":      "ic-badge-shipping",
+    "packaging":     "ic-badge-packaging",
+    "platform fees": "ic-badge-platform",
+    "subscriptions": "ic-badge-sub",
+    "equipment":     "ic-badge-equipment",
+    "other":         "ic-badge-other",
+  };
+
+  function _renderExpenses() {
+    const el = document.getElementById("expense-list");
+    if (!el) return;
+    if (!_expenses.length) {
+      el.innerHTML = emptyState("💸", "No expenses yet", "Log shipping, packaging, fees and subscriptions to see your true net profit.", { label: "+ Add Expense", onclick: "App.openExpenseModal()" });
+      return;
+    }
+    el.innerHTML = `<div class="ic-grid">${_expenses.map((e, i) => {
+      const cat    = e.category || "Other";
+      const catCls = CAT_BADGE_CLS[cat.toLowerCase()] || "ic-badge-other";
+      return `<div class="ic" style="animation-delay:${i*0.04}s">
+        <div class="ic-head">
+          <div class="ic-head-left">
+            <span class="ic-badge ${catCls}">${esc(cat)}</span>
+          </div>
+          <span class="ic-date">${fmtDate(e.expense_date)}</span>
+        </div>
+        <p class="ic-title">${esc(e.description)}</p>
+        ${e.notes ? `<p style="font-size:12px;color:var(--t3);line-height:1.4">${esc(e.notes)}</p>` : ""}
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;margin-top:auto">
+          <p class="ic-amount">${fmtAUD(e.amount)}</p>
+          <div class="ic-actions" style="position:static;opacity:0">
+            <button class="btn-icon" title="Edit"   onclick="App.openExpenseModal(${e.id})">✏</button>
+            <button class="btn-icon" title="Delete" onclick="App.deleteExpense(${e.id})">🗑</button>
+          </div>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  }
+
+  function openExpenseModal(id = null) {
+    const isEdit = id !== null;
+    const e = isEdit ? (_expenses.find(x => x.id === id) || {}) : {};
+    const html = `
+      <div class="form-group">
+        <label class="label">Description</label>
+        <input id="exp-desc" class="input input-full" placeholder="e.g. Bubble mailers, eBay fees…" value="${esc(e.description||"")}" required />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Amount (AUD)</label>
+          <input id="exp-amount" class="input input-full" type="number" step="0.01" min="0" value="${e.amount||""}" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="label">Category</label>
+          <select id="exp-cat" class="select input-full">
+            ${EXPENSE_CATEGORIES.map(c => `<option ${(e.category||"Other")===c?"selected":""}>${c}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Date</label>
+        <input id="exp-date" class="input input-full" type="date" value="${(e.expense_date||"").slice(0,10)}" />
+      </div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <textarea id="exp-notes" class="input input-full" rows="2">${esc(e.notes||"")}</textarea>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="App._submitExpense(${id||"null"})"> ${isEdit?"Save Changes":"Add Expense"}</button>
+      </div>`;
+    showModal(isEdit ? "Edit Expense" : "Add Expense", html);
+    if (!document.getElementById("exp-date").value)
+      document.getElementById("exp-date").value = new Date().toISOString().slice(0,10);
+  }
+
+  async function _submitExpense(id) {
+    const desc = document.getElementById("exp-desc").value.trim();
+    if (!desc) { toast("Description is required", "error"); return; }
+    const data = {
+      description:  desc,
+      amount:       parseFloat(document.getElementById("exp-amount").value) || 0,
+      category:     document.getElementById("exp-cat").value,
+      expense_date: document.getElementById("exp-date").value,
+      notes:        document.getElementById("exp-notes").value,
+    };
+    try {
+      if (id !== null) await api.put(`/api/expenses/${id}`, data);
+      else             await api.post("/api/expenses", data);
+      toast(id !== null ? "Expense updated" : "Expense added", "success");
+      _hideModal();
+      loadExpenses();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function deleteExpense(id) {
+    if (!confirm("Delete this expense?")) return;
+    try {
+      await api.del(`/api/expenses/${id}`);
+      toast("Deleted", "info");
+      loadExpenses();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+// ── Summary ────────────────────────────────────────────────────
+  const MONTH_NAMES = ["January","February","March","April","May","June",
+                       "July","August","September","October","November","December"];
+  const MONTH_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  let _summaryYear  = new Date().getFullYear();
+  let _summaryMonth = new Date().getMonth() + 1;
+  let _summaryChart = null;
+
+  async function loadSummary() {
+    const label = document.getElementById("summary-month-label");
+    if (label) label.textContent = `${MONTH_NAMES[_summaryMonth - 1]} ${_summaryYear}`;
+    const el = document.getElementById("summary-content");
+    if (!el) return;
+    el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⏳</div><p>Loading…</p></div>`;
+    try {
+      // Fetch current month, FY total, and last 6 months for chart
+      const [s, fy] = await Promise.all([
+        api.get(`/api/summary?year=${_summaryYear}&month=${_summaryMonth}`),
+        api.get(`/api/summary/fy?year=${_summaryYear}&month=${_summaryMonth}`),
+      ]);
+      // Fetch last 6 months for chart (in background)
+      const chartMonths = [];
+      for (let i = 5; i >= 0; i--) {
+        let m = _summaryMonth - i, y = _summaryYear;
+        while (m < 1) { m += 12; y--; }
+        chartMonths.push({ y, m });
+      }
+      const chartData = await Promise.all(
+        chartMonths.map(({y, m}) => api.get(`/api/summary?year=${y}&month=${m}`).catch(() => null))
+      );
+      el.innerHTML = _renderSummary(s, fy);
+      _drawSummaryChart(chartMonths, chartData);
+    } catch(e) { toast("Failed to load summary", "error"); }
+  }
+
+  function _drawSummaryChart(months, data) {
+    const canvas = document.getElementById("summary-chart");
+    if (!canvas || typeof Chart === "undefined") return;
+    if (_summaryChart) { _summaryChart.destroy(); _summaryChart = null; }
+    const labels   = months.map(({m}) => MONTH_SHORT[m - 1]);
+    const revenue  = data.map(d => d ? d.revenue : 0);
+    const profit   = data.map(d => d ? d.net_profit : 0);
+    _summaryChart = new Chart(canvas, {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: "Revenue",
+            data: revenue,
+            backgroundColor: "rgba(77,158,255,.25)",
+            borderColor: "rgba(77,158,255,.6)",
+            borderWidth: 1,
+            borderRadius: 4,
+          },
+          {
+            label: "Net Profit",
+            data: profit,
+            backgroundColor: profit.map(v => v >= 0 ? "rgba(0,230,118,.3)" : "rgba(255,68,102,.3)"),
+            borderColor:     profit.map(v => v >= 0 ? "rgba(0,230,118,.7)" : "rgba(255,68,102,.7)"),
+            borderWidth: 1,
+            borderRadius: 4,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { labels: { color: "#9898b2", font: { family: "'Outfit'", size: 11 }, boxWidth: 10, padding: 16 } },
+          tooltip: {
+            backgroundColor: "#13131a",
+            borderColor: "#1a1a24",
+            borderWidth: 1,
+            titleColor: "#e6e6f0",
+            bodyColor: "#9898b2",
+            callbacks: {
+              label: ctx => ` ${ctx.dataset.label}: ${new Intl.NumberFormat("en-AU",{style:"currency",currency:"AUD"}).format(ctx.raw)}`,
+            },
+          },
+        },
+        scales: {
+          x: { grid: { color: "rgba(255,255,255,.04)" }, ticks: { color: "#60607a", font: { family: "'IBM Plex Mono'", size: 11 } } },
+          y: {
+            grid: { color: "rgba(255,255,255,.04)" },
+            ticks: {
+              color: "#60607a",
+              font: { family: "'IBM Plex Mono'", size: 11 },
+              callback: v => "$" + (Math.abs(v) >= 1000 ? (v/1000).toFixed(1)+"k" : v),
+            },
+          },
+        },
+      },
+    });
+  }
+
+  function _renderSummary(s, fy) {
+    const pc = (v) => v >= 0 ? "green" : "red";
+
+    const pill = (label, value, cls = "") => value
+      ? `<div class="sb-pill"><span class="sb-pill-label">${label}</span><span class="sb-pill-value ${cls}">${value}</span></div>`
+      : `<div class="sb-pill sb-pill-note"><span class="sb-pill-label">${label}</span></div>`;
+
+    const bubble = (icon, title, accentCls, mainValue, mainCls, pills) =>
+      `<div class="sb-bubble ${accentCls}">
+        <div class="sb-bubble-head">
+          <span class="sb-bubble-icon">${icon}</span>
+          <span class="sb-bubble-title">${title}</span>
+        </div>
+        <div class="sb-bubble-main ${mainCls}">${mainValue}</div>
+        <div class="sb-pills">${pills}</div>
+      </div>`;
+
+    const expPills = s.expenses_by_cat.length
+      ? s.expenses_by_cat.map(c => pill(c.category, fmtAUD(c.total), "red")).join("")
+      : pill("No expenses recorded this month", "");
+
+    const sellThruBar = `
+      <div class="sb-sell-through">
+        <div class="sb-sell-through-head">
+          <span class="sb-pill-label">Units received this month</span>
+          <span class="sb-pill-value">${s.inv_in_units}</span>
+        </div>
+        <div class="sb-sell-through-head" style="margin-top:6px">
+          <span class="sb-pill-label">Units sold this month</span>
+          <span class="sb-pill-value green">${s.units_sold}</span>
+        </div>
+      </div>`;
+
+    const fyStrip = fy ? `
+      <div class="fy-strip">
+        <span class="fy-strip-label">${fy.fy_label}</span>
+        <div class="fy-strip-divider"></div>
+        <div class="fy-strip-stat">
+          <span class="fy-strip-stat-label">Total Revenue</span>
+          <span class="fy-strip-stat-value green">${fmtAUD(fy.revenue)}</span>
+        </div>
+        <div class="fy-strip-divider"></div>
+        <div class="fy-strip-stat">
+          <span class="fy-strip-stat-label">Gross Profit</span>
+          <span class="fy-strip-stat-value ${pc(fy.gross_profit)}">${fmtAUD(fy.gross_profit)}</span>
+        </div>
+        <div class="fy-strip-divider"></div>
+        <div class="fy-strip-stat">
+          <span class="fy-strip-stat-label">Total Expenses</span>
+          <span class="fy-strip-stat-value red">${fmtAUD(fy.expenses_total)}</span>
+        </div>
+        <div class="fy-strip-divider"></div>
+        <div class="fy-strip-stat">
+          <span class="fy-strip-stat-label">Net Profit</span>
+          <span class="fy-strip-stat-value ${pc(fy.net_profit)}" style="font-size:20px">${fmtAUD(fy.net_profit)}</span>
+        </div>
+      </div>` : "";
+
+    // ── FY metrics row ──────────────────────────────────────────
+    const fyRow = fy ? `
+      <div class="summary-fy-row">
+        <div class="summary-fy-tag">${esc(fy.fy_label)}</div>
+        <div class="sfy-card">
+          <p class="sfy-label">Total Revenue</p>
+          <p class="sfy-value green">${fmtAUD(fy.revenue)}</p>
+        </div>
+        <div class="sfy-card">
+          <p class="sfy-label">Gross Profit</p>
+          <p class="sfy-value ${pc(fy.gross_profit)}">${fmtAUD(fy.gross_profit)}</p>
+        </div>
+        <div class="sfy-card">
+          <p class="sfy-label">Total Expenses</p>
+          <p class="sfy-value red">${fmtAUD(fy.expenses_total)}</p>
+        </div>
+        <div class="sfy-card sfy-card--hero">
+          <p class="sfy-label">Net Profit</p>
+          <p class="sfy-value ${pc(fy.net_profit)}">${fmtAUD(fy.net_profit)}</p>
+        </div>
+      </div>` : "";
+
+    // ── Chart ───────────────────────────────────────────────────
+    const chartCard = `
+      <div class="summary-chart-card">
+        <p class="summary-chart-title">Revenue &amp; Net Profit — Last 6 Months</p>
+        <div class="summary-chart-wrap">
+          <canvas id="summary-chart"></canvas>
+        </div>
+      </div>`;
+
+    // ── row helper ───────────────────────────────────────────────
+    const row = (label, value, cls = "") =>
+      `<div class="scard-row">
+        <span class="scard-row-label">${label}</span>
+        ${value ? `<span class="scard-row-value ${cls}">${value}</span>` : ""}
+      </div>`;
+
+    const card = (title, accentCls, heroValue, heroCls, rows) =>
+      `<div class="scard ${accentCls}">
+        <p class="scard-title">${title}</p>
+        <p class="scard-hero ${heroCls}">${heroValue}</p>
+        <div class="scard-rows">${rows}</div>
+      </div>`;
+
+    const expRows = s.expenses_by_cat.length
+      ? s.expenses_by_cat.map(c => row(c.category, fmtAUD(c.total), "red")).join("")
+      : row("No expenses this month", "");
+
+    const grid = `
+      <div class="summary-grid">
+        ${card("Stock In", "scard-blue", fmtAUD(s.inv_in), "",
+          row("Units received", s.inv_in_units) +
+          row("Units sold this month", s.units_sold, "green")
+        )}
+        ${card("Sales", "scard-green", fmtAUD(s.revenue), "green",
+          row(`${s.sales_count} sale${s.sales_count !== 1 ? "s" : ""}`) +
+          row("COGS", fmtAUD(s.cogs), "red") +
+          row("Shipping Out", fmtAUD(s.shipping_out), "red") +
+          row("Gross Profit", fmtAUD(s.gross_profit), pc(s.gross_profit))
+        )}
+        ${card("Expenses", "scard-red", fmtAUD(s.expenses_total), "red", expRows)}
+        ${card("Net Profit",
+          s.net_profit >= 0 ? "scard-profit-pos" : "scard-profit-neg",
+          fmtAUD(s.net_profit), pc(s.net_profit) + " scard-hero-xl",
+          row("Gross Profit", fmtAUD(s.gross_profit), pc(s.gross_profit)) +
+          row("Expenses", fmtAUD(s.expenses_total), "red")
+        )}
+        ${card("Pre-orders", "scard-yellow", fmtAUD(s.preorder_spend), "",
+          row("Deposits on pending pre-orders")
+        )}
+        ${card("Pending Orders", "scard-blue", fmtAUD(s.pending_value), "",
+          row(`${s.pending_count} order${s.pending_count !== 1 ? "s" : ""}`) +
+          row("Confirmed / Shipped — awaiting delivery")
+        )}
+      </div>`;
+
+    return fyRow + chartCard + grid;
+  }
+
+  function summaryPrevMonth() {
+    _summaryMonth--;
+    if (_summaryMonth < 1) { _summaryMonth = 12; _summaryYear--; }
+    loadSummary();
+  }
+
+  function summaryNextMonth() {
+    _summaryMonth++;
+    if (_summaryMonth > 12) { _summaryMonth = 1; _summaryYear++; }
+    loadSummary();
+  }
+
+// ── Utilities ──────────────────────────────────────────────────
+  function openTool(name) {
+    document.getElementById("util-index").style.display = "none";
+    document.querySelectorAll("[id^='util-']").forEach(el => {
+      if (el.id !== "util-index") el.style.display = "none";
+    });
+    const target = document.getElementById(`util-${name}`);
+    if (target) target.style.display = "";
+  }
+
+  function closeUtil() {
+    document.querySelectorAll("[id^='util-']").forEach(el => {
+      el.style.display = "none";
+    });
+    document.getElementById("util-index").style.display = "";
+  }
+
+  async function checkKmartStock() {
+    const sku    = (document.getElementById("kmart-sku")?.value    || "").trim();
+    const region = document.getElementById("kmart-region")?.value || "National";
+    const panel  = document.getElementById("kmart-results");
+    if (!sku) { toast("Enter a SKU first", "error"); return; }
+
+    panel.innerHTML = `<div class="empty-state"><div class="empty-state-icon" style="font-size:32px">⏳</div><p>Checking stock for <strong>${esc(sku)}</strong>…<br><span style="font-size:12px;color:var(--t4)">${region === "National" ? "Sweeping all states — this can take a few seconds" : ""}</span></p></div>`;
+
+    try {
+      const res = await api.get(`/api/utilities/kmart-stock?sku=${encodeURIComponent(sku)}&region=${encodeURIComponent(region)}`);
+      _renderKmartResults(panel, res, sku, region);
+    } catch(e) {
+      panel.innerHTML = `<div class="util-error"><p class="util-error-title">Error</p><p>${esc(e.message)}</p></div>`;
+    }
+  }
+
+  const STATE_NAMES = { NSW:"New South Wales", VIC:"Victoria", QLD:"Queensland", SA:"South Australia", WA:"Western Australia", TAS:"Tasmania", NT:"Northern Territory", ACT:"ACT" };
+
+  function _renderKmartResults(panel, res, sku, region) {
+    const hd    = res.home_delivery ?? 0;
+    const hdCls = hd > 0 ? "kmart-avail-yes" : "kmart-avail-no";
+
+    const stateRows = (res.states || []).map(s => {
+      const t = s.cnc_total;
+      const cls = t == null ? "" : t > 0 ? "kmart-avail-yes" : "kmart-avail-no";
+      const val = t == null ? `<span style="color:var(--t4)">unavailable</span>`
+                            : `<span class="${cls}">${t > 0 ? `✓ ${t}` : "✗ 0"}</span>`;
+      return `<tr>
+        <td class="ksc-store">${esc(STATE_NAMES[s.state] || s.state)}</td>
+        <td class="ksc-suburb" style="font-family:var(--mono)">${esc(s.postcode)}</td>
+        <td class="ksc-avail">${val}</td>
+        <td class="ksc-suburb">${s.stores == null ? "—" : s.stores + " store" + (s.stores !== 1 ? "s" : "")}</td>
+      </tr>`;
+    }).join("");
+
+    panel.innerHTML = `
+      <div class="kmart-results-header">
+        <p class="kmart-results-title">SKU <span class="mono">${esc(sku)}</span></p>
+        <p class="kmart-results-sub">${region === "National" ? "National + all states" : (STATE_NAMES[region] || region)}${res.pool ? ` · Pool: ${esc(res.pool)}` : ""}</p>
+      </div>
+
+      <div style="background:var(--b1);border-radius:var(--radius);padding:18px;margin-bottom:20px">
+        <p style="font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--t4);margin-bottom:8px">Home Delivery — National</p>
+        <p class="${hdCls}" style="font-family:var(--mono);font-size:34px;font-weight:700;line-height:1">${hd}</p>
+        <p style="font-size:12px;color:var(--t3);margin-top:6px">units available for online delivery (national pool)</p>
+      </div>
+
+      <p style="font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--t4);margin-bottom:8px">Click &amp; Collect by State</p>
+      <table class="ksc-table">
+        <thead><tr><th>State</th><th>Postcode</th><th>C&amp;C Stock</th><th>Nearby Stores</th></tr></thead>
+        <tbody>${stateRows}</tbody>
+      </table>
+      <p style="font-size:11px;color:var(--t4);margin-top:10px;line-height:1.5">Click &amp; Collect figures reflect stores near each state's capital city. Home delivery is a single national pool.</p>`;
+  }
+
+// ── eBay Market Research ───────────────────────────────────────
+  let _researchData = null;   // { active, sold }
+  let _researchCost = 0;      // cost price of the item being researched
+
+  function openEbayResearch(itemId) {
+    const item = _inventory.find(x => x.id === itemId);
+    if (!item) { toast("Item not found", "error"); return; }
+    _researchCost = parseFloat(item.cost_price) || 0;
+    _researchData = null;
+    _researchIntl = false;
+    loadEbaySelling();   // refresh plan prefs
+
+    document.getElementById("research-item-name").textContent = item.product_name;
+    document.getElementById("research-query").value = item.product_name;
+    document.getElementById("ebay-research-panel").classList.add("open");
+    document.getElementById("ebay-research-scrim").classList.add("open");
+    runEbayResearch();
+  }
+
+  async function runEbayResearch() {
+    const query = (document.getElementById("research-query")?.value || "").trim();
+    if (!query) { toast("Enter a search term", "error"); return; }
+    _researchData = null;
+    _researchTab("listed");
+    document.getElementById("research-body").innerHTML =
+      `<div class="research-loading"><div class="spinner"></div><p>Searching eBay…</p></div>`;
+    document.getElementById("research-footer").innerHTML = "";
+
+    try {
+      const res = await api.get(`/api/ebay/research?item=${encodeURIComponent(query)}`);
+      _researchData = res;
+      _researchTab("listed");
+      _renderResearchFooter();
+    } catch(e) {
+      document.getElementById("research-body").innerHTML =
+        `<div class="util-error"><p class="util-error-title">Research failed</p><p>${esc(e.message)}</p><p style="font-size:12px;color:var(--t3);margin-top:8px">Check your eBay API credentials in Settings.</p></div>`;
+    }
+  }
+
+  function closeEbayResearch() {
+    document.getElementById("ebay-research-panel").classList.remove("open");
+    document.getElementById("ebay-research-scrim").classList.remove("open");
+  }
+
+  function _researchTab(which) {
+    document.getElementById("research-tab-listed").classList.toggle("active", which === "listed");
+    document.getElementById("research-tab-sold").classList.toggle("active", which === "sold");
+    if (!_researchData) return;
+    const body = document.getElementById("research-body");
+    const section = which === "listed" ? _researchData.active : _researchData.sold;
+
+    if (!section) { body.innerHTML = `<div class="empty-state"><p>No data.</p></div>`; return; }
+    if (section.error) {
+      const isSold = which === "sold";
+      body.innerHTML = `<div class="util-error">
+        <p class="util-error-title">${isSold ? "Sold data unavailable" : "Couldn't load listings"}</p>
+        <p>${esc(section.error)}</p>
+        ${isSold ? `<p style="font-size:12px;color:var(--t3);margin-top:8px">eBay's sold-items (Marketplace Insights) API requires special access approval. Current listings still work.</p>` : ""}
+      </div>`;
+      return;
+    }
+
+    const items = section.items || [];
+    const s = section.summary || {};
+    if (!items.length) {
+      // Sandbox note only applies to the listed tab (Browse API); sold data is
+      // scraped from the live site and works regardless of environment.
+      const isSandbox = _researchData.environment === "sandbox" && which === "listed";
+      body.innerHTML = isSandbox
+        ? `<div class="util-error">
+             <p class="util-error-title">No results — you're on eBay Sandbox</p>
+             <p>The sandbox has no real product catalogue, so listing searches return nothing. Switch to <strong>Production</strong> in Settings → eBay Integration to get live listing data.</p>
+           </div>`
+        : `<div class="empty-state"><div class="empty-state-icon">🔍</div><div class="empty-state-title">No ${which === "listed" ? "active listings" : "sold items"} found</div><p>Nothing matched “${esc(_researchData.query || _researchData.item)}”. Try a shorter or more generic product name.</p></div>`;
+      return;
+    }
+
+    const excludedNote = s.excluded > 0
+      ? `<p class="research-excluded-note">${s.excluded} outlier${s.excluded !== 1 ? "s" : ""} (e.g. multi-packs / cases) excluded from these stats</p>`
+      : "";
+    const sourceNote = (which === "sold" && section.source === "scrape")
+      ? `<p class="research-excluded-note">From eBay's public sold listings</p>`
+      : "";
+
+    const summary = `
+      <div class="research-summary">
+        <div class="rs-stat"><span class="rs-label">Lowest</span><span class="rs-val">${fmtAUD(s.min)}</span></div>
+        <div class="rs-stat"><span class="rs-label">Average</span><span class="rs-val rs-accent">${fmtAUD(s.avg)}</span></div>
+        <div class="rs-stat"><span class="rs-label">Highest</span><span class="rs-val">${fmtAUD(s.max)}</span></div>
+      </div>
+      ${excludedNote}${sourceNote}`;
+
+    const rows = items.map(it => `
+      <a class="research-row${it.outlier ? " research-row-outlier" : ""}" ${it.url ? `href="${esc(it.url)}" target="_blank" rel="noopener"` : ""}>
+        ${it.image ? `<img class="research-thumb" src="${esc(it.image)}" alt="" />` : `<div class="research-thumb research-thumb-blank"></div>`}
+        <div class="research-row-main">
+          <p class="research-row-title">${esc(it.title || "—")}</p>
+          <div class="research-row-meta">
+            <span class="research-cond">${esc(it.condition || "—")}</span>
+            ${which === "sold" && it.sold_date ? `<span>· Sold ${fmtDate(it.sold_date)}</span>` : ""}
+            ${which === "listed" && it.feedback != null ? `<span>· ${it.feedback} feedback</span>` : ""}
+            ${it.outlier ? `<span class="research-outlier-tag">outlier</span>` : ""}
+          </div>
+        </div>
+        <span class="research-price">${fmtAUD(it.price)}</span>
+      </a>`).join("");
+
+    body.innerHTML = summary + `<div class="research-list">${rows}</div>`;
+  }
+
+  let _researchIntl = false;
+
+  function _renderResearchFooter() {
+    const footer = document.getElementById("research-footer");
+    if (!footer || !_researchData) return;
+    // Prefer sold average; fall back to active average
+    const soldAvg = _researchData.sold && !_researchData.sold.error ? (_researchData.sold.summary?.avg || 0) : 0;
+    const actAvg  = _researchData.active && !_researchData.active.error ? (_researchData.active.summary?.avg || 0) : 0;
+    const benchmark = soldAvg || actAvg;
+    const benchLabel = soldAvg ? "Avg sold price (eBay AU)" : "Avg listed price (eBay AU)";
+
+    const fees   = calcEbayFees({ salePrice: benchmark, intl: _researchIntl });
+    const net    = fees.takeHome - _researchCost;
+    const margin = benchmark > 0 ? (net / benchmark) * 100 : 0;
+    const cls    = net >= 0 ? "green" : "red";
+
+    footer.innerHTML = `
+      <div class="research-compare">
+        <div class="rc-row"><span class="rc-label">My cost price</span><span class="rc-val">${fmtAUD(_researchCost)}</span></div>
+        <div class="rc-row"><span class="rc-label">${benchLabel}</span><span class="rc-val">${fmtAUD(benchmark)}</span></div>
+        <div class="rc-row"><span class="rc-label">eBay fees (est.)</span><span class="rc-val red">-${fmtAUD(fees.totalFees)}</span></div>
+        <div class="rc-row rc-profit"><span class="rc-label">Net profit after fees</span><span class="rc-val ${cls}">${net >= 0 ? "+" : ""}${fmtAUD(net)}</span></div>
+        <div class="rc-row"><span class="rc-label">Margin</span><span class="rc-val ${cls}">${margin.toFixed(1)}%</span></div>
+      </div>
+      <label class="research-intl-toggle">
+        <input type="checkbox" ${_researchIntl ? "checked" : ""} onchange="App._toggleResearchIntl(this.checked)" />
+        International sale (+3% fee)
+      </label>
+      <p class="research-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}</p>`;
+  }
+
+  function _toggleResearchIntl(checked) {
+    _researchIntl = checked;
+    _renderResearchFooter();
+  }
+
+  async function testEbayConnection() {
+    const btn = document.getElementById("ebay-test-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Testing…"; }
+    try {
+      await saveEbaySettings();
+      const res = await api.post("/api/ebay/test-connection", {});
+      toast(res.message || "Connection OK", "success");
+    } catch(e) {
+      toast(e.message, "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Test Connection"; }
+    }
+  }
+
+// ── eBay Fee Calculator (Utilities) ────────────────────────────
+  async function _initFeeCalc() {
+    await loadEbaySelling();
+    const planEl = document.getElementById("fc-plan");
+    if (planEl) planEl.value = _ebaySelling.selling_plan;
+    const below = document.getElementById("fc-below");
+    if (below) below.checked = _ebaySelling.below_standard;
+    const abn = document.getElementById("fc-abn");
+    if (abn) abn.checked = _ebaySelling.abn_exempt;
+  }
+
+  function _feeCalcInput() {
+    const price = parseFloat(document.getElementById("fc-price")?.value) || 0;
+    if (price > 0) calcFeeTool();
+  }
+
+  function calcFeeTool() {
+    const price   = parseFloat(document.getElementById("fc-price")?.value)   || 0;
+    const postage = parseFloat(document.getElementById("fc-postage")?.value) || 0;
+    const el = document.getElementById("fc-results");
+    if (!el) return;
+    if (price <= 0) {
+      el.innerHTML = `<div class="empty-state"><div class="empty-state-icon" style="font-size:40px">🧮</div><p>Enter a sale price to see your itemised eBay fee breakdown and take-home.</p></div>`;
+      return;
+    }
+    const f = calcEbayFees({
+      salePrice:     price,
+      postage:       postage,
+      plan:          document.getElementById("fc-plan")?.value || "pro",
+      intl:          !!document.getElementById("fc-intl")?.checked,
+      belowStandard: !!document.getElementById("fc-below")?.checked,
+      abnExempt:     !!document.getElementById("fc-abn")?.checked,
+    });
+    el.innerHTML = _feeBreakdownHtml(f, price, postage);
+  }
+
+  function _feeBreakdownHtml(f, salePrice, postage) {
+    const line = (label, val, cls = "") =>
+      `<div class="fc-line"><span class="fc-lbl">${label}</span><span class="fc-amt ${cls}">${val}</span></div>`;
+    let rows = line("Sale Price", fmtAUD(salePrice));
+    if (postage > 0) rows += line("+ Postage", fmtAUD(postage));
+    rows += `<div class="fc-divider"></div>`;
+    rows += line("Total Transaction Value", `<strong>${fmtAUD(f.total)}</strong>`);
+    rows += `<div class="fc-divider"></div>`;
+    if (f.plan === "pro") {
+      if (f.fvfCapped) {
+        rows += line("Final Value Fee (capped at $440)", "-" + fmtAUD(f.fvf), "red");
+      } else {
+        rows += line("Final Value Fee (13.4%)", "-" + fmtAUD(f.fvf1), "red");
+        if (f.fvf2 > 0) rows += line("FVF Tier 2 (2.4%)", "-" + fmtAUD(f.fvf2), "red");
+      }
+    } else {
+      rows += line("Transaction Fee (Free plan)", fmtAUD(0));
+    }
+    if (f.penalty > 0) rows += line("Below Standard Penalty (5.5%)", "-" + fmtAUD(f.penalty), "red");
+    if (f.intlFee > 0) rows += line("International Fee (3%)", "-" + fmtAUD(f.intlFee), "red");
+    if (f.gst > 0)     rows += line("GST on Fees (10%)", "-" + fmtAUD(f.gst), "red");
+    rows += `<div class="fc-divider"></div>`;
+    rows += line("Total Fees", "-" + fmtAUD(f.totalFees), "red");
+    rows += `<div class="fc-takehome"><span>Your Take-Home</span><span>${fmtAUD(f.takeHome)}</span></div>`;
+    return `<div class="fc-breakdown">${rows}</div>`;
+  }
+
 // ── Init ───────────────────────────────────────────────────────
   function init() {
+    setTheme(getTheme());   // re-asserts attr + syncs picker if rendered
     loadStats();
     loadOrders();
     pollEmailStatus();
+    loadEbaySelling();   // so fee calcs work before visiting Settings
     // Set up inventory subtab button on first render
     const btn = document.getElementById("inv-action-btn");
     if (btn) btn.innerHTML = `<button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`;
@@ -841,13 +2627,26 @@ const container = document.getElementById("merchant-toggles");
 
   // ── Public ─────────────────────────────────────────────────────
   return {
-    switchTab, setSidebarFilter, setSidebarMerchant,
-    loadOrders, loadInventory, loadSalesData, loadSalesTab,
-    toggleOrder, openOrderModal, deleteOrder,
-    openInventoryModal, deleteInventoryItem, switchInvSubtab, _pickSuggestion,
-    openSaleModal, deleteSale,
-    checkEmails, saveConfig, saveMerchants,
+    switchTab, setTheme, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
+    loadOrders, loadInventory, loadSalesTab,
+    toggleOrder, openOrderModal, deleteOrder, duplicateOrder,
+    _onOrderSelect, clearOrderSelection, deleteSelectedOrders, bulkUpdateOrderStatus,
+    openInventoryModal, deleteInventoryItem, switchInvSubtab, _pickSuggestion, _toggleOutOfStock,
+    openSaleModal, deleteSale, fulfillPresale, _doFulfill,
+    loadPreorders, openPreorderModal, duplicatePreorder, deletePreorder, markPreorderArrived,
+    openPasteEmailModal, _extractPastedEmail,
+    openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,
+    loadExpenses, openExpenseModal, _submitExpense, deleteExpense,
+    loadSummary, summaryPrevMonth, summaryNextMonth,
+    openTool, closeUtil, checkKmartStock,
+    checkEmails, checkEmailsToday, saveConfig, saveMerchants,
+    addImapAccount, removeImapAccount,
+    loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
+    openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
+    calcFeeTool, _feeCalcInput,
+    _ebayEnvChange, _copyEbayCallback,
     closeModal, debounce,
-    _trackingToggle, _invMargin, _saleItemChange, _saleProfit,
+    _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
+    _addSaleRow, _removeSaleRow, _saleRowChange, _saleTotalProfit,
   };
 })();
