@@ -26,3 +26,15 @@ def test_settings_demo_card_present():
     assert 'id="demo-data-control"' in HTML
     assert "Re-run setup" in HTML
     assert "loadDemoControl" in JS and "clearDemoData" in JS and "loadDemoFromSettings" in JS
+
+
+def test_onboarding_overlay_hides_via_overlay_hidden():
+    # Regression guard: the wizard must hide through `.overlay.hidden { display:none }`.
+    # An ID-level `#onboarding-overlay { display: ... }` rule (specificity 1,0,0) outranks
+    # `.overlay.hidden` (0,2,0) and stops the overlay ever hiding — Finish/Skip become no-ops.
+    import re
+    css = pathlib.Path("static/css/style.css").read_text(encoding="utf-8")
+    m = re.search(r"#onboarding-overlay\s*\{([^}]*)\}", css)
+    assert not (m and "display" in m.group(1)), \
+        "#onboarding-overlay must not set `display` (it overrides .overlay.hidden and breaks dismissal)"
+    assert 'id="onboarding-overlay" class="overlay hidden"' in HTML

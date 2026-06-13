@@ -2394,7 +2394,7 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 }
 
 /* ── Onboarding wizard ─────────────────────────────────────────────── */
-#onboarding-overlay { display: flex; align-items: center; justify-content: center; z-index: 1000; }
+/* No ID-level display rule here: the .overlay / .overlay.hidden classes handle show/hide (like the shared modal). An ID rule would outrank .overlay.hidden and stop the wizard dismissing. */
 .wiz {
   width: min(460px, 92vw); background: var(--bg-card); border: 1px solid var(--border);
   border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); padding: 24px; max-height: 90vh; overflow-y: auto;
