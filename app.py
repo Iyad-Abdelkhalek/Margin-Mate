@@ -218,6 +218,11 @@ def api_stats():
     return jsonify(database.get_stats())
 
 
+@app.route("/api/dashboard", methods=["GET"])
+def api_dashboard():
+    return jsonify(database.get_dashboard())
+
+
 # ── Email API ─────────────────────────────────────────────────────────────────
 
 @app.route("/api/email/check", methods=["POST"])

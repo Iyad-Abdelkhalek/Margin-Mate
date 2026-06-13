@@ -1,7 +1,7 @@
 import os
 import sqlite3
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta, date
 
 import paths
 
@@ -1161,4 +1161,125 @@ def get_fy_summary(year: int, month: int):
         "gross_profit":   round(gross_profit, 2),
         "expenses_total": round(expenses_total, 2),
         "net_profit":     round(net_profit, 2),
+    }
+
+
+# ── Dashboard ───────────────────────────────────────────────────────────────
+
+def get_dashboard(today=None, low_stock_threshold=3):
+    """Aggregates for the hero Dashboard. `today` is an ISO date string (injectable for tests)."""
+    if today is None:
+        today = datetime.now(timezone.utc).date().isoformat()
+    today_d     = date.fromisoformat(today)
+    week_start  = (today_d - timedelta(days=6)).isoformat()
+    trend_start = (today_d - timedelta(days=29)).isoformat()
+    ym          = today[:7]
+
+    conn = get_conn()
+    c = conn.cursor()
+
+    def _period(where, params):
+        revenue, cost, shipping, count, units = c.execute(f"""
+            SELECT
+              COALESCE(SUM(sale_price * quantity_sold), 0),
+              COALESCE(SUM(cost_price  * quantity_sold), 0),
+              COALESCE(SUM(shipping_cost), 0),
+              COUNT(*),
+              COALESCE(SUM(quantity_sold), 0)
+            FROM sales
+            WHERE status = 'completed' AND {where}
+        """, params).fetchone()
+        profit = revenue - cost - shipping
+        margin = (profit / revenue * 100) if revenue > 0 else 0
+        return {
+            "revenue":     round(revenue, 2),
+            "profit":      round(profit, 2),
+            "margin_pct":  round(margin, 2),
+            "sales_count": count,
+            "units":       units,
+        }
+
+    today_stats = _period("date(sale_date) = ?", (today,))
+    week_stats  = _period("date(sale_date) BETWEEN ? AND ?", (week_start, today))
+    month_stats = _period("strftime('%Y-%m', sale_date) = ?", (ym,))
+
+    low_stock = [dict(r) for r in c.execute("""
+        SELECT id, product_name, sku, quantity
+        FROM inventory
+        WHERE quantity > 0 AND quantity <= ?
+        ORDER BY quantity ASC, product_name ASC
+        LIMIT 8
+    """, (low_stock_threshold,)).fetchall()]
+    low_stock_count = c.execute(
+        "SELECT COUNT(*) FROM inventory WHERE quantity > 0 AND quantity <= ?",
+        (low_stock_threshold,),
+    ).fetchone()[0]
+
+    to_ship = [dict(r) for r in c.execute("""
+        SELECT id, product_name, quantity_sold, sale_price, sale_date
+        FROM sales
+        WHERE status = 'presale'
+        ORDER BY sale_date ASC, id ASC
+        LIMIT 8
+    """).fetchall()]
+    to_ship_count = c.execute(
+        "SELECT COUNT(*) FROM sales WHERE status = 'presale'"
+    ).fetchone()[0]
+
+    top_sellers = [
+        {
+            "product_name": r["product_name"],
+            "units":        r["units"],
+            "revenue":      round(r["revenue"], 2),
+            "profit":       round(r["profit"], 2),
+        }
+        for r in c.execute("""
+            SELECT product_name,
+                   COALESCE(SUM(quantity_sold), 0) AS units,
+                   COALESCE(SUM(sale_price * quantity_sold), 0) AS revenue,
+                   COALESCE(SUM(sale_price * quantity_sold
+                                - cost_price * quantity_sold
+                                - COALESCE(shipping_cost, 0)), 0) AS profit
+            FROM sales
+            WHERE status = 'completed'
+            GROUP BY product_name
+            ORDER BY profit DESC, revenue DESC
+            LIMIT 5
+        """).fetchall()
+    ]
+
+    trend_rows = {
+        r["d"]: r
+        for r in c.execute("""
+            SELECT date(sale_date) AS d,
+                   COALESCE(SUM(sale_price * quantity_sold), 0) AS revenue,
+                   COALESCE(SUM(sale_price * quantity_sold
+                                - cost_price * quantity_sold
+                                - COALESCE(shipping_cost, 0)), 0) AS profit
+            FROM sales
+            WHERE status = 'completed' AND date(sale_date) BETWEEN ? AND ?
+            GROUP BY date(sale_date)
+        """, (trend_start, today)).fetchall()
+    }
+    trend = []
+    for i in range(29, -1, -1):
+        dstr = (today_d - timedelta(days=i)).isoformat()
+        row = trend_rows.get(dstr)
+        trend.append({
+            "date":    dstr,
+            "revenue": round(row["revenue"], 2) if row else 0,
+            "profit":  round(row["profit"], 2) if row else 0,
+        })
+
+    conn.close()
+    return {
+        "today":            today_stats,
+        "week":             week_stats,
+        "month":            month_stats,
+        "low_stock":        low_stock,
+        "low_stock_count":  low_stock_count,
+        "to_ship":          to_ship,
+        "to_ship_count":    to_ship_count,
+        "top_sellers":      top_sellers,
+        "trend":            trend,
     }
