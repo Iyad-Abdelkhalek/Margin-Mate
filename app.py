@@ -89,10 +89,17 @@ def _wait_for_flask(port: int, timeout: float = 10.0) -> bool:
     return False
 
 
+_DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU"}
+
+
 def load_config():
     import json
     with open(CONFIG_PATH) as f:
-        return json.load(f)
+        cfg = json.load(f)
+    prefs = cfg.setdefault("preferences", {})
+    for k, v in _DEFAULT_PREFERENCES.items():
+        prefs.setdefault(k, v)
+    return cfg
 
 
 def save_config(cfg):
@@ -442,6 +449,13 @@ def api_update_config():
             cfg["imap"]["accounts"] = merged
     if "merchants" in data:
         cfg["merchants"] = data["merchants"]
+    if "preferences" in data:
+        incoming = data["preferences"] or {}
+        prefs = cfg.setdefault("preferences", {})
+        if incoming.get("currency"):
+            prefs["currency"] = str(incoming["currency"])[:8]
+        if incoming.get("locale"):
+            prefs["locale"] = str(incoming["locale"])[:16]
     save_config(cfg)
     reschedule_checker(cfg)
     return jsonify({"success": True})

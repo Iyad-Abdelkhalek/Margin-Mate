@@ -1,4 +1,23 @@
 {
+  "preferences": {
+    "currency": "AUD",
+    "locale": "en-AU"
+  },
+  "ebay": {
+    "environment": "sandbox",
+    "client_id": "",
+    "client_secret": "",
+    "ru_name": "",
+    "marketplace": "EBAY_AU",
+    "selling_plan": "pro",
+    "below_standard": false,
+    "abn_exempt": false,
+    "access_token": "",
+    "refresh_token": "",
+    "token_expiry": "",
+    "app_token": "",
+    "app_token_expiry": ""
+  },
   "imap": {
     "host": "imap.gmail.com",
     "port": 993,
@@ -32,6 +51,10 @@
     },
     "BigW": {
       "sender_patterns": ["bigw.com.au"],
+      "enabled": true
+    },
+    "JBHiFi": {
+      "sender_patterns": ["order.jbhifi.com.au", "jbhifi.com.au"],
       "enabled": true
     }
   }
