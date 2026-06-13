@@ -20,3 +20,9 @@ def test_boot_gate_and_controller_present():
 
 def test_finish_persists_flag():
     assert "onboarding_complete: true" in JS
+
+
+def test_settings_demo_card_present():
+    assert 'id="demo-data-control"' in HTML
+    assert "Re-run setup" in HTML
+    assert "loadDemoControl" in JS and "clearDemoData" in JS and "loadDemoFromSettings" in JS

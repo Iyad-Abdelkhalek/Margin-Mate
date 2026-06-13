@@ -307,6 +307,13 @@
         </div>
 
         <div class="card">
+          <h3 class="card-title">Setup &amp; Sample Data</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Re-run the first-run setup, or load/remove demo data for screenshots and trials.</p>
+          <button class="btn btn-secondary" onclick="App.openOnboarding()">Re-run setup wizard</button>
+          <div id="demo-data-control" style="margin-top:14px"></div>
+        </div>
+
+        <div class="card">
           <h3 class="card-title">Email Accounts</h3>
           <div id="imap-accounts-list"></div>
           <button class="btn btn-ghost btn-sm" onclick="App.addImapAccount()" style="margin-top:12px">+ Add Account</button>

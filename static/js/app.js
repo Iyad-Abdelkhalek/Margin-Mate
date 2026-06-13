@@ -203,7 +203,7 @@ const App = (() => {
     if (name === "preorders") { loadPreorders(); }
     if (name === "expenses")  { loadExpenses(); }
     if (name === "summary")   { loadSummary(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
   }
@@ -2851,6 +2851,37 @@ const App = (() => {
     try { await api.put("/api/config", { preferences: { onboarding_complete: true } }); } catch (e) {}
   }
 
+  async function loadDemoControl() {
+    const el = document.getElementById("demo-data-control");
+    if (!el) return;
+    try {
+      const s = await api.get("/api/demo/status");
+      el.innerHTML = s.present
+        ? `<button class="btn btn-ghost" onclick="App.clearDemoData()">Clear sample data</button>
+           <span style="font-size:12px;color:var(--t3);margin-left:8px">Demo data is currently loaded.</span>`
+        : `<button class="btn btn-secondary" onclick="App.loadDemoFromSettings()">Load sample data</button>`;
+    } catch (e) { /* leave empty */ }
+  }
+
+  async function loadDemoFromSettings() {
+    try {
+      await api.post("/api/demo/load", {});
+      toast("Sample data loaded", "success");
+      loadDemoControl();
+      loadDashboard();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function clearDemoData() {
+    if (!confirm("Remove all sample data? Your real records are kept.")) return;
+    try {
+      await api.post("/api/demo/clear", {});
+      toast("Sample data cleared", "info");
+      loadDemoControl();
+      loadDashboard();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
   async function init() {
     setTheme(getTheme());           // re-asserts attr + syncs picker if rendered
     await loadMoneyPrefs();         // currency/locale ready before first money render
@@ -2887,6 +2918,7 @@ const App = (() => {
     _ebayEnvChange, _copyEbayCallback,
     closeModal, debounce,
     openOnboarding, onboardingNext, onboardingBack, onboardingConnect, onboardingLoadDemo, onboardingFinish, onboardingSkip, _wizTaxLabel,
+    loadDemoFromSettings, clearDemoData,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
     _addSaleRow, _removeSaleRow, _saleRowChange, _saleTotalProfit,
   };
