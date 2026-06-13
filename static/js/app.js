@@ -1699,7 +1699,7 @@ const App = (() => {
     const el = document.getElementById("email-check-info");
     if (!el) return;
     const last = s.last_check
-      ? fmtDate(s.last_check) + " " + new Date(s.last_check).toLocaleTimeString("en-AU")
+      ? fmtDate(s.last_check) + " " + new Date(s.last_check).toLocaleTimeString(_money.locale)
       : "Never";
     el.innerHTML = `
       <div class="check-row"><span class="check-key">Status</span><span class="check-val">${esc(s.status)}</span></div>
