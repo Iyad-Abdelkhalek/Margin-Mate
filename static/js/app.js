@@ -1791,6 +1791,11 @@ const App = (() => {
           </label>
         </div>`).join("");
 
+      const prefs = _config.preferences || {};
+      const curEl = document.getElementById("cfg-currency");
+      const locEl = document.getElementById("cfg-locale");
+      if (curEl) curEl.value = prefs.currency || "AUD";
+      if (locEl) locEl.value = prefs.locale  || "en-AU";
       pollEmailStatus();
     } catch(e) { toast("Failed to load config", "error"); }
   }
@@ -1805,6 +1810,18 @@ const App = (() => {
     }};
     try { await api.put("/api/config", data); toast("Saved", "success"); loadConfig(); }
     catch(e) { toast(e.message, "error"); }
+  }
+
+  async function saveMoneyPrefs() {
+    const currency = document.getElementById("cfg-currency")?.value || "AUD";
+    const locale   = document.getElementById("cfg-locale")?.value   || "en-AU";
+    try {
+      await api.put("/api/config", { preferences: { currency, locale } });
+      _money = { currency, locale };
+      toast("Currency updated", "success");
+      loadStats();   // re-render the money on cards immediately
+      if (document.getElementById("tab-dashboard")?.classList.contains("active")) loadDashboard();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   async function saveMerchants() {
@@ -2649,7 +2666,7 @@ const App = (() => {
     loadExpenses, openExpenseModal, _submitExpense, deleteExpense,
     loadSummary, summaryPrevMonth, summaryNextMonth,
     openTool, closeUtil, checkKmartStock,
-    checkEmails, checkEmailsToday, saveConfig, saveMerchants,
+    checkEmails, checkEmailsToday, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,

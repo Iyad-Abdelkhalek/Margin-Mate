@@ -267,6 +267,33 @@
         </div>
 
         <div class="card">
+          <h3 class="card-title">Currency &amp; Region</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">How amounts and dates are shown across the app. Saved on this device.</p>
+          <label style="display:block;font-size:12px;font-weight:600;color:var(--t2);margin-bottom:6px">Currency</label>
+          <select id="cfg-currency" class="input input-full" onchange="App.saveMoneyPrefs()">
+            <option value="AUD">AUD — Australian Dollar</option>
+            <option value="USD">USD — US Dollar</option>
+            <option value="GBP">GBP — British Pound</option>
+            <option value="EUR">EUR — Euro</option>
+            <option value="CAD">CAD — Canadian Dollar</option>
+            <option value="NZD">NZD — New Zealand Dollar</option>
+            <option value="JPY">JPY — Japanese Yen</option>
+            <option value="SGD">SGD — Singapore Dollar</option>
+          </select>
+          <label style="display:block;font-size:12px;font-weight:600;color:var(--t2);margin:14px 0 6px">Number &amp; date format</label>
+          <select id="cfg-locale" class="input input-full" onchange="App.saveMoneyPrefs()">
+            <option value="en-AU">English (Australia)</option>
+            <option value="en-US">English (United States)</option>
+            <option value="en-GB">English (United Kingdom)</option>
+            <option value="en-CA">English (Canada)</option>
+            <option value="en-NZ">English (New Zealand)</option>
+            <option value="de-DE">Deutsch (Germany)</option>
+            <option value="fr-FR">Français (France)</option>
+            <option value="ja-JP">日本語 (Japan)</option>
+          </select>
+        </div>
+
+        <div class="card">
           <h3 class="card-title">Email Accounts</h3>
           <div id="imap-accounts-list"></div>
           <button class="btn btn-ghost btn-sm" onclick="App.addImapAccount()" style="margin-top:12px">+ Add Account</button>
