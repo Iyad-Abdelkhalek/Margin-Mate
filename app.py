@@ -1,6 +1,7 @@
 import os
 import sys
 import socket
+import logging
 import threading
 from datetime import datetime, timezone
 
@@ -11,13 +12,26 @@ from apscheduler.schedulers.background import BackgroundScheduler
 import paths
 import database
 import email_parser as ep
+import ebay_api
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
 
 _RESOURCE_DIR = paths.get_resource_dir()
 _DATA_DIR = paths.get_data_dir()
+_app_port = None          # set when Flask binds its port
 CONFIG_PATH = os.path.join(_DATA_DIR, "config.json")
+
+# ── Logging (write to file when running as a frozen exe with no console) ──────
+if getattr(sys, "frozen", False):
+    _log_path = os.path.join(_DATA_DIR, "margin_mate.log")
+    logging.basicConfig(
+        filename=_log_path,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    sys.stdout = open(_log_path, "a", buffering=1)
+    sys.stderr = sys.stdout
 
 # On first run copy the example config so the user has something to edit
 if not os.path.exists(CONFIG_PATH):
@@ -89,15 +103,15 @@ def save_config(cfg):
 
 # ── Background jobs ───────────────────────────────────────────────────────────
 
-def run_email_check():
+def run_email_check(days_override=None):
     global email_status
     if not _check_lock.acquire(blocking=False):
         return
     try:
         email_status["status"] = "running"
-        email_status["message"] = "Checking emails..."
+        email_status["message"] = "Checking emails..." if days_override is None else "Checking today's emails..."
         cfg = load_config()
-        checker = ep.EmailChecker(cfg)
+        checker = ep.EmailChecker(cfg, days_override=days_override)
         count = checker.check_and_process()
         email_status["last_check"] = _now()
         email_status["status"] = "idle"
@@ -112,13 +126,15 @@ def run_email_check():
 
 
 def reschedule_checker(cfg):
-    interval = cfg.get("imap", {}).get("check_interval_seconds", 300)
+    imap = cfg.get("imap", {})
     if scheduler.get_job("email_check"):
         scheduler.remove_job("email_check")
-    scheduler.add_job(
-        run_email_check, "interval", seconds=interval,
-        id="email_check", misfire_grace_time=60,
-    )
+    if imap.get("auto_check", True):
+        interval = imap.get("check_interval_seconds", 300)
+        scheduler.add_job(
+            run_email_check, "interval", seconds=interval,
+            id="email_check", misfire_grace_time=60,
+        )
 
 
 # ── Frontend ──────────────────────────────────────────────────────────────────
@@ -163,6 +179,31 @@ def api_delete_order(order_id):
     return jsonify({"success": True})
 
 
+@app.route("/api/orders/bulk-delete", methods=["POST"])
+def api_bulk_delete_orders():
+    ids = request.json.get("ids", []) if request.json else []
+    ids = [int(i) for i in ids if str(i).isdigit()]
+    count = database.bulk_delete_orders(ids)
+    return jsonify({"success": True, "deleted": count})
+
+
+@app.route("/api/orders/bulk-update", methods=["POST"])
+def api_bulk_update_orders():
+    data = request.json or {}
+    ids = [int(i) for i in data.get("ids", []) if str(i).isdigit()]
+    status = data.get("status", "")
+    count = database.bulk_update_order_status(ids, status)
+    return jsonify({"success": True, "updated": count})
+
+
+@app.route("/api/orders/<int:order_id>/duplicate", methods=["POST"])
+def api_duplicate_order(order_id):
+    new_id = database.duplicate_order(order_id)
+    if new_id is None:
+        return jsonify({"success": False, "error": "Not found"}), 404
+    return jsonify({"success": True, "id": new_id}), 201
+
+
 # ── Stats API ─────────────────────────────────────────────────────────────────
 
 @app.route("/api/stats", methods=["GET"])
@@ -174,7 +215,9 @@ def api_stats():
 
 @app.route("/api/email/check", methods=["POST"])
 def api_email_check():
-    t = threading.Thread(target=run_email_check, daemon=True)
+    data = request.json or {}
+    days = 0 if data.get("today_only") else None
+    t = threading.Thread(target=run_email_check, kwargs={"days_override": days}, daemon=True)
     t.start()
     return jsonify({"success": True})
 
@@ -215,6 +258,13 @@ def api_delete_inventory(item_id):
     return jsonify({"success": True})
 
 
+@app.route("/api/inventory/<int:item_id>/fifo-cost", methods=["GET"])
+def api_fifo_cost(item_id):
+    qty = max(1, int(request.args.get("qty", 1)))
+    total = database.get_fifo_cost(item_id, qty)
+    return jsonify({"total_cost": total})
+
+
 # ── Sales API ─────────────────────────────────────────────────────────────────
 
 @app.route("/api/sales", methods=["GET"])
@@ -236,6 +286,121 @@ def api_delete_sale(sale_id):
     return jsonify({"success": True})
 
 
+@app.route("/api/sales/<int:sale_id>/fulfill", methods=["POST"])
+def api_fulfill_presale(sale_id):
+    data = request.json or {}
+    ok, result = database.fulfill_presale(sale_id, data.get("shipping_cost"))
+    if not ok:
+        return jsonify({"success": False, "error": result}), 400
+    return jsonify({"success": True, **(result or {})})
+
+
+# ── Pre-orders API ───────────────────────────────────────────────────────────
+
+@app.route("/api/preorders", methods=["GET"])
+def api_get_preorders():
+    return jsonify(database.get_preorders())
+
+
+@app.route("/api/preorders/stats", methods=["GET"])
+def api_preorder_stats():
+    return jsonify(database.get_preorder_stats())
+
+
+@app.route("/api/preorders", methods=["POST"])
+def api_add_preorder():
+    item_id = database.add_preorder(request.json or {})
+    return jsonify({"success": True, "id": item_id}), 201
+
+
+@app.route("/api/preorders/<int:item_id>", methods=["PUT"])
+def api_update_preorder(item_id):
+    ok = database.update_preorder(item_id, request.json or {})
+    return jsonify({"success": ok})
+
+
+@app.route("/api/preorders/<int:item_id>", methods=["DELETE"])
+def api_delete_preorder(item_id):
+    database.delete_preorder(item_id)
+    return jsonify({"success": True})
+
+
+@app.route("/api/preorders/parse-email", methods=["POST"])
+def api_parse_email_for_preorder():
+    data = request.json or {}
+    result = ep.parse_email_for_preorder(data.get("text", ""), data.get("html", ""))
+    return jsonify(result)
+
+
+@app.route("/api/preorders/scan-emails", methods=["POST"])
+def api_scan_emails_for_preorders():
+    data = request.json or {}
+    from_date = data.get("from_date")
+    to_date   = data.get("to_date")
+    if not from_date or not to_date:
+        return jsonify({"error": "from_date and to_date are required"}), 400
+    try:
+        cfg     = load_config()
+        results = ep.scan_emails_for_preorders(cfg, from_date, to_date, data.get("keyword", ""))
+        return jsonify(results)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/preorders/<int:item_id>/duplicate", methods=["POST"])
+def api_duplicate_preorder(item_id):
+    new_id = database.duplicate_preorder(item_id)
+    if new_id is None:
+        return jsonify({"success": False, "error": "Not found"}), 404
+    return jsonify({"success": True, "id": new_id}), 201
+
+
+# ── Summary API ──────────────────────────────────────────────────────────────
+
+@app.route("/api/summary", methods=["GET"])
+def api_summary():
+    now = datetime.now(timezone.utc)
+    year  = int(request.args.get("year",  now.year))
+    month = int(request.args.get("month", now.month))
+    return jsonify(database.get_summary(year, month))
+
+
+@app.route("/api/summary/fy", methods=["GET"])
+def api_fy_summary():
+    now = datetime.now(timezone.utc)
+    year  = int(request.args.get("year",  now.year))
+    month = int(request.args.get("month", now.month))
+    return jsonify(database.get_fy_summary(year, month))
+
+
+# ── Expenses API ─────────────────────────────────────────────────────────────
+
+@app.route("/api/expenses", methods=["GET"])
+def api_get_expenses():
+    return jsonify(database.get_expenses())
+
+@app.route("/api/expenses/stats", methods=["GET"])
+def api_expense_stats():
+    return jsonify(database.get_expense_stats())
+
+@app.route("/api/expenses", methods=["POST"])
+def api_add_expense():
+    expense_id = database.add_expense(request.json or {})
+    return jsonify({"success": True, "id": expense_id}), 201
+
+@app.route("/api/expenses/<int:expense_id>", methods=["PUT"])
+def api_update_expense(expense_id):
+    database.update_expense(expense_id, request.json or {})
+    return jsonify({"success": True})
+
+@app.route("/api/expenses/<int:expense_id>", methods=["DELETE"])
+def api_delete_expense(expense_id):
+    database.delete_expense(expense_id)
+    return jsonify({"success": True})
+
+
 # ── Config API ────────────────────────────────────────────────────────────────
 
 @app.route("/api/config", methods=["GET"])
@@ -243,8 +408,12 @@ def api_get_config():
     import copy
     cfg = load_config()
     masked = copy.deepcopy(cfg)
-    if masked.get("imap", {}).get("password"):
-        masked["imap"]["password"] = "••••••••"
+    imap = masked.get("imap", {})
+    if imap.get("password"):
+        imap["password"] = "••••••••"
+    for acc in imap.get("accounts", []):
+        if acc.get("password"):
+            acc["password"] = "••••••••"
     return jsonify(masked)
 
 
@@ -253,14 +422,504 @@ def api_update_config():
     cfg = load_config()
     data = request.json or {}
     if "imap" in data:
-        for k, v in data["imap"].items():
-            if k == "password" and v == "••••••••":
-                continue
-            cfg["imap"][k] = v
+        incoming = data["imap"]
+        # Shared settings
+        for k in ("check_interval_seconds", "scan_days_back", "auto_check"):
+            if k in incoming:
+                cfg["imap"][k] = incoming[k]
+        # Multi-account array
+        if "accounts" in incoming:
+            existing = cfg["imap"].get("accounts", [])
+            merged = []
+            for i, acc in enumerate(incoming["accounts"]):
+                saved_pw = existing[i]["password"] if i < len(existing) else ""
+                merged.append({
+                    "host":     acc.get("host", "imap.gmail.com"),
+                    "port":     int(acc.get("port", 993)),
+                    "username": acc.get("username", ""),
+                    "password": saved_pw if acc.get("password") == "••••••••" else acc.get("password", ""),
+                })
+            cfg["imap"]["accounts"] = merged
     if "merchants" in data:
         cfg["merchants"] = data["merchants"]
     save_config(cfg)
+    reschedule_checker(cfg)
     return jsonify({"success": True})
+
+
+# ── eBay API ──────────────────────────────────────────────────────────────────
+
+import re as _re_ebay
+
+# Matches multi-pack / case listings that should be excluded from price stats.
+# Deliberately conservative to avoid flagging single boxes (e.g. "Box (36 packs)"
+# must NOT match, so bare "packs"/"Nx" are excluded).
+_MULTIPACK_RE = _re_ebay.compile(
+    r"\bcases?\b"                       # case / cases / sealed case
+    r"|\bcarton\b"
+    r"|\blot\s+of\b"
+    r"|\bbundle\s+of\b"
+    r"|\bset\s+of\s+\d+\b"
+    r"|\b([2-9]|\d{2,})\s*(?:x\s*)?(?:booster\s+)?boxes\b"   # "6 boxes", "2 booster boxes"
+    r"|\bx\s*([2-9]|\d{2,})\s*(?:booster\s+)?boxes\b",       # "x6 boxes"
+    _re_ebay.IGNORECASE,
+)
+
+
+def _ebay_cfg():
+    return load_config().get("ebay", {})
+
+
+def _ebay_callback_url():
+    port = _app_port or request.host.split(":")[-1]
+    return f"http://localhost:{port}/api/ebay/callback"
+
+
+def _ensure_ebay_token(ebay):
+    """Refresh the access token if it's expired or about to expire. Returns updated ebay dict."""
+    expiry = ebay.get("token_expiry", "")
+    if not expiry:
+        return ebay
+    exp_dt = datetime.fromisoformat(expiry)
+    if exp_dt.tzinfo is None:
+        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+    if exp_dt <= datetime.now(timezone.utc):
+        tokens = ebay_api.refresh_access_token(
+            ebay["client_id"], ebay["client_secret"],
+            ebay["refresh_token"], ebay.get("environment", "sandbox"),
+        )
+        ebay["access_token"] = tokens["access_token"]
+        if "refresh_token" in tokens:
+            ebay["refresh_token"] = tokens["refresh_token"]
+        from datetime import timedelta
+        ebay["token_expiry"] = (
+            datetime.now(timezone.utc) + timedelta(seconds=tokens.get("expires_in", 7200))
+        ).isoformat()
+        cfg = load_config()
+        cfg["ebay"] = ebay
+        save_config(cfg)
+    return ebay
+
+
+@app.route("/api/ebay/status", methods=["GET"])
+def api_ebay_status():
+    ebay = _ebay_cfg()
+    return jsonify({
+        "connected":    bool(ebay.get("access_token") and ebay.get("refresh_token")),
+        "environment":  ebay.get("environment", "sandbox"),
+        "callback_url": _ebay_callback_url(),
+    })
+
+
+@app.route("/api/ebay/auth-url", methods=["GET"])
+def api_ebay_auth_url():
+    ebay = _ebay_cfg()
+    if not ebay.get("client_id"):
+        return jsonify({"error": "eBay Client ID not set"}), 400
+    if not ebay.get("ru_name"):
+        return jsonify({"error": "eBay RuName not set"}), 400
+    url = ebay_api.get_auth_url(
+        ebay["client_id"], ebay["ru_name"], ebay.get("environment", "sandbox")
+    )
+    return jsonify({"url": url})
+
+
+@app.route("/api/ebay/callback", methods=["GET"])
+def api_ebay_callback():
+    code  = request.args.get("code", "")
+    error = request.args.get("error", "")
+    if error:
+        return f"<html><body><h3>eBay auth error: {error}</h3><p>Close this tab and try again.</p></body></html>", 400
+    if not code:
+        return "<html><body><h3>No code received.</h3><p>Close this tab and try again.</p></body></html>", 400
+    try:
+        ebay = _ebay_cfg()
+        tokens = ebay_api.exchange_code(
+            ebay["client_id"], ebay["client_secret"],
+            code, ebay["ru_name"], ebay.get("environment", "sandbox"),
+        )
+        from datetime import timedelta
+        expiry = (
+            datetime.now(timezone.utc) + timedelta(seconds=tokens.get("expires_in", 7200))
+        ).isoformat()
+        ebay["access_token"]  = tokens["access_token"]
+        ebay["refresh_token"] = tokens.get("refresh_token", ebay.get("refresh_token", ""))
+        ebay["token_expiry"]  = expiry
+        cfg = load_config()
+        cfg["ebay"] = ebay
+        save_config(cfg)
+        return (
+            "<html><body style='font-family:sans-serif;padding:40px;text-align:center'>"
+            "<h2>✅ eBay Connected!</h2>"
+            "<p>You can close this tab and return to Margin Mate.</p>"
+            "<script>setTimeout(()=>window.close(),2000)</script>"
+            "</body></html>"
+        )
+    except Exception as e:
+        return f"<html><body><h3>Error: {e}</h3></body></html>", 500
+
+
+@app.route("/api/ebay/save-settings", methods=["POST"])
+def api_ebay_save_settings():
+    data = request.json or {}
+    cfg  = load_config()
+    ebay = cfg.get("ebay", {})
+    # Changing environment or credentials invalidates any cached app token.
+    if (("environment" in data and data["environment"] != ebay.get("environment"))
+            or ("client_id" in data and data["client_id"] != ebay.get("client_id"))
+            or ("client_secret" in data and data["client_secret"] not in ("", "••••••••", ebay.get("client_secret")))):
+        ebay["app_token"] = ""
+        ebay["app_token_expiry"] = ""
+        ebay["app_token_env"] = ""
+        ebay["app_token_client"] = ""
+    for k in ("client_id", "client_secret", "ru_name", "environment", "marketplace",
+              "selling_plan", "below_standard", "abn_exempt"):
+        if k in data:
+            ebay[k] = data[k]
+    cfg["ebay"] = ebay
+    save_config(cfg)
+    return jsonify({"success": True})
+
+
+@app.route("/api/ebay/sync", methods=["POST"])
+def api_ebay_sync():
+    cfg  = load_config()
+    ebay = cfg.get("ebay", {})
+    if not ebay.get("access_token"):
+        return jsonify({"error": "eBay not connected — click Connect first"}), 400
+    try:
+        ebay     = _ensure_ebay_token(ebay)
+        days     = int((request.json or {}).get("days_back", 30))
+        orders   = ebay_api.get_orders(ebay["access_token"], ebay.get("environment", "sandbox"), days)
+        imported = 0
+        updated  = 0
+        for o in orders:
+            mapped = ebay_api.map_order(o)
+            added  = database.upsert_order_by_uid(mapped)
+            if added:
+                imported += 1
+            else:
+                updated += 1
+        return jsonify({"success": True, "imported": imported, "updated": updated, "total": len(orders)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/ebay/disconnect", methods=["POST"])
+def api_ebay_disconnect():
+    cfg  = load_config()
+    ebay = cfg.get("ebay", {})
+    ebay["access_token"]  = ""
+    ebay["refresh_token"] = ""
+    ebay["token_expiry"]  = ""
+    cfg["ebay"] = ebay
+    save_config(cfg)
+    return jsonify({"success": True})
+
+
+def _ebay_key_mismatch(ebay):
+    """Return a helpful message if the stored keys don't match the environment."""
+    env = ebay.get("environment", "sandbox")
+    cid = ebay.get("client_id", "")
+    if env == "production" and "-SBX-" in cid:
+        return ("You're set to Production but your App ID is a Sandbox key (contains "
+                "“-SBX-”). Enter your Production App ID and Cert ID from "
+                "developer.ebay.com (the keys under the Production tab).")
+    if env == "sandbox" and "-PRD-" in cid:
+        return ("You're set to Sandbox but your App ID is a Production key (contains "
+                "“-PRD-”). Switch Environment to Production, or enter your Sandbox keys.")
+    return None
+
+
+def _ensure_app_token(ebay, force=False):
+    """Fetch/refresh the client-credentials app token used for Browse research.
+
+    The cached token is only reused if it hasn't expired AND was minted for the
+    same environment + client_id it's about to be used against (switching from
+    sandbox to production must not reuse the old token)."""
+    env = ebay.get("environment", "sandbox")
+    expiry = ebay.get("app_token_expiry", "")
+    same_env = ebay.get("app_token_env") == env
+    same_app = ebay.get("app_token_client") == ebay.get("client_id")
+    if not force and ebay.get("app_token") and expiry and same_env and same_app:
+        exp_dt = datetime.fromisoformat(expiry)
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if exp_dt > datetime.now(timezone.utc):
+            return ebay["app_token"]
+    # (re)fetch
+    tok = ebay_api.get_app_token(ebay["client_id"], ebay["client_secret"], env)
+    ebay["app_token"] = tok["access_token"]
+    ebay["app_token_env"] = env
+    ebay["app_token_client"] = ebay.get("client_id")
+    from datetime import timedelta
+    ebay["app_token_expiry"] = (
+        datetime.now(timezone.utc) + timedelta(seconds=tok.get("expires_in", 7200) - 60)
+    ).isoformat()
+    cfg = load_config()
+    cfg["ebay"] = ebay
+    save_config(cfg)
+    return ebay["app_token"]
+
+
+@app.route("/api/ebay/test-connection", methods=["POST"])
+def api_ebay_test_connection():
+    cfg  = load_config()
+    ebay = cfg.get("ebay", {})
+    if not ebay.get("client_id") or not ebay.get("client_secret"):
+        return jsonify({"error": "Enter and save your App ID and Cert ID first"}), 400
+    mismatch = _ebay_key_mismatch(ebay)
+    if mismatch:
+        return jsonify({"error": mismatch}), 400
+    try:
+        token = _ensure_app_token(ebay, force=True)
+        return jsonify({"success": True, "message": "Credentials valid — app token acquired",
+                        "token_preview": token[:12] + "…"})
+    except Exception as e:
+        msg = str(e)
+        if "invalid_client" in msg:
+            msg = "eBay rejected these credentials (invalid_client). Double-check the App ID and Cert ID match your selected environment."
+        return jsonify({"error": msg}), 502
+
+
+@app.route("/api/ebay/research", methods=["GET"])
+def api_ebay_research():
+    item = (request.args.get("item") or "").strip()
+    if not item:
+        return jsonify({"error": "item is required"}), 400
+    cfg  = load_config()
+    ebay = cfg.get("ebay", {})
+    if not ebay.get("client_id") or not ebay.get("client_secret"):
+        return jsonify({"error": "eBay API credentials not set — configure them in Settings"}), 400
+    mismatch = _ebay_key_mismatch(ebay)
+    if mismatch:
+        return jsonify({"error": mismatch}), 400
+
+    env = ebay.get("environment", "sandbox")
+    mkt = ebay.get("marketplace", "EBAY_AU")
+
+    # Clean the query: drop parentheticals and overly long tails that hurt matching
+    import re as _re
+    clean = _re.sub(r"\(.*?\)", " ", item)
+    clean = _re.sub(r"\s+", " ", clean).strip()
+    words = clean.split()
+    if len(words) > 8:
+        clean = " ".join(words[:8])
+    query = clean or item
+
+    try:
+        token = _ensure_app_token(ebay)
+    except Exception as e:
+        return jsonify({"error": f"Could not authenticate with eBay: {e}"}), 502
+
+    def summarise(rows):
+        """Tag outliers and summarise on the remaining 'normal' prices.
+
+        Two-stage filter so high-priced multi-packs (e.g. a case of 6 booster
+        boxes) never inflate the average:
+          1. Title keywords flag obvious multi-packs/cases — reliable even when
+             they make up a large share of results (where IQR alone fails).
+          2. IQR removes any remaining statistical outliers from what's left.
+        Flagged items still appear in the list, just excluded from the stats."""
+        priced = [r for r in rows if r.get("price")]
+        for r in rows:
+            r["outlier"] = False
+        if not priced:
+            return {"count": 0, "avg": 0, "min": 0, "max": 0, "median": 0, "excluded": 0}
+
+        def _quantile(data, q):
+            if len(data) == 1:
+                return data[0]
+            pos = (len(data) - 1) * q
+            lo = int(pos)
+            frac = pos - lo
+            if lo + 1 < len(data):
+                return data[lo] + (data[lo + 1] - data[lo]) * frac
+            return data[lo]
+
+        # Stage 1 — keyword-based multipack/case detection
+        for r in priced:
+            if _MULTIPACK_RE.search(r.get("title", "")):
+                r["outlier"] = True
+
+        # Stage 2 — ratio-to-median band on the remaining prices.
+        # The median is robust to outliers, so anything priced far below or above
+        # it is almost certainly a different product (a single promo card, loose
+        # cards, a half box, or a case) rather than the item being researched.
+        normal = [r for r in priced if not r["outlier"]]
+        nprices = sorted(r["price"] for r in normal)
+        if len(nprices) >= 4:
+            med = _quantile(nprices, 0.5)
+            if med > 0:
+                lower, upper = med * 0.4, med * 2.5
+                for r in normal:
+                    if r["price"] < lower or r["price"] > upper:
+                        r["outlier"] = True
+
+        kept = sorted(r["price"] for r in priced if not r["outlier"])
+        if not kept:                       # everything flagged — fall back to all
+            for r in priced:
+                r["outlier"] = False
+            kept = sorted(r["price"] for r in priced)
+
+        return {
+            "count":    len(kept),
+            "avg":      round(sum(kept) / len(kept), 2),
+            "min":      round(kept[0], 2),
+            "max":      round(kept[-1], 2),
+            "median":   round(_quantile(kept, 0.5), 2),
+            "excluded": len(priced) - len(kept),
+        }
+
+    result = {"ok": True, "item": item, "query": query, "marketplace": mkt, "environment": env}
+
+    def _search(fn):
+        """Run a search; on a 401 (stale token) refetch the token once and retry."""
+        nonlocal token
+        try:
+            return fn(token)
+        except Exception as e:
+            if "401" in str(e):
+                token = _ensure_app_token(ebay, force=True)
+                return fn(token)
+            raise
+
+    # Active listings (Browse API — generally available)
+    try:
+        active = _search(lambda t: ebay_api.search_active(t, query, env, mkt, 10))
+        result["active"] = {"items": active, "summary": summarise(active)}
+    except Exception as e:
+        result["active"] = {"error": str(e)}
+
+    # Sold listings — try the Insights API first, then fall back to scraping
+    # eBay's public "sold listings" page (works without special API access).
+    try:
+        sold = _search(lambda t: ebay_api.search_sold(t, query, env, mkt, 10))
+        result["sold"] = {"items": sold, "summary": summarise(sold), "source": "api"}
+    except Exception:
+        try:
+            sold = ebay_api.scrape_sold(query, mkt, 10)
+            result["sold"] = {"items": sold, "summary": summarise(sold), "source": "scrape"}
+        except Exception as e2:
+            result["sold"] = {"error": str(e2)}
+
+    return jsonify(result)
+
+
+# ── Utilities API ────────────────────────────────────────────────────────────
+
+# State → representative (capital city) postcode for Click & Collect lookups
+_KMART_STATE_POSTCODES = {
+    "NSW": "2000", "VIC": "3000", "QLD": "4000", "SA": "5000",
+    "WA":  "6000", "TAS": "7000", "NT":  "0800", "ACT": "2600",
+}
+_KMART_GQL = "https://api.kmart.com.au/gateway/graphql"
+_kmart_session = None
+
+
+def _kmart_prime():
+    """Create a curl_cffi session impersonating Chrome and prime Akamai cookies."""
+    from curl_cffi import requests as creq
+    sess = creq.Session(impersonate="chrome")
+    sess.get("https://www.kmart.com.au/", timeout=20)
+    return sess
+
+
+def _kmart_query(keycode, postcode):
+    """Run getProductAvailability for one keycode + postcode. Returns availability dict."""
+    import json as _json, urllib.parse
+    global _kmart_session
+
+    query = ("query getProductAvailability($input:ProductAvailabilityQueryInput!)"
+             "{getProductAvailability(input:$input){availability{"
+             "HOME_DELIVERY{keycode poolName stock{available}} "
+             "CLICK_AND_COLLECT{stock{totalAvailable} locations{location{state postcode}}}}}}")
+    variables = {"input": {
+        "country": "AU",
+        "fulfilmentMethods": ["HOME_DELIVERY", "CLICK_AND_COLLECT"],
+        "products": [{
+            # quantity caps the returned "available" figure, so request a huge
+            # number to surface the true national stock level.
+            "keycode": keycode, "quantity": 999999,
+            "isClickAndCollectOnly": False, "isNationalInventory": True,
+        }],
+        "postcode": postcode,
+    }}
+    qs = urllib.parse.urlencode({
+        "operationName": "getProductAvailability",
+        "query": query,
+        "variables": _json.dumps(variables),
+    })
+    url = f"{_KMART_GQL}?{qs}"
+    headers = {"Referer": "https://www.kmart.com.au/", "accept": "*/*"}
+
+    def _do():
+        return _kmart_session.get(url, headers=headers, timeout=25)
+
+    if _kmart_session is None:
+        _kmart_session = _kmart_prime()
+    resp = _do()
+    # Re-prime once if Akamai blocked (cookies expired)
+    if resp.status_code == 403:
+        _kmart_session = _kmart_prime()
+        resp = _do()
+
+    if resp.status_code != 200:
+        raise RuntimeError(f"Kmart returned HTTP {resp.status_code}")
+    data = _json.loads(resp.text)
+    if "errors" in data:
+        raise RuntimeError(data["errors"][0].get("message", "GraphQL error"))
+    avail = data.get("data", {}).get("getProductAvailability", {}).get("availability")
+    if avail is None:
+        raise RuntimeError("No availability data — SKU may not exist")
+    return avail
+
+
+@app.route("/api/utilities/kmart-stock", methods=["GET"])
+def api_kmart_stock():
+    sku    = (request.args.get("sku")    or "").strip()
+    region = (request.args.get("region") or "National").strip()
+    if not sku:
+        return jsonify({"error": "SKU is required"}), 400
+
+    try:
+        # National Home Delivery number (postcode-independent pool).
+        base = _kmart_query(sku, "3000")
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+    hd_list = base.get("HOME_DELIVERY") or []
+    hd = hd_list[0] if hd_list else {}
+    home_delivery = hd.get("stock", {}).get("available", 0)
+    pool = hd.get("poolName")
+
+    # Click & Collect per state (each state queried at its capital postcode).
+    states_to_check = (
+        list(_KMART_STATE_POSTCODES.items())
+        if region == "National"
+        else [(region, _KMART_STATE_POSTCODES.get(region, "3000"))]
+    )
+
+    state_rows = []
+    for st, pc in states_to_check:
+        try:
+            avail = _kmart_query(sku, pc)
+            cnc_list = avail.get("CLICK_AND_COLLECT") or []
+            cnc = cnc_list[0] if cnc_list else {}
+            total = cnc.get("stock", {}).get("totalAvailable", 0)
+            stores = len(cnc.get("locations") or [])
+        except Exception:
+            total, stores = None, None
+        state_rows.append({"state": st, "postcode": pc, "cnc_total": total, "stores": stores})
+
+    return jsonify({
+        "ok":            True,
+        "sku":           sku,
+        "region":        region,
+        "home_delivery": home_delivery,
+        "pool":          pool,
+        "states":        state_rows,
+    })
 
 
 # ── Startup ───────────────────────────────────────────────────────────────────
@@ -270,28 +929,18 @@ def _start():
     fixed = database.rebuild_tracking_urls()
     if fixed:
         print(f"Rebuilt tracking URLs for {fixed} order(s)")
-    scheduler.start()
+scheduler.start()
 
 
 if __name__ == "__main__":
     _start()
 
-    # ── Desktop app mode (pywebview) ──────────────────────────────────────────
-    if getattr(sys, "frozen", False) or os.environ.get("MARGIN_MATE_DESKTOP"):
-        # Force EdgeChromium (WebView2) backend — avoids the pythonnet/WinForms
-        # DLL issue on Windows where Python.Runtime.dll fails to initialise.
-        os.environ.setdefault("PYWEBVIEW_GUI", "edgechromium")
-
-        try:
-            import webview
-        except Exception as e:
-            print(f"pywebview unavailable ({e}), falling back to browser mode", file=sys.stderr)
-            import webbrowser
-            port = 5000
-            app.run(debug=False, port=port, use_reloader=False)
-            sys.exit(0)
-
+    # ── Desktop app mode ──────────────────────────────────────────────────────
+    # Skip desktop mode only when explicitly requested (dev/debug use)
+    _browser_only = os.environ.get("MARGIN_MATE_BROWSER") or "--browser" in sys.argv
+    if not _browser_only:
         port = _find_free_port()
+        _app_port = port
 
         flask_thread = threading.Thread(
             target=lambda: app.run(debug=False, port=port, use_reloader=False),
@@ -303,24 +952,59 @@ if __name__ == "__main__":
             print("Flask did not start in time", file=sys.stderr)
             sys.exit(1)
 
+        url = f"http://localhost:{port}"
+
+        # ── Attempt 1: pywebview native window ────────────────────────────────
+        _webview_ok = False
+        os.environ.setdefault("PYWEBVIEW_GUI", "edgechromium")
         try:
+            import webview
             window = webview.create_window(
-                "Margin Mate",
-                f"http://localhost:{port}",
-                width=1280,
-                height=820,
-                min_size=(900, 600),
+                "Margin Mate", url,
+                width=1280, height=820, min_size=(900, 600),
             )
             webview.start()
+            _webview_ok = True
         except Exception as e:
-            # WebView2 not installed — open in default browser instead
-            print(f"pywebview failed ({e}), opening in browser", file=sys.stderr)
-            import webbrowser
-            webbrowser.open(f"http://localhost:{port}")
-            # Keep Flask running so the browser tab works
-            flask_thread.join()
+            print(f"pywebview failed ({e}), trying Edge app-mode", file=sys.stderr)
 
-    # ── Browser / dev mode ────────────────────────────────────────────────────
+        if _webview_ok:
+            sys.exit(0)
+
+        # ── Attempt 2: Edge / Chrome in --app mode (no address bar) ──────────
+        import subprocess
+        _edge_candidates = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            "msedge",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            "chrome",
+        ]
+        _app_opened = False
+        for _browser in _edge_candidates:
+            try:
+                subprocess.Popen(
+                    [_browser, f"--app={url}",
+                     "--no-first-run", "--disable-extensions",
+                     f"--window-size=1280,820"],
+                )
+                _app_opened = True
+                print(f"Opened in app-mode window via {_browser}", file=sys.stderr)
+                break
+            except (FileNotFoundError, OSError):
+                continue
+
+        if not _app_opened:
+            # ── Attempt 3: plain browser fallback ─────────────────────────────
+            print("No app-mode browser found, opening in default browser", file=sys.stderr)
+            import webbrowser
+            webbrowser.open(url)
+
+        # Keep Flask alive while the window is open
+        flask_thread.join()
+
+    # ── Browser / dev mode (MARGIN_MATE_BROWSER=1 or --browser flag) ─────────
     else:
-        print("Order Tracker running at http://localhost:5000")
-        app.run(debug=False, port=5000, use_reloader=False)
+        port = _find_free_port()
+        print(f"Order Tracker running at http://localhost:{port}")
+        app.run(debug=False, port=port, use_reloader=False)
