@@ -1311,6 +1311,7 @@ def clear_demo_data():
     """Delete ONLY is_demo=1 rows; real data (is_demo=0) is never touched. Returns delete counts."""
     conn = get_conn()
     c = conn.cursor()
+    # FK-safe delete order (child rows first; superset of _DEMO_TABLES)
     order = ("inventory_batches", "sales", "orders", "preorders", "expenses", "inventory")
     counts = {}
     for t in order:
