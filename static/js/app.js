@@ -2781,14 +2781,14 @@ const App = (() => {
   }
 
   function _wizShow(n) {
-    _wizStep = Math.max(1, Math.min(3, n));
+    _wizStep = Math.max(1, Math.min(2, n));
     document.querySelectorAll("#onboarding-overlay .wiz-step").forEach(s =>
       s.classList.toggle("active", Number(s.dataset.step) === _wizStep));
     document.querySelectorAll("#onboarding-overlay .wiz-dot").forEach(d =>
       d.classList.toggle("active", Number(d.dataset.step) <= _wizStep));
     document.getElementById("wiz-back").style.display   = _wizStep === 1 ? "none" : "";
-    document.getElementById("wiz-next").style.display   = _wizStep === 3 ? "none" : "";
-    document.getElementById("wiz-finish").style.display = _wizStep === 3 ? "" : "none";
+    document.getElementById("wiz-next").style.display   = _wizStep === 2 ? "none" : "";
+    document.getElementById("wiz-finish").style.display = _wizStep === 2 ? "" : "none";
   }
 
   function openOnboarding() {
@@ -2825,21 +2825,6 @@ const App = (() => {
     _finishOnboarding();
     switchTab("settings");
     toast(which === "ebay" ? "Connect eBay below in Settings." : "Add your email account below in Settings.", "info");
-  }
-
-  async function onboardingLoadDemo() {
-    const btn = document.getElementById("wiz-demo-btn");
-    const hint = document.getElementById("wiz-demo-hint");
-    if (btn) { btn.disabled = true; btn.textContent = "Loading…"; }
-    try {
-      await api.post("/api/demo/load", {});
-      if (btn) btn.textContent = "Sample data loaded ✓";
-      if (hint) hint.textContent = "Your dashboard is now populated. Finish to explore.";
-      loadDashboard();
-    } catch (e) {
-      toast(e.message, "error");
-      if (btn) { btn.disabled = false; btn.textContent = "Load sample data"; }
-    }
   }
 
   function onboardingFinish() { _finishOnboarding(); }
@@ -2917,7 +2902,7 @@ const App = (() => {
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,
     closeModal, debounce,
-    openOnboarding, onboardingNext, onboardingBack, onboardingConnect, onboardingLoadDemo, onboardingFinish, onboardingSkip, _wizTaxLabel,
+    openOnboarding, onboardingNext, onboardingBack, onboardingConnect, onboardingFinish, onboardingSkip, _wizTaxLabel,
     loadDemoFromSettings, clearDemoData,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
     _addSaleRow, _removeSaleRow, _saleRowChange, _saleTotalProfit,

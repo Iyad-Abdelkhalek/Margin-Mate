@@ -6,8 +6,9 @@ JS = pathlib.Path("static/js/app.js").read_text(encoding="utf-8")
 
 def test_wizard_markup_present():
     assert 'id="onboarding-overlay"' in HTML
-    assert HTML.count("wiz-step") >= 3
-    assert 'data-step="1"' in HTML and 'data-step="2"' in HTML and 'data-step="3"' in HTML
+    assert HTML.count("wiz-step") >= 2
+    assert 'data-step="1"' in HTML and 'data-step="2"' in HTML
+    assert 'data-step="3"' not in HTML          # demo-load slide removed
     assert 'id="wiz-currency"' in HTML and 'id="wiz-locale"' in HTML and 'id="wiz-tax"' in HTML
 
 
@@ -15,7 +16,6 @@ def test_boot_gate_and_controller_present():
     assert "openOnboarding" in JS
     assert "onboarding_complete" in JS
     assert "function taxLabel" in JS
-    assert "/api/demo/load" in JS
 
 
 def test_finish_persists_flag():

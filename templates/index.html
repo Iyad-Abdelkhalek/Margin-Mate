@@ -629,7 +629,6 @@
       <div class="wiz-progress">
         <span class="wiz-dot active" data-step="1"></span>
         <span class="wiz-dot" data-step="2"></span>
-        <span class="wiz-dot" data-step="3"></span>
       </div>
       <button class="wiz-skip" onclick="App.onboardingSkip()">Skip</button>
     </div>
@@ -671,14 +670,7 @@
         <button class="btn btn-secondary" onclick="App.onboardingConnect('email')">Connect email</button>
         <button class="btn btn-secondary" onclick="App.onboardingConnect('ebay')">Connect eBay</button>
       </div>
-      <p class="wiz-hint">No rush — skip ahead and connect later.</p>
-    </div>
-
-    <div class="wiz-step" data-step="3">
-      <h2 class="wiz-title">Try it with sample data</h2>
-      <p class="wiz-sub">Load a realistic demo dataset to explore the dashboard right away. You can clear it anytime in Settings.</p>
-      <button id="wiz-demo-btn" class="btn btn-primary" onclick="App.onboardingLoadDemo()">Load sample data</button>
-      <p class="wiz-hint" id="wiz-demo-hint"></p>
+      <p class="wiz-hint">No rush — you can connect anytime from Settings.</p>
     </div>
 
     <div class="wiz-foot">
