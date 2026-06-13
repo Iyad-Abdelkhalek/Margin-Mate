@@ -193,6 +193,7 @@ const App = (() => {
     document.querySelector(`.nav-item[data-tab="${name}"]`)?.classList.add("active");
     document.querySelector(`.mtab[data-tab="${name}"]`)?.classList.add("active");
     document.querySelector(".app-content")?.scrollTo(0, 0);
+    if (name === "dashboard") { loadDashboard(); }
     if (name === "orders")    { loadStats(); loadOrders(); }
     if (name === "inventory") { loadStats(); loadInventory(); }
     if (name === "sales")     { loadStats(); loadSalesTab(); }
@@ -2638,6 +2639,16 @@ const App = (() => {
     return `<div class="fc-breakdown">${rows}</div>`;
   }
 
+  // ── Dashboard (full implementation in Task 6) ──────────────────
+  async function loadDashboard() {
+    const el = document.getElementById("dashboard-content");
+    if (!el) return;
+    try {
+      const d = await api.get("/api/dashboard");
+      el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📊</div><p>Dashboard loading… ${d.month.sales_count} sales this month.</p></div>`;
+    } catch (e) { el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><p>Couldn't load dashboard.</p></div>`; }
+  }
+
 // ── Init ───────────────────────────────────────────────────────
   async function init() {
     setTheme(getTheme());           // re-asserts attr + syncs picker if rendered
@@ -2654,7 +2665,7 @@ const App = (() => {
 
   // ── Public ─────────────────────────────────────────────────────
   return {
-    switchTab, setTheme, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
+    switchTab, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
     loadOrders, loadInventory, loadSalesTab,
     toggleOrder, openOrderModal, deleteOrder, duplicateOrder,
     _onOrderSelect, clearOrderSelection, deleteSelectedOrders, bulkUpdateOrderStatus,
