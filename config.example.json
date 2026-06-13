@@ -1,7 +1,9 @@
 {
   "preferences": {
     "currency": "AUD",
-    "locale": "en-AU"
+    "locale": "en-AU",
+    "tax_rate": null,
+    "onboarding_complete": false
   },
   "ebay": {
     "environment": "sandbox",

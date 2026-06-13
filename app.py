@@ -89,7 +89,7 @@ def _wait_for_flask(port: int, timeout: float = 10.0) -> bool:
     return False
 
 
-_DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU"}
+_DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU", "tax_rate": None, "onboarding_complete": False}
 
 
 def load_config():
@@ -461,6 +461,17 @@ def api_update_config():
             prefs["currency"] = str(incoming["currency"])[:8]
         if incoming.get("locale"):
             prefs["locale"] = str(incoming["locale"])[:16]
+        if "tax_rate" in incoming:
+            tr = incoming["tax_rate"]
+            if tr in (None, ""):
+                prefs["tax_rate"] = None
+            else:
+                try:
+                    prefs["tax_rate"] = max(0.0, min(100.0, float(tr)))
+                except (TypeError, ValueError):
+                    prefs["tax_rate"] = None
+        if "onboarding_complete" in incoming:
+            prefs["onboarding_complete"] = bool(incoming["onboarding_complete"])
     save_config(cfg)
     reschedule_checker(cfg)
     return jsonify({"success": True})
