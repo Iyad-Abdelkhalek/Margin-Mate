@@ -7,6 +7,7 @@ const App = (() => {
   let _inventory  = [];
   let _preorders  = [];
   let _config     = {};
+  let _money      = { currency: "AUD", locale: "en-AU" };  // hydrated from /api/config at boot
   let _statusPoll = null;
   let _expanded   = null;        // currently expanded order id
   let _filterStatus   = "all";
@@ -41,14 +42,23 @@ const App = (() => {
   };
 
   // ── Helpers ────────────────────────────────────────────────────
-  const fmtAUD = v => v == null ? "—" :
-    new Intl.NumberFormat("en-AU", { style:"currency", currency:"AUD" }).format(v);
+  const fmtMoney = v => v == null ? "—" :
+    new Intl.NumberFormat(_money.locale, { style:"currency", currency:_money.currency }).format(v);
 
   const fmtDate = s => {
     if (!s) return "—";
     const d = new Date(s);
-    return isNaN(d) ? s.slice(0,10) : d.toLocaleDateString("en-AU", { day:"2-digit", month:"short", year:"numeric" });
+    return isNaN(d) ? s.slice(0,10) : d.toLocaleDateString(_money.locale, { day:"2-digit", month:"short", year:"numeric" });
   };
+
+  async function loadMoneyPrefs() {
+    try {
+      const cfg = await api.get("/api/config");
+      const p = cfg.preferences || {};
+      _money = { currency: p.currency || "AUD", locale: p.locale || "en-AU" };
+    } catch (e) { /* keep defaults */ }
+    return _money;
+  }
 
   const esc = s => String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 
@@ -218,14 +228,14 @@ const App = (() => {
       // Inventory stats — Stock Value is hero
       document.getElementById("inv-stats").innerHTML = [
         { label:"Products",    value:s.inventory_items,         icon:"◫", cls:"",       accentCls:"stat-card--total" },
-        { label:"Stock Value", value:fmtAUD(s.inventory_value), icon:"◈", cls:"yellow", accentCls:"stat-card--inv stat-card--glow" },
+        { label:"Stock Value", value:fmtMoney(s.inventory_value), icon:"◈", cls:"yellow", accentCls:"stat-card--inv stat-card--glow" },
       ].map((c,i) => statCard(c, i)).join("");
 
       // Sales stats — Net Profit is hero
       document.getElementById("sales-stats").innerHTML = [
-        { label:"Revenue",  value:fmtAUD(s.revenue), icon:"↑",  cls:"green",                            accentCls:"stat-card--revenue" },
-        { label:"Cost",     value:fmtAUD(s.cost),    icon:"↓",  cls:"yellow",                           accentCls:"stat-card--inv"     },
-        { label:"Net Profit", value:fmtAUD(s.profit), icon: s.profit>=0?"↗":"↘", cls: s.profit>=0?"green":"red", accentCls:"stat-card--profit stat-card--glow" },
+        { label:"Revenue",  value:fmtMoney(s.revenue), icon:"↑",  cls:"green",                            accentCls:"stat-card--revenue" },
+        { label:"Cost",     value:fmtMoney(s.cost),    icon:"↓",  cls:"yellow",                           accentCls:"stat-card--inv"     },
+        { label:"Net Profit", value:fmtMoney(s.profit), icon: s.profit>=0?"↗":"↘", cls: s.profit>=0?"green":"red", accentCls:"stat-card--profit stat-card--glow" },
         { label:"Margin",   value:s.margin_pct.toFixed(1)+"%", icon:"%", cls: s.margin_pct>=0?"green":"red", accentCls:"stat-card--margin" },
       ].map((c,i) => statCard(c, i)).join("");
 
@@ -305,7 +315,7 @@ const App = (() => {
         <p class="stat-label">${label}</p>
         <span class="stat-icon">💵</span>
       </div>
-      <p class="stat-value green">${fmtAUD(total)}</p>`;
+      <p class="stat-value green">${fmtMoney(total)}</p>`;
   }
 
   function renderOrderExpanded(o) {
@@ -315,7 +325,7 @@ const App = (() => {
         { label:"Order Date", value: fmtDate(o.order_date), mono:true },
         { label:"Merchant",   value: o.merchant || "—" },
         { label:"Quantity",   value: o.quantity ?? 1 },
-        { label:"Amount",     value: fmtAUD(o.amount) },
+        { label:"Amount",     value: fmtMoney(o.amount) },
         { label:"Tracking",   value: "__tracking__" },
         { label:"Carrier",    value: o.carrier || "—" },
         { label:"Notes",      value: o.notes || "—" },
@@ -350,7 +360,7 @@ const App = (() => {
           </div>
         </div>
         <div class="order-right">
-          ${o.amount ? `<span class="order-amount">${fmtAUD(o.amount)}</span>` : ""}
+          ${o.amount ? `<span class="order-amount">${fmtMoney(o.amount)}</span>` : ""}
           ${badge(o.status)}
           <div class="order-actions" onclick="event.stopPropagation()">
             <button class="btn-icon" title="Duplicate" onclick="App.duplicateOrder(${o.id})">⧉</button>
@@ -649,7 +659,7 @@ const App = (() => {
       <div class="ic-stats">
         <div class="ic-stat">
           <span class="ic-stat-label">Cost</span>
-          <span class="ic-stat-value">${fmtAUD(item.cost_price)}</span>
+          <span class="ic-stat-value">${fmtMoney(item.cost_price)}</span>
         </div>
         <div class="ic-stat">
           <span class="ic-stat-label">In Stock</span>
@@ -840,7 +850,7 @@ const App = (() => {
       const margin     = revenue > 0 ? profit / revenue : 0;
       const borderCls  = profit < 0 ? "ic--profit-neg" : margin >= 0.15 ? "ic--profit-high" : "ic--profit-mid";
       const profitCls  = profit >= 0 ? "green" : "red";
-      const profitStr  = `${profit >= 0 ? "+" : ""}${fmtAUD(profit)}`;
+      const profitStr  = `${profit >= 0 ? "+" : ""}${fmtMoney(profit)}`;
       return `<div class="ic ${borderCls}" style="animation-delay:${i*0.03}s">
         <div class="ic-head">
           <div class="ic-head-left">
@@ -853,7 +863,7 @@ const App = (() => {
         <div class="ic-stats">
           <div class="ic-stat">
             <span class="ic-stat-label">Revenue</span>
-            <span class="ic-stat-value">${fmtAUD(revenue)}</span>
+            <span class="ic-stat-value">${fmtMoney(revenue)}</span>
           </div>
           <div class="ic-stat">
             <span class="ic-stat-label">Profit</span>
@@ -861,7 +871,7 @@ const App = (() => {
           </div>
           <div class="ic-stat">
             <span class="ic-stat-label">Cost</span>
-            <span class="ic-stat-value muted">${fmtAUD(cost)}</span>
+            <span class="ic-stat-value muted">${fmtMoney(cost)}</span>
           </div>
           <div class="ic-actions">
             ${isPresale ? `<button class="btn-fulfill" onclick="App.fulfillPresale(${s.id})">Fulfill</button>` : ""}
@@ -1028,7 +1038,7 @@ const App = (() => {
       const profit = price - rowCost - perRow;
       const pEl   = document.getElementById(`smr-profit-${id}`);
       if (pEl && price) {
-        pEl.textContent = `${profit>=0?"+":""}${fmtAUD(profit)}`;
+        pEl.textContent = `${profit>=0?"+":""}${fmtMoney(profit)}`;
         pEl.style.color = profit >= 0 ? "var(--green)" : "var(--red)";
       } else if (pEl) { pEl.textContent = ""; }
       totalProfit += profit;
@@ -1044,7 +1054,7 @@ const App = (() => {
         const pos = totalProfit >= 0;
         el.innerHTML = `<div class="profit-preview ${pos?"pos":"neg"}">
           <span style="color:var(--t3);font-size:12px">${_saleRowIds.length > 1 ? "Total estimated profit" : "Estimated profit"}</span>
-          <span style="font-size:16px;font-weight:700;color:${pos?"var(--green)":"var(--red)"}">${pos?"+":""}${fmtAUD(totalProfit)}</span>
+          <span style="font-size:16px;font-weight:700;color:${pos?"var(--green)":"var(--red)"}">${pos?"+":""}${fmtMoney(totalProfit)}</span>
         </div>`;
       }
     }
@@ -1072,10 +1082,10 @@ const App = (() => {
         International sale (+3% fee)
       </label>
       <div class="sale-fee-rows">
-        <div class="sfr"><span>Sale Price</span><span>${fmtAUD(totalSale)}</span></div>
-        <div class="sfr"><span>eBay Fees</span><span class="red">-${fmtAUD(fees.totalFees)}</span></div>
-        <div class="sfr"><span>Net Revenue</span><span class="green">${fmtAUD(netRevenue)}</span></div>
-        <div class="sfr sfr-profit"><span>Profit</span><span class="${pcls}">${profit>=0?"+":""}${fmtAUD(profit)}</span></div>
+        <div class="sfr"><span>Sale Price</span><span>${fmtMoney(totalSale)}</span></div>
+        <div class="sfr"><span>eBay Fees</span><span class="red">-${fmtMoney(fees.totalFees)}</span></div>
+        <div class="sfr"><span>Net Revenue</span><span class="green">${fmtMoney(netRevenue)}</span></div>
+        <div class="sfr sfr-profit"><span>Profit</span><span class="${pcls}">${profit>=0?"+":""}${fmtMoney(profit)}</span></div>
       </div>
       <p class="sale-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}</p>`;
   }
@@ -1273,10 +1283,10 @@ const App = (() => {
     el.innerHTML = [
       { label:"Pending",          value: s.pending_count,         icon:"⏳", cls:"" },
       { label:"Arrived",          value: s.arrived_count,         icon:"✅", cls:"green" },
-      { label:"Total Paid",       value: fmtAUD(s.total_paid),    icon:"💳", cls:"green" },
-      { label:"Total Owed",       value: fmtAUD(s.total_owed),    icon:"💸", cls: s.total_owed > 0 ? "red" : "green" },
-      { label:"Total Ordered",    value: fmtAUD(s.total_cost),    icon:"🛒", cls:"" },
-      { label:"Pre-sales Owed",   value: fmtAUD(s.presales_owed), icon:"🏷️", cls: s.presales_owed > 0 ? "red" : "green" },
+      { label:"Total Paid",       value: fmtMoney(s.total_paid),    icon:"💳", cls:"green" },
+      { label:"Total Owed",       value: fmtMoney(s.total_owed),    icon:"💸", cls: s.total_owed > 0 ? "red" : "green" },
+      { label:"Total Ordered",    value: fmtMoney(s.total_cost),    icon:"🛒", cls:"" },
+      { label:"Pre-sales Owed",   value: fmtMoney(s.presales_owed), icon:"🏷️", cls: s.presales_owed > 0 ? "red" : "green" },
     ].map((c, i) => statCard(c, i)).join("");
   }
 
@@ -1327,15 +1337,15 @@ const App = (() => {
       <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
         <div class="ic-stat">
           <span class="ic-stat-label">Total</span>
-          <span class="ic-stat-value">${fmtAUD(p.total_cost)}</span>
+          <span class="ic-stat-value">${fmtMoney(p.total_cost)}</span>
         </div>
         <div class="ic-stat">
           <span class="ic-stat-label">Paid</span>
-          <span class="ic-stat-value green">${fmtAUD(p.amount_paid)}</span>
+          <span class="ic-stat-value green">${fmtMoney(p.amount_paid)}</span>
         </div>
         <div class="ic-stat">
           <span class="ic-stat-label">Owed</span>
-          <span class="ic-stat-value ${owed > 0 ? "red" : "green"}">${fmtAUD(owed)}</span>
+          <span class="ic-stat-value ${owed > 0 ? "red" : "green"}">${fmtMoney(owed)}</span>
         </div>
         <div class="ic-actions">
           ${p.status === "pending"
@@ -1443,7 +1453,7 @@ const App = (() => {
           <div class="scan-result-extracted">
             ${r.order_number  ? `<span class="scan-tag">🔢 ${esc(r.order_number)}</span>` : ""}
             ${r.product_name  ? `<span class="scan-tag">📦 ${esc(r.product_name.slice(0, 40))}</span>` : ""}
-            ${r.unit_cost     ? `<span class="scan-tag">💵 ${fmtAUD(r.unit_cost)}</span>` : ""}
+            ${r.unit_cost     ? `<span class="scan-tag">💵 ${fmtMoney(r.unit_cost)}</span>` : ""}
             ${r.supplier      ? `<span class="scan-tag">🏪 ${esc(r.supplier)}</span>` : ""}
           </div>
         </div>
@@ -1601,7 +1611,7 @@ const App = (() => {
     const tEl = document.getElementById("p-total-preview");
     if (tEl) {
       tEl.innerHTML = total > 0
-        ? `<div class="profit-preview pos"><span style="color:var(--t3);font-size:12px">Total cost</span><span style="font-size:15px;font-weight:700">${fmtAUD(total)}</span></div>`
+        ? `<div class="profit-preview pos"><span style="color:var(--t3);font-size:12px">Total cost</span><span style="font-size:15px;font-weight:700">${fmtMoney(total)}</span></div>`
         : "";
     }
     const oEl = document.getElementById("p-owed-preview");
@@ -1609,7 +1619,7 @@ const App = (() => {
       const pos = owed === 0;
       oEl.innerHTML = `<div class="profit-preview ${pos?"pos":"neg"}">
         <span style="color:var(--t3);font-size:12px">Amount still owed</span>
-        <span style="color:${pos?"var(--green)":"var(--red)"};font-size:15px;font-weight:700">${fmtAUD(owed)}</span>
+        <span style="color:${pos?"var(--green)":"var(--red)"};font-size:15px;font-weight:700">${fmtMoney(owed)}</span>
       </div>`;
     } else if (oEl) { oEl.innerHTML = ""; }
   }
@@ -1957,9 +1967,9 @@ const App = (() => {
     const el = document.getElementById("expense-stats");
     if (!el) return;
     const cards = [
-      { label: "Total Expenses", value: fmtAUD(s.total), icon: "↓", cls: "red", accentCls: "stat-card--cancel stat-card--glow" },
+      { label: "Total Expenses", value: fmtMoney(s.total), icon: "↓", cls: "red", accentCls: "stat-card--cancel stat-card--glow" },
       ...s.by_category.slice(0, 4).map(c => ({
-        label: c.category, value: fmtAUD(c.total), icon: "−", cls: "", accentCls: "stat-card--total"
+        label: c.category, value: fmtMoney(c.total), icon: "−", cls: "", accentCls: "stat-card--total"
       })),
     ];
     el.innerHTML = cards.map((c, i) => statCard(c, i)).join("");
@@ -1994,7 +2004,7 @@ const App = (() => {
         <p class="ic-title">${esc(e.description)}</p>
         ${e.notes ? `<p style="font-size:12px;color:var(--t3);line-height:1.4">${esc(e.notes)}</p>` : ""}
         <div style="display:flex;align-items:flex-end;justify-content:space-between;margin-top:auto">
-          <p class="ic-amount">${fmtAUD(e.amount)}</p>
+          <p class="ic-amount">${fmtMoney(e.amount)}</p>
           <div class="ic-actions" style="position:static;opacity:0">
             <button class="btn-icon" title="Edit"   onclick="App.openExpenseModal(${e.id})">✏</button>
             <button class="btn-icon" title="Delete" onclick="App.deleteExpense(${e.id})">🗑</button>
@@ -2147,7 +2157,7 @@ const App = (() => {
             titleColor: "#e6e6f0",
             bodyColor: "#9898b2",
             callbacks: {
-              label: ctx => ` ${ctx.dataset.label}: ${new Intl.NumberFormat("en-AU",{style:"currency",currency:"AUD"}).format(ctx.raw)}`,
+              label: ctx => ` ${ctx.dataset.label}: ${fmtMoney(ctx.raw)}`,
             },
           },
         },
@@ -2184,7 +2194,7 @@ const App = (() => {
       </div>`;
 
     const expPills = s.expenses_by_cat.length
-      ? s.expenses_by_cat.map(c => pill(c.category, fmtAUD(c.total), "red")).join("")
+      ? s.expenses_by_cat.map(c => pill(c.category, fmtMoney(c.total), "red")).join("")
       : pill("No expenses recorded this month", "");
 
     const sellThruBar = `
@@ -2205,22 +2215,22 @@ const App = (() => {
         <div class="fy-strip-divider"></div>
         <div class="fy-strip-stat">
           <span class="fy-strip-stat-label">Total Revenue</span>
-          <span class="fy-strip-stat-value green">${fmtAUD(fy.revenue)}</span>
+          <span class="fy-strip-stat-value green">${fmtMoney(fy.revenue)}</span>
         </div>
         <div class="fy-strip-divider"></div>
         <div class="fy-strip-stat">
           <span class="fy-strip-stat-label">Gross Profit</span>
-          <span class="fy-strip-stat-value ${pc(fy.gross_profit)}">${fmtAUD(fy.gross_profit)}</span>
+          <span class="fy-strip-stat-value ${pc(fy.gross_profit)}">${fmtMoney(fy.gross_profit)}</span>
         </div>
         <div class="fy-strip-divider"></div>
         <div class="fy-strip-stat">
           <span class="fy-strip-stat-label">Total Expenses</span>
-          <span class="fy-strip-stat-value red">${fmtAUD(fy.expenses_total)}</span>
+          <span class="fy-strip-stat-value red">${fmtMoney(fy.expenses_total)}</span>
         </div>
         <div class="fy-strip-divider"></div>
         <div class="fy-strip-stat">
           <span class="fy-strip-stat-label">Net Profit</span>
-          <span class="fy-strip-stat-value ${pc(fy.net_profit)}" style="font-size:20px">${fmtAUD(fy.net_profit)}</span>
+          <span class="fy-strip-stat-value ${pc(fy.net_profit)}" style="font-size:20px">${fmtMoney(fy.net_profit)}</span>
         </div>
       </div>` : "";
 
@@ -2230,19 +2240,19 @@ const App = (() => {
         <div class="summary-fy-tag">${esc(fy.fy_label)}</div>
         <div class="sfy-card">
           <p class="sfy-label">Total Revenue</p>
-          <p class="sfy-value green">${fmtAUD(fy.revenue)}</p>
+          <p class="sfy-value green">${fmtMoney(fy.revenue)}</p>
         </div>
         <div class="sfy-card">
           <p class="sfy-label">Gross Profit</p>
-          <p class="sfy-value ${pc(fy.gross_profit)}">${fmtAUD(fy.gross_profit)}</p>
+          <p class="sfy-value ${pc(fy.gross_profit)}">${fmtMoney(fy.gross_profit)}</p>
         </div>
         <div class="sfy-card">
           <p class="sfy-label">Total Expenses</p>
-          <p class="sfy-value red">${fmtAUD(fy.expenses_total)}</p>
+          <p class="sfy-value red">${fmtMoney(fy.expenses_total)}</p>
         </div>
         <div class="sfy-card sfy-card--hero">
           <p class="sfy-label">Net Profit</p>
-          <p class="sfy-value ${pc(fy.net_profit)}">${fmtAUD(fy.net_profit)}</p>
+          <p class="sfy-value ${pc(fy.net_profit)}">${fmtMoney(fy.net_profit)}</p>
         </div>
       </div>` : "";
 
@@ -2270,32 +2280,32 @@ const App = (() => {
       </div>`;
 
     const expRows = s.expenses_by_cat.length
-      ? s.expenses_by_cat.map(c => row(c.category, fmtAUD(c.total), "red")).join("")
+      ? s.expenses_by_cat.map(c => row(c.category, fmtMoney(c.total), "red")).join("")
       : row("No expenses this month", "");
 
     const grid = `
       <div class="summary-grid">
-        ${card("Stock In", "scard-blue", fmtAUD(s.inv_in), "",
+        ${card("Stock In", "scard-blue", fmtMoney(s.inv_in), "",
           row("Units received", s.inv_in_units) +
           row("Units sold this month", s.units_sold, "green")
         )}
-        ${card("Sales", "scard-green", fmtAUD(s.revenue), "green",
+        ${card("Sales", "scard-green", fmtMoney(s.revenue), "green",
           row(`${s.sales_count} sale${s.sales_count !== 1 ? "s" : ""}`) +
-          row("COGS", fmtAUD(s.cogs), "red") +
-          row("Shipping Out", fmtAUD(s.shipping_out), "red") +
-          row("Gross Profit", fmtAUD(s.gross_profit), pc(s.gross_profit))
+          row("COGS", fmtMoney(s.cogs), "red") +
+          row("Shipping Out", fmtMoney(s.shipping_out), "red") +
+          row("Gross Profit", fmtMoney(s.gross_profit), pc(s.gross_profit))
         )}
-        ${card("Expenses", "scard-red", fmtAUD(s.expenses_total), "red", expRows)}
+        ${card("Expenses", "scard-red", fmtMoney(s.expenses_total), "red", expRows)}
         ${card("Net Profit",
           s.net_profit >= 0 ? "scard-profit-pos" : "scard-profit-neg",
-          fmtAUD(s.net_profit), pc(s.net_profit) + " scard-hero-xl",
-          row("Gross Profit", fmtAUD(s.gross_profit), pc(s.gross_profit)) +
-          row("Expenses", fmtAUD(s.expenses_total), "red")
+          fmtMoney(s.net_profit), pc(s.net_profit) + " scard-hero-xl",
+          row("Gross Profit", fmtMoney(s.gross_profit), pc(s.gross_profit)) +
+          row("Expenses", fmtMoney(s.expenses_total), "red")
         )}
-        ${card("Pre-orders", "scard-yellow", fmtAUD(s.preorder_spend), "",
+        ${card("Pre-orders", "scard-yellow", fmtMoney(s.preorder_spend), "",
           row("Deposits on pending pre-orders")
         )}
-        ${card("Pending Orders", "scard-blue", fmtAUD(s.pending_value), "",
+        ${card("Pending Orders", "scard-blue", fmtMoney(s.pending_value), "",
           row(`${s.pending_count} order${s.pending_count !== 1 ? "s" : ""}`) +
           row("Confirmed / Shipped — awaiting delivery")
         )}
@@ -2474,9 +2484,9 @@ const App = (() => {
 
     const summary = `
       <div class="research-summary">
-        <div class="rs-stat"><span class="rs-label">Lowest</span><span class="rs-val">${fmtAUD(s.min)}</span></div>
-        <div class="rs-stat"><span class="rs-label">Average</span><span class="rs-val rs-accent">${fmtAUD(s.avg)}</span></div>
-        <div class="rs-stat"><span class="rs-label">Highest</span><span class="rs-val">${fmtAUD(s.max)}</span></div>
+        <div class="rs-stat"><span class="rs-label">Lowest</span><span class="rs-val">${fmtMoney(s.min)}</span></div>
+        <div class="rs-stat"><span class="rs-label">Average</span><span class="rs-val rs-accent">${fmtMoney(s.avg)}</span></div>
+        <div class="rs-stat"><span class="rs-label">Highest</span><span class="rs-val">${fmtMoney(s.max)}</span></div>
       </div>
       ${excludedNote}${sourceNote}`;
 
@@ -2492,7 +2502,7 @@ const App = (() => {
             ${it.outlier ? `<span class="research-outlier-tag">outlier</span>` : ""}
           </div>
         </div>
-        <span class="research-price">${fmtAUD(it.price)}</span>
+        <span class="research-price">${fmtMoney(it.price)}</span>
       </a>`).join("");
 
     body.innerHTML = summary + `<div class="research-list">${rows}</div>`;
@@ -2516,10 +2526,10 @@ const App = (() => {
 
     footer.innerHTML = `
       <div class="research-compare">
-        <div class="rc-row"><span class="rc-label">My cost price</span><span class="rc-val">${fmtAUD(_researchCost)}</span></div>
-        <div class="rc-row"><span class="rc-label">${benchLabel}</span><span class="rc-val">${fmtAUD(benchmark)}</span></div>
-        <div class="rc-row"><span class="rc-label">eBay fees (est.)</span><span class="rc-val red">-${fmtAUD(fees.totalFees)}</span></div>
-        <div class="rc-row rc-profit"><span class="rc-label">Net profit after fees</span><span class="rc-val ${cls}">${net >= 0 ? "+" : ""}${fmtAUD(net)}</span></div>
+        <div class="rc-row"><span class="rc-label">My cost price</span><span class="rc-val">${fmtMoney(_researchCost)}</span></div>
+        <div class="rc-row"><span class="rc-label">${benchLabel}</span><span class="rc-val">${fmtMoney(benchmark)}</span></div>
+        <div class="rc-row"><span class="rc-label">eBay fees (est.)</span><span class="rc-val red">-${fmtMoney(fees.totalFees)}</span></div>
+        <div class="rc-row rc-profit"><span class="rc-label">Net profit after fees</span><span class="rc-val ${cls}">${net >= 0 ? "+" : ""}${fmtMoney(net)}</span></div>
         <div class="rc-row"><span class="rc-label">Margin</span><span class="rc-val ${cls}">${margin.toFixed(1)}%</span></div>
       </div>
       <label class="research-intl-toggle">
@@ -2587,37 +2597,37 @@ const App = (() => {
   function _feeBreakdownHtml(f, salePrice, postage) {
     const line = (label, val, cls = "") =>
       `<div class="fc-line"><span class="fc-lbl">${label}</span><span class="fc-amt ${cls}">${val}</span></div>`;
-    let rows = line("Sale Price", fmtAUD(salePrice));
-    if (postage > 0) rows += line("+ Postage", fmtAUD(postage));
+    let rows = line("Sale Price", fmtMoney(salePrice));
+    if (postage > 0) rows += line("+ Postage", fmtMoney(postage));
     rows += `<div class="fc-divider"></div>`;
-    rows += line("Total Transaction Value", `<strong>${fmtAUD(f.total)}</strong>`);
+    rows += line("Total Transaction Value", `<strong>${fmtMoney(f.total)}</strong>`);
     rows += `<div class="fc-divider"></div>`;
     if (f.plan === "pro") {
       if (f.fvfCapped) {
-        rows += line("Final Value Fee (capped at $440)", "-" + fmtAUD(f.fvf), "red");
+        rows += line("Final Value Fee (capped at $440)", "-" + fmtMoney(f.fvf), "red");
       } else {
-        rows += line("Final Value Fee (13.4%)", "-" + fmtAUD(f.fvf1), "red");
-        if (f.fvf2 > 0) rows += line("FVF Tier 2 (2.4%)", "-" + fmtAUD(f.fvf2), "red");
+        rows += line("Final Value Fee (13.4%)", "-" + fmtMoney(f.fvf1), "red");
+        if (f.fvf2 > 0) rows += line("FVF Tier 2 (2.4%)", "-" + fmtMoney(f.fvf2), "red");
       }
     } else {
-      rows += line("Transaction Fee (Free plan)", fmtAUD(0));
+      rows += line("Transaction Fee (Free plan)", fmtMoney(0));
     }
-    if (f.penalty > 0) rows += line("Below Standard Penalty (5.5%)", "-" + fmtAUD(f.penalty), "red");
-    if (f.intlFee > 0) rows += line("International Fee (3%)", "-" + fmtAUD(f.intlFee), "red");
-    if (f.gst > 0)     rows += line("GST on Fees (10%)", "-" + fmtAUD(f.gst), "red");
+    if (f.penalty > 0) rows += line("Below Standard Penalty (5.5%)", "-" + fmtMoney(f.penalty), "red");
+    if (f.intlFee > 0) rows += line("International Fee (3%)", "-" + fmtMoney(f.intlFee), "red");
+    if (f.gst > 0)     rows += line("GST on Fees (10%)", "-" + fmtMoney(f.gst), "red");
     rows += `<div class="fc-divider"></div>`;
-    rows += line("Total Fees", "-" + fmtAUD(f.totalFees), "red");
-    rows += `<div class="fc-takehome"><span>Your Take-Home</span><span>${fmtAUD(f.takeHome)}</span></div>`;
+    rows += line("Total Fees", "-" + fmtMoney(f.totalFees), "red");
+    rows += `<div class="fc-takehome"><span>Your Take-Home</span><span>${fmtMoney(f.takeHome)}</span></div>`;
     return `<div class="fc-breakdown">${rows}</div>`;
   }
 
 // ── Init ───────────────────────────────────────────────────────
-  function init() {
-    setTheme(getTheme());   // re-asserts attr + syncs picker if rendered
-    loadStats();
-    loadOrders();
+  async function init() {
+    setTheme(getTheme());           // re-asserts attr + syncs picker if rendered
+    await loadMoneyPrefs();         // currency/locale ready before first money render
+    loadDashboard();                // Dashboard is the landing tab (added in Task 5/6)
     pollEmailStatus();
-    loadEbaySelling();   // so fee calcs work before visiting Settings
+    loadEbaySelling();              // so fee calcs work before visiting Settings
     // Set up inventory subtab button on first render
     const btn = document.getElementById("inv-action-btn");
     if (btn) btn.innerHTML = `<button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`;
