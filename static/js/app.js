@@ -8,6 +8,7 @@ const App = (() => {
   let _preorders  = [];
   let _config     = {};
   let _money      = { currency: "AUD", locale: "en-AU" };  // hydrated from /api/config at boot
+  let _dashChart  = null;        // Chart.js instance for the dashboard trend
   let _statusPoll = null;
   let _expanded   = null;        // currently expanded order id
   let _filterStatus   = "all";
@@ -2639,14 +2640,124 @@ const App = (() => {
     return `<div class="fc-breakdown">${rows}</div>`;
   }
 
-  // ── Dashboard (full implementation in Task 6) ──────────────────
+  // ── Dashboard ──────────────────────────────────────────────────
   async function loadDashboard() {
     const el = document.getElementById("dashboard-content");
     if (!el) return;
+    el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⏳</div><p>Loading…</p></div>`;
     try {
       const d = await api.get("/api/dashboard");
-      el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📊</div><p>Dashboard loading… ${d.month.sales_count} sales this month.</p></div>`;
-    } catch (e) { el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><p>Couldn't load dashboard.</p></div>`; }
+      el.innerHTML = _renderDashboard(d);
+      _drawDashboardChart(d.trend);
+    } catch (e) {
+      console.error(e);
+      el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><p>Couldn't load the dashboard.</p></div>`;
+    }
+  }
+
+  function _renderDashboard(d) {
+    const kpi = (title, p) => `
+      <div class="dash-kpi">
+        <p class="dash-kpi-title">${title}</p>
+        <p class="dash-kpi-revenue">${fmtMoney(p.revenue)}</p>
+        <div class="dash-kpi-meta">
+          <span class="${p.profit >= 0 ? "green" : "red"}">${fmtMoney(p.profit)} profit</span>
+          <span class="dash-kpi-sep">·</span>
+          <span>${p.margin_pct.toFixed(1)}% margin</span>
+          <span class="dash-kpi-sep">·</span>
+          <span>${p.sales_count} sale${p.sales_count === 1 ? "" : "s"}</span>
+        </div>
+      </div>`;
+
+    const lowStock = d.low_stock.length
+      ? d.low_stock.map(i => `<li><span class="dash-alert-name">${esc(i.product_name)}</span><span class="dash-alert-qty">${i.quantity} left</span></li>`).join("")
+      : `<li class="dash-alert-empty">All stocked up 👍</li>`;
+
+    const toShip = d.to_ship.length
+      ? d.to_ship.map(s => `<li><span class="dash-alert-name">${esc(s.product_name)}</span><span class="dash-alert-qty">×${s.quantity_sold}</span></li>`).join("")
+      : `<li class="dash-alert-empty">Nothing waiting to ship ✓</li>`;
+
+    const topSellers = d.top_sellers.length
+      ? d.top_sellers.map((t, i) => `
+          <li class="dash-top-row">
+            <span class="dash-top-rank">${i + 1}</span>
+            <span class="dash-top-name">${esc(t.product_name)}</span>
+            <span class="dash-top-units">${t.units} sold</span>
+            <span class="dash-top-profit ${t.profit >= 0 ? "green" : "red"}">${fmtMoney(t.profit)}</span>
+          </li>`).join("")
+      : `<li class="dash-alert-empty">No sales yet — record your first sale to see your top earners.</li>`;
+
+    return `
+      <div class="dash-kpis">
+        ${kpi("Today", d.today)}
+        ${kpi("This week", d.week)}
+        ${kpi("This month", d.month)}
+      </div>
+
+      <div class="dash-grid">
+        <div class="card dash-chart-card">
+          <h3 class="card-title">Net profit — last 30 days</h3>
+          <div class="dash-chart-wrap"><canvas id="dashboard-chart"></canvas></div>
+        </div>
+
+        <div class="card dash-alert-card">
+          <h3 class="card-title">Low stock <span class="dash-alert-count">${d.low_stock_count}</span></h3>
+          <ul class="dash-alert-list">${lowStock}</ul>
+        </div>
+
+        <div class="card dash-alert-card">
+          <h3 class="card-title">To ship <span class="dash-alert-count">${d.to_ship_count}</span></h3>
+          <ul class="dash-alert-list">${toShip}</ul>
+        </div>
+
+        <div class="card dash-top-card">
+          <h3 class="card-title">Top sellers</h3>
+          <ul class="dash-top-list">${topSellers}</ul>
+        </div>
+      </div>`;
+  }
+
+  function _drawDashboardChart(trend) {
+    const canvas = document.getElementById("dashboard-chart");
+    if (!canvas || typeof Chart === "undefined") return;
+    if (_dashChart) { _dashChart.destroy(); _dashChart = null; }
+
+    const css    = getComputedStyle(document.documentElement);
+    const accent = (css.getPropertyValue("--green") || css.getPropertyValue("--accent") || "#1f7a4d").trim();
+    const grid   = (css.getPropertyValue("--border") || "rgba(0,0,0,.08)").trim();
+    const tick   = (css.getPropertyValue("--t3") || "#888").trim();
+
+    const labels = trend.map(t => t.date.slice(5));   // MM-DD
+    const profit = trend.map(t => t.profit);
+
+    _dashChart = new Chart(canvas, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [{
+          label: "Net profit",
+          data: profit,
+          borderColor: accent,
+          backgroundColor: accent + "22",
+          borderWidth: 2,
+          tension: 0.35,
+          pointRadius: 0,
+          fill: true,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: ctx => " " + fmtMoney(ctx.raw) } },
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: tick, maxTicksLimit: 8, font: { size: 10 } } },
+          y: { grid: { color: grid }, ticks: { color: tick, font: { size: 10 }, callback: v => fmtMoney(v) } },
+        },
+      },
+    });
   }
 
 // ── Init ───────────────────────────────────────────────────────
