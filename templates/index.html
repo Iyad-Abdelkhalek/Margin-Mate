@@ -615,6 +615,74 @@
   </div>
 </div>
 
+<!-- ── Onboarding Wizard ─────────────────────────────────────────── -->
+<div id="onboarding-overlay" class="overlay hidden">
+  <div class="wiz">
+    <div class="wiz-head">
+      <div class="wiz-progress">
+        <span class="wiz-dot active" data-step="1"></span>
+        <span class="wiz-dot" data-step="2"></span>
+        <span class="wiz-dot" data-step="3"></span>
+      </div>
+      <button class="wiz-skip" onclick="App.onboardingSkip()">Skip</button>
+    </div>
+
+    <div class="wiz-step active" data-step="1">
+      <h2 class="wiz-title">Welcome to Margin Mate</h2>
+      <p class="wiz-sub">Set up your business basics — you can change these later in Settings.</p>
+      <label class="wiz-label" for="wiz-currency">Currency</label>
+      <select id="wiz-currency" class="input input-full">
+        <option value="AUD">AUD — Australian Dollar</option>
+        <option value="USD">USD — US Dollar</option>
+        <option value="GBP">GBP — British Pound</option>
+        <option value="EUR">EUR — Euro</option>
+        <option value="CAD">CAD — Canadian Dollar</option>
+        <option value="NZD">NZD — New Zealand Dollar</option>
+        <option value="JPY">JPY — Japanese Yen</option>
+        <option value="SGD">SGD — Singapore Dollar</option>
+      </select>
+      <label class="wiz-label" for="wiz-locale">Number &amp; date format</label>
+      <select id="wiz-locale" class="input input-full" onchange="App._wizTaxLabel()">
+        <option value="en-AU">English (Australia)</option>
+        <option value="en-US">English (United States)</option>
+        <option value="en-GB">English (United Kingdom)</option>
+        <option value="en-CA">English (Canada)</option>
+        <option value="en-NZ">English (New Zealand)</option>
+        <option value="de-DE">Deutsch (Germany)</option>
+        <option value="fr-FR">Français (France)</option>
+        <option value="ja-JP">日本語 (Japan)</option>
+      </select>
+      <label class="wiz-label" for="wiz-tax"><span id="wiz-tax-label">Tax</span> rate (%)</label>
+      <input id="wiz-tax" class="input input-full" type="number" min="0" max="100" step="0.01" placeholder="e.g. 10" />
+      <p class="wiz-hint">Leave blank if you're not registered. Stored for tax reports later.</p>
+    </div>
+
+    <div class="wiz-step" data-step="2">
+      <h2 class="wiz-title">Connect your accounts</h2>
+      <p class="wiz-sub">Optional — Margin Mate can auto-detect order emails and sync eBay sales. Do it now or anytime in Settings.</p>
+      <div class="wiz-connect">
+        <button class="btn btn-secondary" onclick="App.onboardingConnect('email')">Connect email</button>
+        <button class="btn btn-secondary" onclick="App.onboardingConnect('ebay')">Connect eBay</button>
+      </div>
+      <p class="wiz-hint">No rush — skip ahead and connect later.</p>
+    </div>
+
+    <div class="wiz-step" data-step="3">
+      <h2 class="wiz-title">Try it with sample data</h2>
+      <p class="wiz-sub">Load a realistic demo dataset to explore the dashboard right away. You can clear it anytime in Settings.</p>
+      <button id="wiz-demo-btn" class="btn btn-primary" onclick="App.onboardingLoadDemo()">Load sample data</button>
+      <p class="wiz-hint" id="wiz-demo-hint"></p>
+    </div>
+
+    <div class="wiz-foot">
+      <button class="btn btn-ghost hidden" id="wiz-back" onclick="App.onboardingBack()">Back</button>
+      <span class="wiz-foot-spacer"></span>
+      <button class="btn btn-primary" id="wiz-next" onclick="App.onboardingNext()">Next</button>
+      <button class="btn btn-primary hidden" id="wiz-finish" onclick="App.onboardingFinish()">Finish</button>
+    </div>
+  </div>
+</div>
+
 <script src="/static/js/app.js"></script>
 </body>
 </html>

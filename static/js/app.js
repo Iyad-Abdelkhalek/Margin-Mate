@@ -8,6 +8,7 @@ const App = (() => {
   let _preorders  = [];
   let _config     = {};
   let _money      = { currency: "AUD", locale: "en-AU" };  // hydrated from /api/config at boot
+  let _prefs      = {};          // full preferences from /api/config (onboarding_complete, tax_rate, …)
   let _dashChart  = null;        // Chart.js instance for the dashboard trend
   let _statusPoll = null;
   let _expanded   = null;        // currently expanded order id
@@ -56,6 +57,7 @@ const App = (() => {
     try {
       const cfg = await api.get("/api/config");
       const p = cfg.preferences || {};
+      _prefs = p;
       _money = { currency: p.currency || "AUD", locale: p.locale || "en-AU" };
     } catch (e) { /* keep defaults */ }
     return _money;
@@ -2761,6 +2763,94 @@ const App = (() => {
   }
 
 // ── Init ───────────────────────────────────────────────────────
+  // ── Onboarding wizard ──────────────────────────────────────────
+  let _wizStep = 1;
+
+  function taxLabel(locale) {
+    locale = locale || "";
+    if (locale.endsWith("-AU") || locale.endsWith("-NZ")) return "GST";
+    if (locale.endsWith("-GB") || locale === "de-DE" || locale === "fr-FR") return "VAT";
+    if (locale.endsWith("-US")) return "Sales tax";
+    return "Tax";
+  }
+
+  function _wizTaxLabel() {
+    const loc = document.getElementById("wiz-locale")?.value || _money.locale;
+    const el = document.getElementById("wiz-tax-label");
+    if (el) el.textContent = taxLabel(loc);
+  }
+
+  function _wizShow(n) {
+    _wizStep = Math.max(1, Math.min(3, n));
+    document.querySelectorAll("#onboarding-overlay .wiz-step").forEach(s =>
+      s.classList.toggle("active", Number(s.dataset.step) === _wizStep));
+    document.querySelectorAll("#onboarding-overlay .wiz-dot").forEach(d =>
+      d.classList.toggle("active", Number(d.dataset.step) <= _wizStep));
+    document.getElementById("wiz-back").classList.toggle("hidden", _wizStep === 1);
+    document.getElementById("wiz-next").classList.toggle("hidden", _wizStep === 3);
+    document.getElementById("wiz-finish").classList.toggle("hidden", _wizStep !== 3);
+  }
+
+  function openOnboarding() {
+    _wizStep = 1;
+    const cur = document.getElementById("wiz-currency");
+    const loc = document.getElementById("wiz-locale");
+    const tax = document.getElementById("wiz-tax");
+    if (cur) cur.value = _money.currency;
+    if (loc) loc.value = _money.locale;
+    if (tax) tax.value = (_prefs.tax_rate == null ? "" : _prefs.tax_rate);
+    _wizTaxLabel();
+    _wizShow(1);
+    document.getElementById("onboarding-overlay").classList.remove("hidden");
+  }
+
+  async function onboardingNext() {
+    if (_wizStep === 1) {
+      const currency = document.getElementById("wiz-currency").value || "AUD";
+      const locale   = document.getElementById("wiz-locale").value || "en-AU";
+      const taxRaw   = document.getElementById("wiz-tax").value;
+      const tax_rate = taxRaw === "" ? null : parseFloat(taxRaw);
+      try {
+        await api.put("/api/config", { preferences: { currency, locale, tax_rate } });
+        _money = { currency, locale };
+        _prefs = { ..._prefs, currency, locale, tax_rate };
+      } catch (e) { toast(e.message, "error"); return; }
+    }
+    _wizShow(_wizStep + 1);
+  }
+
+  function onboardingBack() { _wizShow(_wizStep - 1); }
+
+  function onboardingConnect(which) {
+    _finishOnboarding();
+    switchTab("settings");
+    toast(which === "ebay" ? "Connect eBay below in Settings." : "Add your email account below in Settings.", "info");
+  }
+
+  async function onboardingLoadDemo() {
+    const btn = document.getElementById("wiz-demo-btn");
+    const hint = document.getElementById("wiz-demo-hint");
+    if (btn) { btn.disabled = true; btn.textContent = "Loading…"; }
+    try {
+      await api.post("/api/demo/load", {});
+      if (btn) btn.textContent = "Sample data loaded ✓";
+      if (hint) hint.textContent = "Your dashboard is now populated. Finish to explore.";
+      loadDashboard();
+    } catch (e) {
+      toast(e.message, "error");
+      if (btn) { btn.disabled = false; btn.textContent = "Load sample data"; }
+    }
+  }
+
+  function onboardingFinish() { _finishOnboarding(); }
+  function onboardingSkip()   { _finishOnboarding(); }
+
+  async function _finishOnboarding() {
+    document.getElementById("onboarding-overlay").classList.add("hidden");
+    _prefs = { ..._prefs, onboarding_complete: true };
+    try { await api.put("/api/config", { preferences: { onboarding_complete: true } }); } catch (e) {}
+  }
+
   async function init() {
     setTheme(getTheme());           // re-asserts attr + syncs picker if rendered
     await loadMoneyPrefs();         // currency/locale ready before first money render
@@ -2770,6 +2860,7 @@ const App = (() => {
     // Set up inventory subtab button on first render
     const btn = document.getElementById("inv-action-btn");
     if (btn) btn.innerHTML = `<button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`;
+    if (!_prefs.onboarding_complete) openOnboarding();   // first-run gate
   }
 
   document.addEventListener("DOMContentLoaded", init);
@@ -2795,6 +2886,7 @@ const App = (() => {
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,
     closeModal, debounce,
+    openOnboarding, onboardingNext, onboardingBack, onboardingConnect, onboardingLoadDemo, onboardingFinish, onboardingSkip, _wizTaxLabel,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
     _addSaleRow, _removeSaleRow, _saleRowChange, _saleTotalProfit,
   };
