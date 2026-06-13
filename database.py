@@ -152,6 +152,14 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # column already exists
 
+    # Migrate: add is_demo flag for taggable sample data (0c-a)
+    for tbl in ("orders", "inventory", "sales", "preorders", "expenses", "inventory_batches"):
+        try:
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN is_demo INTEGER DEFAULT 0")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+
     # Backfill inventory_batches for existing inventory items that predate this feature
     conn.execute("""
         INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, received_at)
@@ -1164,7 +1172,7 @@ def get_fy_summary(year: int, month: int):
     }
 
 
-# ── Dashboard ───────────────────────────────────────────────────────────────
+# ── Dashboard ─────────────────────────────────────────────────────────────────
 
 def get_dashboard(today=None, low_stock_threshold=3):
     """Aggregates for the hero Dashboard. `today` is an ISO date string (injectable for tests)."""
@@ -1283,3 +1291,181 @@ def get_dashboard(today=None, low_stock_threshold=3):
         "top_sellers":      top_sellers,
         "trend":            trend,
     }
+
+
+# ── Demo data ───────────────────────────────────────────────────────────────
+
+_DEMO_TABLES = ("orders", "inventory", "sales", "preorders", "expenses", "inventory_batches")
+
+
+def demo_status():
+    """Whether any demo rows exist, with per-table counts."""
+    conn = get_conn()
+    c = conn.cursor()
+    counts = {t: c.execute(f"SELECT COUNT(*) FROM {t} WHERE is_demo = 1").fetchone()[0] for t in _DEMO_TABLES}
+    conn.close()
+    return {"present": any(counts.values()), "counts": counts}
+
+
+def clear_demo_data():
+    """Delete ONLY is_demo=1 rows; real data (is_demo=0) is never touched. Returns delete counts."""
+    conn = get_conn()
+    c = conn.cursor()
+    order = ("inventory_batches", "sales", "orders", "preorders", "expenses", "inventory")
+    counts = {}
+    for t in order:
+        counts[t] = c.execute(f"DELETE FROM {t} WHERE is_demo = 1").rowcount
+    conn.commit()
+    conn.close()
+    return counts
+
+
+def load_demo_data():
+    """Insert the sample dataset with every row tagged is_demo=1. Idempotent: a no-op if demo data is already present. Returns per-table insert counts."""
+    counts = {"orders": 0, "inventory": 0, "sales": 0, "expenses": 0, "preorders": 0}
+    if demo_status()["present"]:
+        return counts
+
+    conn = get_conn()
+    c = conn.cursor()
+
+    def days_ago(n):
+        return (datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%d")
+
+    orders = [
+        # (merchant, item, amount, status, days_ago, order_number, qty)
+        ("Amazon",   "PlayStation 5 Disc Console",         699.00, "delivered",  85, "113-4821093-5567812", 1),
+        ("Amazon",   "Samsung Galaxy S24 Ultra 256GB",      1599.00, "delivered", 78, "113-9823471-2234561", 1),
+        ("eBay",     "Air Jordan 1 Retro High OG Chicago",  430.00, "delivered",  70, "EBY-03821934",        1),
+        ("Amazon",   "DJI Mini 4 Pro Drone",                899.00, "delivered",  65, "113-5567123-9901234", 1),
+        ("Kmart",    "LEGO Technic McLaren Formula 1",      289.00, "delivered",  60, "KMT-887234",          1),
+        ("Target",   "Dyson V15 Detect Vacuum",             999.00, "delivered",  55, "TGT-229834",          1),
+        ("Amazon",   "Nintendo Switch OLED White",          449.00, "delivered",  50, "113-1122334-5566778", 1),
+        ("eBay",     "Yeezy Boost 350 V2 Zebra",            380.00, "delivered",  45, "EBY-04912837",        1),
+        ("Amazon",   "iPad Pro 11-inch M4 256GB",           1499.00,"delivered",  40, "113-2233445-6677889", 1),
+        ("Kmart",    "LEGO Star Wars Millennium Falcon",    999.00, "delivered",  35, "KMT-992344",          2),
+        ("Amazon",   "Sony WH-1000XM5 Headphones",         349.00, "delivered",  30, "113-3344556-7788990", 1),
+        ("eBay",     "New Balance 990v6 Made in USA",       349.00, "delivered",  28, "EBY-05102938",        1),
+        ("Target",   "Barbie Dreamhouse 2024",              249.00, "delivered",  25, "TGT-334521",          3),
+        ("Amazon",   "Instant Pot Duo 7-in-1 6Qt",         189.00, "delivered",  22, "113-4455667-8899001", 1),
+        ("Amazon",   "Apple AirPods Pro 2nd Gen USB-C",     329.00, "delivered",  18, "113-5566778-9900112", 1),
+        ("eBay",     "Jordan 4 Retro Military Black",       550.00, "delivered",  15, "EBY-06234019",        1),
+        ("Amazon",   "Funko Pop! One Piece Luffy Gear 5",   29.99, "delivered",   12, "113-6677889-0011223", 4),
+        ("Amazon",   "Samsung 65\" QLED 4K TV",             1299.00,"shipped",    10, "113-7788990-1122334", 1),
+        ("Kmart",    "Hot Wheels Collector Set 2024",        79.00, "confirmed",   8, "KMT-112938",          2),
+        ("Amazon",   "MacBook Air 13-inch M3",              1899.00,"confirmed",   6, "113-8899001-2233445", 1),
+        ("eBay",     "Travis Scott x Nike Air Max 1",       680.00, "confirmed",   5, "EBY-07384920",        1),
+        ("Target",   "LEGO Icons Botanical Collection",    159.00, "confirmed",   4, "TGT-445612",          2),
+        ("Amazon",   "Garmin Forerunner 965",               699.00, "confirmed",   3, "113-9900112-3344556", 1),
+        ("Amazon",   "GoPro HERO12 Black",                  499.00, "confirmed",   2, "113-0011223-4455667", 1),
+    ]
+    inventory_items = [
+        # (name, cost, sale, qty, retailer)
+        ("PlayStation 5 Disc Console",      699,  890,  1, "Amazon"),
+        ("Samsung Galaxy S24 Ultra 256GB",  1599, 1950, 1, "Amazon"),
+        ("Air Jordan 1 Retro High OG",      430,  680,  1, "eBay"),
+        ("DJI Mini 4 Pro Drone",            899,  1150, 1, "Amazon"),
+        ("LEGO Technic McLaren F1 42141",   289,  420,  1, "Kmart"),
+        ("Nintendo Switch OLED White",      449,  580,  1, "Amazon"),
+        ("Yeezy Boost 350 V2 Zebra",        380,  620,  1, "eBay"),
+        ("iPad Pro 11-inch M4 256GB",       1499, 1850, 0, "Amazon"),
+        ("LEGO Star Wars Millennium Falcon",999,  1380, 2, "Kmart"),
+        ("Sony WH-1000XM5 Headphones",      349,  489,  0, "Amazon"),
+        ("New Balance 990v6",               349,  520,  1, "eBay"),
+        ("Barbie Dreamhouse 2024",          249,  380,  2, "Target"),
+        ("Apple AirPods Pro 2nd Gen",       329,  459,  0, "Amazon"),
+        ("Jordan 4 Retro Military Black",   550,  820,  1, "eBay"),
+        ("Funko Pop! Luffy Gear 5",         29.99, 59.99, 3, "Amazon"),
+    ]
+    sales = [
+        # (product_name, qty, sale_price_total, cost_per_unit, platform, days_ago, shipping)
+        ("PlayStation 5",       1, 890,   699,  "eBay",                55, 15),
+        ("Samsung Galaxy S24",  1, 1950,  1599, "Facebook Marketplace", 50, 0),
+        ("Air Jordan 1",        1, 680,   430,  "eBay",                45, 12),
+        ("DJI Mini 4 Pro",      1, 1150,  899,  "eBay",                38, 18),
+        ("Nintendo Switch",     1, 580,   449,  "Facebook Marketplace", 33, 0),
+        ("Yeezy Boost",         1, 620,   380,  "eBay",                28, 10),
+        ("Sony WH-1000XM5",     1, 489,   349,  "eBay",                24, 9),
+        ("New Balance 990",     1, 520,   349,  "eBay",                20, 11),
+        ("Barbie Dreamhouse",   1, 385,   249,  "Facebook Marketplace", 16, 0),
+        ("Apple AirPods Pro",   1, 459,   329,  "eBay",                13, 8),
+        ("LEGO Star Wars",      1, 1380,  999,  "eBay",                10, 22),
+        ("Funko Pop",           2, 119.98, 29.99,"eBay",               8,  5),
+        ("LEGO Technic McLaren",1, 420,   289,  "Facebook Marketplace", 6,  0),
+        ("Jordan 4 Retro",      1, 820,   550,  "eBay",                3,  14),
+    ]
+    expenses = [
+        ("eBay Seller Fees — June",    87.40,  "Platform Fees",  days_ago(5)),
+        ("Australia Post satchels ×50", 45.00, "Packaging",      days_ago(12)),
+        ("Bubble wrap roll (50m)",      22.00, "Packaging",      days_ago(20)),
+        ("eBay Seller Fees — May",     112.80, "Platform Fees",  days_ago(38)),
+        ("Thermal label printer",      189.00, "Equipment",      days_ago(55)),
+        ("Aftership Pro subscription",  29.00, "Subscriptions",  days_ago(62)),
+        ("Australia Post satchels ×50", 45.00, "Packaging",      days_ago(68)),
+        ("eBay Seller Fees — April",    93.50, "Platform Fees",  days_ago(72)),
+    ]
+    preorders = [
+        ("MacBook Air 13-inch M3 Midnight",   "Amazon",  2, 1899, 1500, days_ago(-14), "pending"),
+        ("Adidas Samba OG White/Black x3",    "eBay",    3,  180,  140, days_ago(-7),  "pending"),
+        ("LEGO Icons Eiffel Tower 10307",     "BigW",    1,  299,  240, days_ago(-21), "pending"),
+    ]
+
+    for merchant, item, amount, status, age, order_num, qty in orders:
+        c.execute(
+            """INSERT INTO orders (merchant, order_number, status, item_description, amount,
+                                   currency, order_date, email_uid, quantity, is_demo, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,1,?,?)""",
+            (merchant, order_num, status, item, amount, "AUD", days_ago(age),
+             f"demo-{order_num}", qty, _now(), _now()),
+        )
+        counts["orders"] += 1
+
+    for name, cost, sale, qty, retailer in inventory_items:
+        c.execute(
+            """INSERT INTO inventory (product_name, retailer, quantity, cost_price, sale_price, is_demo, created_at, updated_at)
+               VALUES (?,?,?,?,?,1,?,?)""",
+            (name, retailer, qty, cost, sale, _now(), _now()),
+        )
+        inv_id = c.lastrowid
+        if qty > 0:
+            c.execute(
+                """INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, received_at, is_demo)
+                   VALUES (?,?,?,?,1)""",
+                (inv_id, qty, cost, _now()),
+            )
+        counts["inventory"] += 1
+
+    def get_inv(name):
+        row = c.execute("SELECT id FROM inventory WHERE product_name LIKE ?", (f"%{name}%",)).fetchone()
+        return row["id"] if row else None
+
+    for product, qty, total_price, cost_unit, platform, age, shipping in sales:
+        c.execute(
+            """INSERT INTO sales (inventory_id, product_name, quantity_sold, sale_price, cost_price,
+                                  sale_date, platform, status, shipping_cost, is_demo, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,1,?)""",
+            (get_inv(product), product, qty, round(total_price / qty, 4), cost_unit,
+             days_ago(age), platform, "completed", shipping, _now()),
+        )
+        counts["sales"] += 1
+
+    for desc, amount, cat, date in expenses:
+        c.execute(
+            """INSERT INTO expenses (description, amount, category, expense_date, is_demo, created_at, updated_at)
+               VALUES (?,?,?,?,1,?,?)""",
+            (desc, amount, cat, date, _now(), _now()),
+        )
+        counts["expenses"] += 1
+
+    for name, supplier, qty, unit_cost, amount_paid, expected, status in preorders:
+        c.execute(
+            """INSERT INTO preorders (product_name, supplier, quantity, unit_cost, amount_paid,
+                                      expected_date, status, is_demo, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,1,?,?)""",
+            (name, supplier, qty, unit_cost, amount_paid, expected, status, _now(), _now()),
+        )
+        counts["preorders"] += 1
+
+    conn.commit()
+    conn.close()
+    return counts

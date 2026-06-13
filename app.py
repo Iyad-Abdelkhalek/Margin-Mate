@@ -223,6 +223,21 @@ def api_dashboard():
     return jsonify(database.get_dashboard())
 
 
+@app.route("/api/demo/load", methods=["POST"])
+def api_demo_load():
+    return jsonify({"success": True, "counts": database.load_demo_data()})
+
+
+@app.route("/api/demo/clear", methods=["POST"])
+def api_demo_clear():
+    return jsonify({"success": True, "counts": database.clear_demo_data()})
+
+
+@app.route("/api/demo/status", methods=["GET"])
+def api_demo_status():
+    return jsonify(database.demo_status())
+
+
 # ── Email API ─────────────────────────────────────────────────────────────────
 
 @app.route("/api/email/check", methods=["POST"])
