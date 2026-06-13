@@ -2786,9 +2786,9 @@ const App = (() => {
       s.classList.toggle("active", Number(s.dataset.step) === _wizStep));
     document.querySelectorAll("#onboarding-overlay .wiz-dot").forEach(d =>
       d.classList.toggle("active", Number(d.dataset.step) <= _wizStep));
-    document.getElementById("wiz-back").classList.toggle("hidden", _wizStep === 1);
-    document.getElementById("wiz-next").classList.toggle("hidden", _wizStep === 3);
-    document.getElementById("wiz-finish").classList.toggle("hidden", _wizStep !== 3);
+    document.getElementById("wiz-back").style.display   = _wizStep === 1 ? "none" : "";
+    document.getElementById("wiz-next").style.display   = _wizStep === 3 ? "none" : "";
+    document.getElementById("wiz-finish").style.display = _wizStep === 3 ? "" : "none";
   }
 
   function openOnboarding() {

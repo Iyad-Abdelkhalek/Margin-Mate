@@ -38,3 +38,12 @@ def test_onboarding_overlay_hides_via_overlay_hidden():
     assert not (m and "display" in m.group(1)), \
         "#onboarding-overlay must not set `display` (it overrides .overlay.hidden and breaks dismissal)"
     assert 'id="onboarding-overlay" class="overlay hidden"' in HTML
+
+
+def test_wizard_footer_buttons_toggle_via_inline_display():
+    # There is NO general `.hidden { display:none }` rule (only `.overlay.hidden`), and
+    # `.btn { display:inline-flex }`, so toggling a `hidden` class on the footer buttons is a
+    # no-op (Back/Next/Finish stay visible). They must hide via inline style.display instead.
+    assert 'getElementById("wiz-next").style.display' in JS
+    assert 'getElementById("wiz-finish").style.display' in JS
+    assert 'getElementById("wiz-back").style.display' in JS
