@@ -5,6 +5,10 @@
     "tax_rate": null,
     "onboarding_complete": false
   },
+  "anthropic": {
+    "api_key": "",
+    "model": "claude-opus-4-8"
+  },
   "ebay": {
     "environment": "sandbox",
     "client_id": "",

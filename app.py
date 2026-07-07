@@ -13,6 +13,8 @@ import paths
 import database
 import email_parser as ep
 import ebay_api
+import ebay_listing
+import listing_ai
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -872,6 +874,174 @@ def api_ebay_research():
             result["sold"] = {"error": str(e2)}
 
     return jsonify(result)
+
+
+# ── Listings API (eBay listing pipeline) ─────────────────────────────────────
+
+def _ebay_user_ctx():
+    """Return (access_token, environment, marketplace, ebay_cfg) or raise."""
+    ebay = _ebay_cfg()
+    if not ebay.get("access_token"):
+        raise ebay_listing.EbayListingError(
+            None, "eBay not connected — connect in Settings. (Listing needs new "
+                  "permissions, so reconnect even if orders sync already works.)")
+    ebay = _ensure_ebay_token(ebay)
+    return (ebay["access_token"], ebay.get("environment", "sandbox"),
+            ebay.get("marketplace", "EBAY_AU"), ebay)
+
+
+@app.route("/api/listings", methods=["GET"])
+def api_get_listings():
+    return jsonify(database.get_listings(request.args.get("status")))
+
+
+@app.route("/api/listings", methods=["POST"])
+def api_create_listing():
+    try:
+        listing_id = database.save_listing(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, "id": listing_id}), 201
+
+
+@app.route("/api/listings/<int:listing_id>", methods=["PUT"])
+def api_update_listing(listing_id):
+    data = dict(request.json or {})
+    data["id"] = listing_id
+    database.save_listing(data)
+    return jsonify({"success": True})
+
+
+@app.route("/api/listings/<int:listing_id>", methods=["DELETE"])
+def api_delete_listing(listing_id):
+    database.delete_listing(listing_id)
+    return jsonify({"success": True})
+
+
+@app.route("/api/listings/<int:listing_id>/images", methods=["POST"])
+def api_listing_upload_image(listing_id):
+    listing = database.get_listing(listing_id)
+    if not listing:
+        return jsonify({"error": "Listing not found"}), 404
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No file supplied"}), 400
+    try:
+        token, env, marketplace, _ = _ebay_user_ctx()
+        url = ebay_listing.upload_picture(token, env, f.read(),
+                                          filename=f.filename, marketplace=marketplace)
+    except ebay_listing.EbayListingError as e:
+        return jsonify({"error": str(e)}), 502
+    urls = (listing.get("image_urls") or []) + [url]
+    database.save_listing({"id": listing_id, "image_urls": urls})
+    return jsonify({"success": True, "image_urls": urls})
+
+
+@app.route("/api/listings/<int:listing_id>/generate-description", methods=["POST"])
+def api_listing_generate_description(listing_id):
+    listing = database.get_listing(listing_id)
+    if not listing:
+        return jsonify({"error": "Listing not found"}), 404
+    try:
+        description = listing_ai.generate_description(
+            listing, listing.get("image_urls") or [], load_config())
+    except listing_ai.ListingAiError as e:
+        return jsonify({"error": str(e)}), 502
+    database.save_listing({"id": listing_id, "description": description})
+    return jsonify({"success": True, "description": description})
+
+
+def _publish_one(listing):
+    token, env, _, ebay = _ebay_user_ctx()
+    location = ebay_listing.ensure_location(
+        token, env, ebay.get("location_postcode", "3000"))
+    result = ebay_listing.publish_listing(token, env, listing, location)
+    database.mark_listing_published(listing["id"], result["offer_id"], result["listing_id"])
+    return result
+
+
+@app.route("/api/listings/<int:listing_id>/publish", methods=["POST"])
+def api_listing_publish(listing_id):
+    listing = database.get_listing(listing_id)
+    if not listing:
+        return jsonify({"error": "Listing not found"}), 404
+    try:
+        result = _publish_one(listing)
+    except ebay_listing.EbayListingError as e:
+        database.mark_listing_error(listing_id, str(e))
+        return jsonify({"error": str(e)}), 502
+    return jsonify({"success": True, **result})
+
+
+@app.route("/api/listings/bulk-publish", methods=["POST"])
+def api_listing_bulk_publish():
+    ids = (request.json or {}).get("ids", [])
+    succeeded, failed = [], []
+    for listing_id in ids:
+        listing = database.get_listing(listing_id)
+        if not listing:
+            failed.append({"id": listing_id, "sku": None, "error": "Listing not found"})
+            continue
+        try:
+            result = _publish_one(listing)
+            succeeded.append({"id": listing_id, "sku": listing["sku"],
+                              "listing_id": result["listing_id"]})
+        except ebay_listing.EbayListingError as e:
+            database.mark_listing_error(listing_id, str(e))
+            failed.append({"id": listing_id, "sku": listing["sku"], "error": str(e)})
+    return jsonify({"succeeded": succeeded, "failed": failed})
+
+
+@app.route("/api/listings/<int:listing_id>/end", methods=["POST"])
+def api_listing_end(listing_id):
+    listing = database.get_listing(listing_id)
+    if not listing:
+        return jsonify({"error": "Listing not found"}), 404
+    if not listing.get("offer_id"):
+        return jsonify({"error": "Listing was never published"}), 400
+    try:
+        token, env, _, _ = _ebay_user_ctx()
+        ebay_listing.end_listing(token, env, listing["offer_id"])
+    except ebay_listing.EbayListingError as e:
+        return jsonify({"error": str(e)}), 502
+    database.mark_listing_ended(listing_id)
+    return jsonify({"success": True})
+
+
+@app.route("/api/listing-templates", methods=["GET"])
+def api_get_listing_templates():
+    return jsonify(database.get_listing_templates())
+
+
+@app.route("/api/listing-templates", methods=["POST"])
+def api_save_listing_template():
+    tpl_id = database.save_listing_template(request.json or {})
+    return jsonify({"success": True, "id": tpl_id})
+
+
+@app.route("/api/ebay/category-suggestions", methods=["GET"])
+def api_ebay_category_suggestions():
+    query = (request.args.get("q") or "").strip()
+    if not query:
+        return jsonify({"error": "q is required"}), 400
+    ebay = _ebay_cfg()
+    try:
+        token = _ensure_app_token(ebay)
+        suggestions = ebay_listing.suggest_categories(
+            token, ebay.get("environment", "sandbox"),
+            ebay.get("marketplace", "EBAY_AU"), query)
+    except (ebay_listing.EbayListingError, Exception) as e:
+        return jsonify({"error": str(e)}), 502
+    return jsonify(suggestions)
+
+
+@app.route("/api/ebay/policies", methods=["GET"])
+def api_ebay_policies():
+    try:
+        token, env, marketplace, _ = _ebay_user_ctx()
+        return jsonify(ebay_listing.get_policies(token, env, marketplace))
+    except ebay_listing.EbayListingError as e:
+        return jsonify({"error": str(e)}), 502
 
 
 # ── Utilities API ────────────────────────────────────────────────────────────

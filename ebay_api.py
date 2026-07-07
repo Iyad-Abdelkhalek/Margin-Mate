@@ -26,7 +26,14 @@ _URLS = {
     },
 }
 
-_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly"
+# Listing (Phase: eBay listing) needs inventory + account on top of order sync.
+# NOTE: refresh tokens are scope-bound — after this change the user must
+# re-connect eBay once to grant the new scopes.
+_SCOPE = " ".join([
+    "https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly",
+    "https://api.ebay.com/oauth/api_scope/sell.inventory",
+    "https://api.ebay.com/oauth/api_scope/sell.account.readonly",
+])
 _APP_SCOPE = "https://api.ebay.com/oauth/api_scope"
 
 

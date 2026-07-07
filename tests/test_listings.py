@@ -95,3 +95,134 @@ def test_mark_listing_published_and_error(db):
     row = db.get_listing(listing_id)
     assert row["status"] == "error"
     assert "duplicate SKU" in row["error"]
+
+
+# ── API routes (eBay + Claude mocked) ────────────────────────────────────────
+
+@pytest.fixture
+def api(db, tmp_path, monkeypatch):
+    import app as app_module
+    import ebay_listing as el
+    cfgfile = tmp_path / "config.json"
+    cfgfile.write_text(json.dumps({
+        "imap": {"accounts": []}, "merchants": {},
+        "ebay": {"environment": "sandbox", "access_token": "tok", "refresh_token": "r",
+                 "marketplace": "EBAY_AU", "location_postcode": "3000"},
+        "anthropic": {"api_key": "sk-ant-x"},
+    }), encoding="utf-8")
+    monkeypatch.setattr(app_module, "CONFIG_PATH", str(cfgfile))
+    monkeypatch.setattr(app_module, "_ensure_ebay_token", lambda ebay: ebay)
+    return app_module.app.test_client(), app_module, el, monkeypatch
+
+
+def _post_draft(client):
+    r = client.post("/api/listings", json=dict(DRAFT))
+    assert r.status_code == 201
+    return r.get_json()["id"]
+
+
+def test_route_create_update_list_delete(api):
+    client, *_ = api
+    listing_id = _post_draft(client)
+    assert client.get("/api/listings").get_json()[0]["sku"] == "MM-TCG-0001"
+    r = client.put(f"/api/listings/{listing_id}", json={"price": 199.0})
+    assert r.status_code == 200
+    assert client.get("/api/listings").get_json()[0]["price"] == 199.0
+    assert client.delete(f"/api/listings/{listing_id}").status_code == 200
+    assert client.get("/api/listings").get_json() == []
+
+
+def test_route_upload_image_appends_eps_url(api):
+    import io
+    client, app_module, el, monkeypatch = api
+    listing_id = _post_draft(client)
+    monkeypatch.setattr(el, "upload_picture",
+                        lambda token, env, data, filename=None, marketplace=None:
+                        "https://i.ebayimg.com/eps/photo1.jpg")
+    r = client.post(f"/api/listings/{listing_id}/images",
+                    data={"file": (io.BytesIO(b"\xff\xd8\xffjpeg"), "photo1.jpg")},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200
+    assert r.get_json()["image_urls"] == ["https://i.ebayimg.com/eps/photo1.jpg"]
+
+
+def test_route_generate_description_saves_to_draft(api, db):
+    client, app_module, el, monkeypatch = api
+    import listing_ai
+    listing_id = _post_draft(client)
+    monkeypatch.setattr(listing_ai, "generate_description",
+                        lambda product, image_paths, cfg: "<p>AI description</p>")
+    r = client.post(f"/api/listings/{listing_id}/generate-description")
+    assert r.status_code == 200
+    assert r.get_json()["description"] == "<p>AI description</p>"
+    assert db.get_listing(listing_id)["description"] == "<p>AI description</p>"
+
+
+def test_route_publish_success(api, db):
+    client, app_module, el, monkeypatch = api
+    listing_id = _post_draft(client)
+    monkeypatch.setattr(el, "ensure_location", lambda *a, **k: "margin-mate-default")
+    monkeypatch.setattr(el, "publish_listing",
+                        lambda token, env, listing, loc: {"offer_id": "o1", "listing_id": "110"})
+    r = client.post(f"/api/listings/{listing_id}/publish")
+    assert r.status_code == 200
+    row = db.get_listing(listing_id)
+    assert row["status"] == "published"
+    assert row["ebay_listing_id"] == "110"
+
+
+def test_route_publish_failure_records_error(api, db):
+    client, app_module, el, monkeypatch = api
+    listing_id = _post_draft(client)
+    monkeypatch.setattr(el, "ensure_location", lambda *a, **k: "loc")
+
+    def boom(*a, **k):
+        raise el.EbayListingError(25002, "SKU already exists")
+    monkeypatch.setattr(el, "publish_listing", boom)
+    r = client.post(f"/api/listings/{listing_id}/publish")
+    assert r.status_code == 502
+    assert "SKU already exists" in r.get_json()["error"]
+    assert db.get_listing(listing_id)["status"] == "error"
+
+
+def test_route_bulk_publish_reports_per_item(api, db):
+    client, app_module, el, monkeypatch = api
+    id1 = _post_draft(client)
+    r = client.post("/api/listings", json=dict(DRAFT, sku="MM-TCG-0002"))
+    id2 = r.get_json()["id"]
+
+    monkeypatch.setattr(el, "ensure_location", lambda *a, **k: "loc")
+
+    def selective(token, env, listing, loc):
+        if listing["sku"] == "MM-TCG-0002":
+            raise el.EbayListingError(21919188, "Policy violation")
+        return {"offer_id": "o1", "listing_id": "110"}
+    monkeypatch.setattr(el, "publish_listing", selective)
+
+    r = client.post("/api/listings/bulk-publish", json={"ids": [id1, id2]})
+    report = r.get_json()
+    assert [s["sku"] for s in report["succeeded"]] == ["MM-TCG-0001"]
+    assert report["failed"][0]["sku"] == "MM-TCG-0002"
+    assert "Policy violation" in report["failed"][0]["error"]
+
+
+def test_route_end_listing(api, db):
+    client, app_module, el, monkeypatch = api
+    listing_id = _post_draft(client)
+    db.mark_listing_published(listing_id, "o1", "110")
+    monkeypatch.setattr(el, "end_listing", lambda token, env, offer_id: None)
+    r = client.post(f"/api/listings/{listing_id}/end")
+    assert r.status_code == 200
+    assert db.get_listing(listing_id)["status"] == "ended"
+
+
+def test_route_templates_and_category_suggestions(api):
+    client, app_module, el, monkeypatch = api
+    templates = client.get("/api/listing-templates").get_json()
+    assert {t["name"] for t in templates} >= {"TCG Sealed", "TCG Single"}
+
+    monkeypatch.setattr(app_module, "_ensure_app_token", lambda ebay, force=False: "app-tok")
+    monkeypatch.setattr(el, "suggest_categories",
+                        lambda token, env, mkt, q: [{"id": "183454", "name": "Sealed", "path": "CCG"}])
+    r = client.get("/api/ebay/category-suggestions?q=pokemon")
+    assert r.get_json()[0]["id"] == "183454"
