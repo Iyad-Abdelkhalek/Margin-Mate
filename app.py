@@ -454,6 +454,8 @@ def api_get_config():
     for acc in imap.get("accounts", []):
         if acc.get("password"):
             acc["password"] = "••••••••"
+    if masked.get("anthropic", {}).get("api_key"):
+        masked["anthropic"]["api_key"] = "••••••••"
     return jsonify(masked)
 
 
@@ -500,6 +502,14 @@ def api_update_config():
                     prefs["tax_rate"] = None
         if "onboarding_complete" in incoming:
             prefs["onboarding_complete"] = bool(incoming["onboarding_complete"])
+    if "anthropic" in data:
+        incoming = data["anthropic"] or {}
+        anth = cfg.setdefault("anthropic", {})
+        # The masked placeholder from GET must never clobber the stored key
+        if "api_key" in incoming and incoming["api_key"] != "••••••••":
+            anth["api_key"] = incoming["api_key"] or ""
+        if incoming.get("model"):
+            anth["model"] = str(incoming["model"])[:64]
     save_config(cfg)
     reschedule_checker(cfg)
     return jsonify({"success": True})

@@ -192,6 +192,46 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # column already exists
 
+    # eBay listing pipeline (Phase: automated listing)
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS ebay_listings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sku TEXT UNIQUE NOT NULL,
+            inventory_id INTEGER,
+            title TEXT,
+            description TEXT,
+            condition TEXT DEFAULT 'NEW',
+            category_id TEXT,
+            price REAL,
+            quantity INTEGER DEFAULT 1,
+            currency TEXT DEFAULT 'AUD',
+            marketplace TEXT DEFAULT 'EBAY_AU',
+            image_urls TEXT DEFAULT '[]',
+            aspects TEXT DEFAULT '{}',
+            template_id INTEGER,
+            fulfillment_policy_id TEXT,
+            payment_policy_id TEXT,
+            return_policy_id TEXT,
+            offer_id TEXT,
+            ebay_listing_id TEXT,
+            status TEXT DEFAULT 'draft',
+            error TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS listing_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            category_id TEXT,
+            condition TEXT DEFAULT 'NEW',
+            aspects TEXT DEFAULT '{}',
+            description_template TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    _seed_listing_templates(conn)
+
     # Backfill inventory_batches for existing inventory items that predate this feature
     conn.execute("""
         INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, received_at)
@@ -204,6 +244,42 @@ def init_db():
 
     conn.commit()
     conn.close()
+
+
+_DEFAULT_LISTING_TEMPLATES = [
+    {
+        "name": "TCG Sealed",
+        "category_id": None,   # user picks via taxonomy suggestions
+        "condition": "NEW",
+        "aspects": {"Game": "Pokémon TCG", "Language": "English",
+                    "Set": "", "Features": "Factory Sealed"},
+        "description_template":
+            "<p>{title}</p><p>Brand new, factory sealed. Stored smoke-free. "
+            "Ships securely with tracking.</p>",
+    },
+    {
+        "name": "TCG Single",
+        "category_id": None,
+        "condition": "USED_EXCELLENT",
+        "aspects": {"Game": "Pokémon TCG", "Language": "English",
+                    "Card Name": "", "Set": "", "Rarity": "", "Grade": ""},
+        "description_template":
+            "<p>{title}</p><p>Card pictured is the exact card you will receive. "
+            "Shipped in a penny sleeve + toploader with tracking.</p>",
+    },
+]
+
+
+def _seed_listing_templates(conn):
+    import json as _json
+    for tpl in _DEFAULT_LISTING_TEMPLATES:
+        conn.execute(
+            "INSERT OR IGNORE INTO listing_templates (name, category_id, condition, aspects, description_template) "
+            "VALUES (?,?,?,?,?)",
+            (tpl["name"], tpl["category_id"], tpl["condition"],
+             _json.dumps(tpl["aspects"], ensure_ascii=False), tpl["description_template"]),
+        )
+    conn.commit()
 
 
 # ── FIFO helpers ──────────────────────────────────────────────────────────────
@@ -1439,6 +1515,156 @@ def get_dashboard(today=None, low_stock_threshold=3):
         "top_sellers":      top_sellers,
         "trend":            trend,
     }
+
+
+# ── eBay listings ─────────────────────────────────────────────────────────────
+
+_LISTING_FIELDS = (
+    "sku", "inventory_id", "title", "description", "condition", "category_id",
+    "price", "quantity", "currency", "marketplace", "image_urls", "aspects",
+    "template_id", "fulfillment_policy_id", "payment_policy_id", "return_policy_id",
+)
+_LISTING_JSON_FIELDS = ("image_urls", "aspects")
+
+
+def _listing_row_to_dict(row):
+    import json as _json
+    d = dict(row)
+    for f in _LISTING_JSON_FIELDS:
+        try:
+            d[f] = _json.loads(d.get(f) or ("[]" if f == "image_urls" else "{}"))
+        except (TypeError, ValueError):
+            d[f] = [] if f == "image_urls" else {}
+    return d
+
+
+def save_listing(data: dict):
+    """Insert a new listing draft, or update an existing one when data['id'] is set.
+    Only supplied fields are written on update. Returns the listing id."""
+    import json as _json
+    conn = get_conn()
+    c = conn.cursor()
+    payload = dict(data)
+    for f in _LISTING_JSON_FIELDS:
+        if f in payload and not isinstance(payload[f], str):
+            payload[f] = _json.dumps(payload[f], ensure_ascii=False)
+
+    listing_id = payload.pop("id", None)
+    if listing_id:
+        fields = {k: v for k, v in payload.items() if k in _LISTING_FIELDS}
+        if fields:
+            fields["updated_at"] = _now()
+            set_clause = ", ".join(f"{k} = ?" for k in fields)
+            c.execute(f"UPDATE ebay_listings SET {set_clause} WHERE id = ?",
+                      list(fields.values()) + [listing_id])
+        conn.commit()
+        conn.close()
+        return listing_id
+
+    if payload.get("sku") and c.execute(
+            "SELECT 1 FROM ebay_listings WHERE sku = ?", (payload["sku"],)).fetchone():
+        conn.close()
+        raise ValueError(f"SKU already has a listing: {payload['sku']}")
+    cols = [f for f in _LISTING_FIELDS if f in payload]
+    placeholders = ", ".join("?" for _ in cols)
+    c.execute(f"INSERT INTO ebay_listings ({', '.join(cols)}) VALUES ({placeholders})",
+              [payload[c_] for c_ in cols])
+    new_id = c.lastrowid
+    conn.commit()
+    conn.close()
+    return new_id
+
+
+def get_listing(listing_id):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM ebay_listings WHERE id = ?", (listing_id,)).fetchone()
+    conn.close()
+    return _listing_row_to_dict(row) if row else None
+
+
+def get_listings(status=None):
+    conn = get_conn()
+    if status:
+        rows = conn.execute("SELECT * FROM ebay_listings WHERE status = ? ORDER BY updated_at DESC",
+                            (status,)).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM ebay_listings ORDER BY updated_at DESC").fetchall()
+    conn.close()
+    return [_listing_row_to_dict(r) for r in rows]
+
+
+def delete_listing(listing_id):
+    conn = get_conn()
+    conn.execute("DELETE FROM ebay_listings WHERE id = ?", (listing_id,))
+    conn.commit()
+    conn.close()
+
+
+def mark_listing_published(listing_id, offer_id, listing_id_ebay):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ebay_listings SET status = 'published', offer_id = ?, ebay_listing_id = ?, "
+        "error = NULL, updated_at = ? WHERE id = ?",
+        (offer_id, listing_id_ebay, _now(), listing_id))
+    conn.commit()
+    conn.close()
+
+
+def mark_listing_error(listing_id, error: str):
+    conn = get_conn()
+    conn.execute("UPDATE ebay_listings SET status = 'error', error = ?, updated_at = ? WHERE id = ?",
+                 (str(error)[:1000], _now(), listing_id))
+    conn.commit()
+    conn.close()
+
+
+def mark_listing_ended(listing_id):
+    conn = get_conn()
+    conn.execute("UPDATE ebay_listings SET status = 'ended', updated_at = ? WHERE id = ?",
+                 (_now(), listing_id))
+    conn.commit()
+    conn.close()
+
+
+def get_listing_templates():
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM listing_templates ORDER BY id").fetchall()
+    conn.close()
+    import json as _json
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["aspects"] = _json.loads(d.get("aspects") or "{}")
+        except (TypeError, ValueError):
+            d["aspects"] = {}
+        out.append(d)
+    return out
+
+
+def save_listing_template(data: dict):
+    import json as _json
+    conn = get_conn()
+    aspects = data.get("aspects", {})
+    if not isinstance(aspects, str):
+        aspects = _json.dumps(aspects, ensure_ascii=False)
+    if data.get("id"):
+        conn.execute(
+            "UPDATE listing_templates SET name = ?, category_id = ?, condition = ?, aspects = ?, "
+            "description_template = ? WHERE id = ?",
+            (data.get("name"), data.get("category_id"), data.get("condition", "NEW"),
+             aspects, data.get("description_template"), data["id"]))
+        tpl_id = data["id"]
+    else:
+        cur = conn.execute(
+            "INSERT INTO listing_templates (name, category_id, condition, aspects, description_template) "
+            "VALUES (?,?,?,?,?)",
+            (data.get("name"), data.get("category_id"), data.get("condition", "NEW"),
+             aspects, data.get("description_template")))
+        tpl_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return tpl_id
 
 
 # ── Demo data ───────────────────────────────────────────────────────────────
