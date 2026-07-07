@@ -160,6 +160,38 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # column already exists
 
+    # Phase 1 parser registry: line items + manual-review queue + richer order fields
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS order_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            sku TEXT,
+            quantity INTEGER DEFAULT 1,
+            unit_price REAL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (order_id) REFERENCES orders(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS parse_failures (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email_uid TEXT UNIQUE,
+            merchant_guess TEXT,
+            email_subject TEXT,
+            email_from TEXT,
+            email_received_date TEXT,
+            reasons TEXT,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    for col_def in ("delivery_method TEXT", "estimated_delivery TEXT", "pickup_location TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE orders ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+
     # Backfill inventory_batches for existing inventory items that predate this feature
     conn.execute("""
         INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, received_at)
@@ -370,6 +402,120 @@ def upsert_order_by_uid(data: dict):
     return True
 
 
+_STATUS_RANK = {"confirmed": 1, "shipped": 2, "delivered": 3, "cancelled": 4, "refunded": 4}
+
+
+def save_order_record(order: dict, items: list):
+    """Persist a parsed retailer email (order + line items) from the parser registry.
+
+    Dedup by email_uid; merge into an existing (merchant, order_number) row with
+    status-rank upgrade + backfill of fields the earlier email lacked; else insert.
+    Line items replace existing ones only when the new email actually carries items
+    (a delivered notice without an item block must not wipe the confirmation's items).
+    Returns the order id, or None when this email was already recorded."""
+    conn = get_conn()
+    c = conn.cursor()
+    if c.execute("SELECT 1 FROM orders WHERE email_uid = ?", (order.get("email_uid"),)).fetchone():
+        conn.close()
+        return None
+
+    existing = None
+    if order.get("order_number") and order.get("merchant"):
+        existing = c.execute(
+            "SELECT * FROM orders WHERE order_number = ? AND merchant = ? ORDER BY created_at DESC LIMIT 1",
+            (order["order_number"], order["merchant"]),
+        ).fetchone()
+
+    if existing:
+        order_id = existing["id"]
+        updates = {"email_uid": order.get("email_uid"), "updated_at": _now()}
+        new_status = order.get("status") or ""
+        if _STATUS_RANK.get(new_status, 0) > _STATUS_RANK.get(existing["status"], 0):
+            updates["status"] = new_status
+            if new_status == "shipped":
+                updates["shipped_date"] = order.get("shipped_date") or _now()
+        # Backfill fields the earlier email lacked — never blank existing data
+        for f in ("item_description", "amount", "order_date", "delivery_method",
+                  "estimated_delivery", "pickup_location", "quantity"):
+            if order.get(f) is not None and existing[f] in (None, ""):
+                updates[f] = order[f]
+        # Fresh tracking / delivery estimate always wins
+        if order.get("tracking_number"):
+            updates["tracking_number"] = order["tracking_number"]
+            updates["tracking_url"] = order.get("tracking_url")
+            updates["carrier"] = order.get("carrier")
+        if order.get("estimated_delivery"):
+            updates["estimated_delivery"] = order["estimated_delivery"]
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        c.execute(f"UPDATE orders SET {set_clause} WHERE id = ?", list(updates.values()) + [order_id])
+        if updates.get("status") == "delivered":
+            merged = dict(existing)
+            merged.update({k: v for k, v in order.items() if v is not None})
+            _auto_add_inventory(conn, merged)
+    else:
+        cols = [
+            "merchant", "order_number", "status", "item_description", "amount", "currency",
+            "order_date", "shipped_date", "tracking_number", "tracking_url", "carrier",
+            "email_subject", "email_from", "email_received_date", "email_uid", "notes", "quantity",
+            "delivery_method", "estimated_delivery", "pickup_location",
+        ]
+        placeholders = ", ".join("?" for _ in cols)
+        c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES ({placeholders})",
+                  [order.get(col) for col in cols])
+        order_id = c.lastrowid
+        if order.get("status") == "delivered":
+            _auto_add_inventory(conn, order)
+
+    if items:
+        c.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
+        for it in items:
+            c.execute(
+                "INSERT INTO order_items (order_id, name, sku, quantity, unit_price) VALUES (?,?,?,?,?)",
+                (order_id, it.get("name"), it.get("sku"), it.get("quantity", 1), it.get("unit_price")),
+            )
+    conn.commit()
+    conn.close()
+    return order_id
+
+
+def get_order_items(order_id):
+    conn = get_conn()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order_id,)).fetchall()]
+    conn.close()
+    return rows
+
+
+# ── Parse-failure review queue ────────────────────────────────────────────────
+
+def record_parse_failure(email_uid, merchant_guess, subject, from_hdr, received_date, reasons):
+    """Flag an email the parsers couldn't handle for manual review (idempotent per email)."""
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR IGNORE INTO parse_failures "
+        "(email_uid, merchant_guess, email_subject, email_from, email_received_date, reasons) "
+        "VALUES (?,?,?,?,?,?)",
+        (email_uid, merchant_guess, subject, from_hdr, received_date, "; ".join(reasons or [])),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_parse_failures(status="pending"):
+    conn = get_conn()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM parse_failures WHERE status = ? ORDER BY created_at DESC", (status,)).fetchall()]
+    conn.close()
+    return rows
+
+
+def resolve_parse_failure(failure_id):
+    conn = get_conn()
+    conn.execute("UPDATE parse_failures SET status = 'resolved' WHERE id = ?", (failure_id,))
+    conn.commit()
+    conn.close()
+
+
 def update_order(order_id, data: dict):
     conn = get_conn()
 
@@ -429,6 +575,7 @@ def duplicate_order(order_id):
 
 def delete_order(order_id):
     conn = get_conn()
+    conn.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
     conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
     conn.commit()
     conn.close()
@@ -439,6 +586,7 @@ def bulk_delete_orders(ids: list):
         return 0
     conn = get_conn()
     placeholders = ",".join("?" for _ in ids)
+    conn.execute(f"DELETE FROM order_items WHERE order_id IN ({placeholders})", ids)
     conn.execute(f"DELETE FROM orders WHERE id IN ({placeholders})", ids)
     count = conn.execute("SELECT changes()").fetchone()[0]
     conn.commit()

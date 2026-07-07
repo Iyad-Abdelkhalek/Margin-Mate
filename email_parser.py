@@ -4,6 +4,7 @@ extracts order data and writes to the database.
 """
 import imaplib
 import email
+import logging
 import re
 import ssl
 from email.header import decode_header
@@ -12,6 +13,9 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote
 from bs4 import BeautifulSoup
 import database
+import retailer_parsers as rp
+
+logger = logging.getLogger("margin_mate.email_parser")
 
 # ── Carrier detection ─────────────────────────────────────────────────────────
 
@@ -824,22 +828,64 @@ class EmailChecker:
         subject  = decode_str(msg.get("Subject", ""))
         from_hdr = msg.get("From", "")
         date_hdr = msg.get("Date", "")
+        email_uid = f"{merchant_name}:{uid}"
 
+        # ── New registry path (Phase 1): structured OrderRecord with line items ──
+        parser_v2 = rp.find_parser(msg)
+        if parser_v2 is not None:
+            rec = parser_v2.parse(msg)
+            logger.info(
+                "parse ok=%s merchant=%s uid=%s status=%s order=%s items=%d review=%s",
+                rec.status is not None, rec.merchant, email_uid, rec.status,
+                rec.order_number, len(rec.items), rec.needs_review,
+            )
+            if rec.needs_review:
+                database.record_parse_failure(
+                    email_uid, rec.merchant, subject, from_hdr, date_hdr, rec.review_reasons)
+            if rec.status is None:
+                return False
+            order = {
+                "merchant":            rec.merchant,
+                "order_number":        rec.order_number,
+                "status":              rec.status,
+                "item_description":    "; ".join(i.name for i in rec.items) or None,
+                "amount":              rec.total,
+                "currency":            rec.currency,
+                "order_date":          rec.order_date or parse_email_date(date_hdr),
+                "tracking_number":     rec.tracking_number,
+                "tracking_url":        rec.tracking_url,
+                "carrier":             rec.carrier,
+                "delivery_method":     rec.delivery_method,
+                "estimated_delivery":  rec.estimated_delivery,
+                "pickup_location":     rec.pickup_location,
+                "quantity":            sum(i.quantity for i in rec.items) or None,
+                "email_subject":       subject,
+                "email_from":          from_hdr,
+                "email_received_date": date_hdr,
+                "email_uid":           email_uid,
+            }
+            items = [{"name": i.name, "sku": i.sku, "quantity": i.quantity,
+                      "unit_price": i.unit_price} for i in rec.items]
+            return database.save_order_record(order, items) is not None
+
+        # ── Legacy keyword path ──────────────────────────────────────────────
         plain, html = get_email_body(msg)
         body_text   = html_to_text(html) if html else plain
 
         status = parser.detect_status(subject, body_text)
-        print(f"[{merchant_name}] uid={uid} subject={subject!r} → status={status}")
+        logger.info("legacy parse merchant=%s uid=%s status=%s", merchant_name, email_uid, status)
         if not status:
+            # Flag for manual review instead of silently dropping (Phase 1 req 4)
+            database.record_parse_failure(
+                email_uid, merchant_name, subject, from_hdr, date_hdr,
+                ["no registered parser matched and legacy status detection failed"])
             return False
 
         order_number = parser.extract_order_number(subject, body_text)
         extras       = parser.extract_extras(subject, body_text, html, status)
-        print(f"  order={order_number!r} tracking={extras.get('tracking_number')!r} "
-              f"carrier={extras.get('carrier')!r} url={extras.get('tracking_url')!r} "
-              f"item={extras.get('item_description','')[:60]!r}")
+        logger.info("legacy extract uid=%s order=%r tracking=%r carrier=%r",
+                    email_uid, order_number, extras.get("tracking_number"), extras.get("carrier"))
 
-        email_uid = f"{merchant_name}:{uid}"
         record = {
             "merchant":             merchant_name,
             "order_number":         order_number,

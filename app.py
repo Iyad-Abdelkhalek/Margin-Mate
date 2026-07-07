@@ -238,6 +238,19 @@ def api_demo_status():
     return jsonify(database.demo_status())
 
 
+# ── Parse-failure review queue ───────────────────────────────────────────────
+
+@app.route("/api/review", methods=["GET"])
+def api_review_list():
+    return jsonify(database.get_parse_failures())
+
+
+@app.route("/api/review/<int:failure_id>/resolve", methods=["POST"])
+def api_review_resolve(failure_id):
+    database.resolve_parse_failure(failure_id)
+    return jsonify({"success": True})
+
+
 # ── Email API ─────────────────────────────────────────────────────────────────
 
 @app.route("/api/email/check", methods=["POST"])
