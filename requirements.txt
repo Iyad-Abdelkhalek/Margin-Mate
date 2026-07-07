@@ -4,3 +4,4 @@ beautifulsoup4>=4.12
 apscheduler>=3.10
 lxml>=5.0
 pywebview>=4.0
+curl_cffi>=0.7

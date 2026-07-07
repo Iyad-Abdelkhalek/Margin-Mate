@@ -10,5 +10,5 @@ echo =^> Building app...
 pyinstaller margin_mate.spec --clean
 
 echo.
-echo Done! Executable is at: dist\MarginMate.exe
+echo Done! Executable is at: dist\MarginMate\MarginMate.exe
 pause

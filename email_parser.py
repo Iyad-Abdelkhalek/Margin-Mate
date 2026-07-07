@@ -341,6 +341,171 @@ def find_amount(text):
     return None
 
 
+# ── Pre-order email parser ────────────────────────────────────────────────────
+
+_MONTHS = {"jan":1,"feb":2,"mar":3,"apr":4,"may":5,"jun":6,
+           "jul":7,"aug":8,"sep":9,"oct":10,"nov":11,"dec":12}
+
+def _parse_date_str(s: str):
+    """Try to parse a date string into YYYY-MM-DD, return None on failure."""
+    s = s.strip().rstrip(".,")
+    # ISO: 2025-01-15
+    m = re.match(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m:
+        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    # DD/MM/YYYY or MM/DD/YYYY (assume DD/MM for AU)
+    m = re.match(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})", s)
+    if m:
+        d, mo, y = int(m.group(1)), int(m.group(2)), m.group(3)
+        y = int(y) + (2000 if len(y) == 2 else 0)
+        return f"{y}-{mo:02d}-{d:02d}"
+    # "15 Jan 2025" / "January 15, 2025" / "15th Jan 2025"
+    m = re.match(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9}),?\s+(\d{4})", s)
+    if m:
+        mon = _MONTHS.get(m.group(2)[:3].lower())
+        if mon:
+            return f"{m.group(3)}-{mon:02d}-{int(m.group(1)):02d}"
+    m = re.match(r"([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})", s)
+    if m:
+        mon = _MONTHS.get(m.group(1)[:3].lower())
+        if mon:
+            return f"{m.group(3)}-{mon:02d}-{int(m.group(2)):02d}"
+    return None
+
+_QTY_RE = re.compile(
+    r"(?:qty|quantity|units?|pcs?\.?|pieces?)[:\s×x*]+(\d+)"
+    r"|(\d+)\s*(?:units?|pcs?\.?|pieces?)\b",
+    re.IGNORECASE,
+)
+
+_SUPPLIER_RE = re.compile(
+    r"(?:from|seller|supplier|vendor|company|sold\s+by)[:\s]+([A-Z][A-Za-z0-9 &',.\-]{2,50}?)(?:\s*[<\n]|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+_ETA_RE = re.compile(
+    r"(?:eta|estimated\s+(?:arrival|delivery)|expected\s+(?:arrival|delivery|date)|"
+    r"arrival\s+date|deliver(?:y|ed)\s+by|ships?\s+(?:by|on)|dispatch(?:ed)?\s+(?:by|on))"
+    r"[:\s]+(\d{1,4}[/\-]\d{1,2}(?:[/\-]\d{2,4})?|"
+    r"\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9},?\s+\d{4}|"
+    r"[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|"
+    r"\d{4}-\d{2}-\d{2})",
+    re.IGNORECASE,
+)
+
+
+def parse_email_for_preorder(text: str, html: str = "") -> dict:
+    """Extract pre-order fields from pasted email text/HTML."""
+    result = {}
+
+    # Order number
+    order_num = generic_order_number("", text)
+    if order_num:
+        result["order_number"] = order_num
+
+    # Product name
+    desc = extract_item_description(html, text)
+    if desc:
+        result["product_name"] = desc
+
+    # Amount / unit cost
+    amount = find_amount(text)
+    if amount:
+        result["unit_cost"] = amount
+
+    # Quantity
+    m = _QTY_RE.search(text)
+    if m:
+        result["quantity"] = int(m.group(1) or m.group(2))
+
+    # Supplier name
+    m = _SUPPLIER_RE.search(text)
+    if m:
+        candidate = m.group(1).strip()
+        # Filter out obvious noise (email addresses, single words that are labels)
+        if " " in candidate or len(candidate) > 4:
+            result["supplier"] = candidate
+
+    # Expected arrival / ETA
+    m = _ETA_RE.search(text)
+    if m:
+        parsed = _parse_date_str(m.group(1))
+        if parsed:
+            result["expected_date"] = parsed
+
+    return result
+
+
+def scan_emails_for_preorders(config, from_date_str: str, to_date_str: str, keyword: str = ""):
+    """Connect to all configured IMAP accounts and scan a date range for purchase order emails."""
+    imap_cfg = config.get("imap", {})
+    accounts = _get_imap_accounts(imap_cfg)
+    if not accounts:
+        raise ValueError("No email accounts configured — go to Settings")
+
+    since_d = datetime.strptime(from_date_str, "%Y-%m-%d")
+    until_d = datetime.strptime(to_date_str,   "%Y-%m-%d") + timedelta(days=1)
+    since  = since_d.strftime("%d-%b-%Y")
+    before = until_d.strftime("%d-%b-%Y")
+
+    criteria = f"SINCE {since} BEFORE {before}"
+    if keyword:
+        safe_kw = keyword.replace('"', "").strip()
+        criteria += f' SUBJECT "{safe_kw}"'
+
+    all_results = []
+    for account in accounts:
+        host     = account.get("host", "imap.gmail.com")
+        port     = int(account.get("port", 993))
+        username = account.get("username", "")
+        password = account.get("password", "")
+
+        ctx  = ssl.create_default_context()
+        mail = imaplib.IMAP4_SSL(host, port, ssl_context=ctx)
+        mail.login(username, password)
+        mail.select("INBOX")
+
+        _, data = mail.search(None, f"({criteria})")
+        uids = data[0].split() if data and data[0] else []
+        uids = uids[-150:][::-1]
+
+        for uid in uids:
+            try:
+                _, msg_data = mail.fetch(uid, "(RFC822)")
+                if not msg_data or not msg_data[0]:
+                    continue
+                msg      = email.message_from_bytes(msg_data[0][1])
+                subject  = decode_str(msg.get("Subject", ""))
+                from_hdr = msg.get("From", "")
+                date_hdr = msg.get("Date", "")
+
+                plain, html = get_email_body(msg)
+                body_text = html_to_text(html) if html else plain
+
+                extracted = parse_email_for_preorder(body_text, html)
+
+                if not extracted.get("order_number") and not extracted.get("product_name"):
+                    continue
+
+                if not extracted.get("supplier") and from_hdr:
+                    m = re.match(r'^"?([^"<@\n]{2,50})"?\s*<', from_hdr)
+                    if m:
+                        extracted["supplier"] = m.group(1).strip().strip('"')
+
+                extracted["_subject"]  = subject
+                extracted["_from"]     = from_hdr
+                extracted["_date"]     = parse_email_date(date_hdr)
+                extracted["_account"]  = username
+                all_results.append(extracted)
+            except Exception:
+                continue
+
+        mail.close()
+        mail.logout()
+
+    return all_results
+
+
 # ── Merchant parsers ──────────────────────────────────────────────────────────
 
 class MerchantParser:
@@ -483,34 +648,142 @@ class BigWParser(TargetParser):
     name = "BigW"
 
 
+class JBHifiParser(MerchantParser):
+    name = "JBHiFi"
+    # Matches "JB-25783285" or plain numeric order numbers
+    _ORDER_RE = re.compile(r"Order\s+#?(JB-\d{6,10}|\d{6,12})\b", re.IGNORECASE)
+    # "Order #JB-... placed on 3 Jun 2026"
+    _PLACED_RE = re.compile(r"placed\s+on\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})", re.IGNORECASE)
+    # Product line: "<name>  x <qty>" (space required before the x so we don't
+    # trip on a trailing 'x' inside a word like "Box")
+    _ITEM_RE = re.compile(r"([A-Za-z0-9][^\n$]{5,140}?)\s+[x×]\s*(\d+)\b")
+    # "Order total (inc GST)  $59.99" — value may sit on the next line
+    _TOTAL_RE = re.compile(r"order\s+total\s*\(inc\s+gst\)[^\d$]*\$?([\d,]+\.\d{2})", re.IGNORECASE)
+    # Genuine Australia Post tracking code, present only on real dispatch emails
+    _TRACK_RE = re.compile(r"\b[A-Z]{2}\d{9}AU\b")
+
+    # Shipped/delivered are judged from the SUBJECT only. The body always shows
+    # the order-timeline step labels ("Confirmed / On the way / Tax Invoice"),
+    # so body text must NOT be used to infer shipped status.
+    _shipped_subj   = ["on its way", "on the way", "shipped", "has shipped",
+                       "dispatched", "out for delivery"]
+    _delivered_subj = ["delivered", "has been delivered"]
+
+    def detect_status(self, subject, text):
+        sl = subject.lower()
+        # Skip cancelled emails entirely — don't import them
+        if any(kw in sl for kw in ("cancelled", "canceled", "cancellation")):
+            return None
+        if any(kw in sl for kw in self._delivered_subj):
+            return "delivered"
+        # Shipped: trust the subject, or a genuine AusPost tracking code in body
+        if any(kw in sl for kw in self._shipped_subj):
+            return "shipped"
+        if self._TRACK_RE.search(text):
+            return "shipped"
+        # Any JB Hi-Fi email with an order number is at least a confirmed order
+        if self._ORDER_RE.search(subject) or self._ORDER_RE.search(text):
+            return "confirmed"
+        return None
+
+    def extract_order_number(self, subject, text):
+        for src in (subject, text):
+            m = self._ORDER_RE.search(src)
+            if m:
+                return m.group(1)
+        return generic_order_number(subject, text)
+
+    def _extract_item_qty(self, text):
+        """Pull the product name and quantity from the '<name>  x <qty>' line."""
+        for m in self._ITEM_RE.finditer(text):
+            name = _clean_description(m.group(1))
+            if _is_candidate(name):
+                return name, int(m.group(2))
+        return None, None
+
+    def extract_extras(self, subject, text, html, status):
+        data = super().extract_extras(subject, text, html, status)
+
+        # Amount — JB shows "Order total (inc GST)", prefer it over subtotal
+        m = self._TOTAL_RE.search(text)
+        if m:
+            data["amount"] = float(m.group(1).replace(",", ""))
+
+        # Item + quantity from the product line ("… Booster Bundle  x 1")
+        item, qty = self._extract_item_qty(text)
+        if item:
+            data["item_description"] = item
+        if qty:
+            data["quantity"] = qty
+
+        # Order date — "placed on 3 Jun 2026" is more accurate than the email date
+        m = self._PLACED_RE.search(text)
+        if m:
+            d = _parse_date_str(m.group(1))
+            if d:
+                data["order_date"] = d
+
+        return data
+
+
 PARSERS = {
-    "amazon": AmazonParser(),
-    "target": TargetParser(),
-    "kmart":  KmartParser(),
+    "amazon":  AmazonParser(),
+    "target":  TargetParser(),
+    "kmart":   KmartParser(),
     "shopify": ShopifyParser(),
-    "bigw":   BigWParser(),
+    "bigw":    BigWParser(),
+    "jbhifi":  JBHifiParser(),
 }
+
+
+# ── IMAP account helpers ──────────────────────────────────────────────────────
+
+def _get_imap_accounts(imap_cfg: dict) -> list:
+    """Return list of account dicts, supporting both old (single) and new (accounts array) formats."""
+    accounts = imap_cfg.get("accounts", [])
+    if accounts:
+        return [a for a in accounts
+                if a.get("username") and a.get("password")
+                and "your_email" not in a.get("username", "")]
+    # Backward compat: credentials at top level
+    username = imap_cfg.get("username", "")
+    password = imap_cfg.get("password", "")
+    if username and password and "your_email" not in username:
+        return [{"host": imap_cfg.get("host", "imap.gmail.com"),
+                 "port": int(imap_cfg.get("port", 993)),
+                 "username": username, "password": password}]
+    return []
 
 
 # ── Main checker ──────────────────────────────────────────────────────────────
 
 class EmailChecker:
-    def __init__(self, config):
-        self.config   = config
-        self.imap_cfg = config.get("imap", {})
-        self.merchants = config.get("merchants", {})
+    def __init__(self, config, days_override=None):
+        self.config        = config
+        self.imap_cfg      = config.get("imap", {})
+        self.merchants     = config.get("merchants", {})
+        self.days_override = days_override
 
     def check_and_process(self):
-        host     = self.imap_cfg.get("host", "imap.gmail.com")
-        port     = int(self.imap_cfg.get("port", 993))
-        username = self.imap_cfg.get("username", "")
-        password = self.imap_cfg.get("password", "")
-        days     = int(self.imap_cfg.get("scan_days_back", 30))
+        accounts = _get_imap_accounts(self.imap_cfg)
+        if not accounts:
+            raise ValueError("No email accounts configured — go to Settings")
+        days  = self.days_override if self.days_override is not None else int(self.imap_cfg.get("scan_days_back", 30))
+        total = 0
+        for account in accounts:
+            try:
+                total += self._check_account(account, days)
+            except Exception as e:
+                print(f"Error checking {account.get('username','?')}: {e}")
+        return total
 
-        if not username or not password or "your_email" in username:
-            raise ValueError("IMAP credentials not configured — go to Settings")
+    def _check_account(self, account: dict, days: int) -> int:
+        host     = account.get("host", "imap.gmail.com")
+        port     = int(account.get("port", 993))
+        username = account.get("username", "")
+        password = account.get("password", "")
 
-        ctx = ssl.create_default_context()
+        ctx  = ssl.create_default_context()
         mail = imaplib.IMAP4_SSL(host, port, ssl_context=ctx)
         mail.login(username, password)
         mail.select("INBOX")
