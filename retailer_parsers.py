@@ -146,11 +146,22 @@ class AmazonParser(BaseRetailerParser):
 
     _ORDER_RE = re.compile(r"\b(\d{3}-\d{7}-\d{7})\b")
     # Plain-text line-item block:  "* <name>\n  Quantity: <n>\n  <price> AUD"
+    # (price may be whole dollars — cancellations show "100 AUD", no decimals)
     _ITEM_RE = re.compile(
         r"^\*\s*(?P<name>.+?)\s*\n"
         r"\s*Quantity:\s*(?P<qty>\d+)\s*\n"
-        r"\s*(?P<price>[\d,]+\.\d{2})\s*(?P<currency>[A-Z]{3})",
+        r"\s*(?P<price>[\d,]+(?:\.\d{2})?)\s*(?P<currency>[A-Z]{3})",
         re.MULTILINE,
+    )
+    # Supplier cancellations carry no item block — the name is free text between
+    # "for the following item(s):" and the apology sentence.
+    _CANCELLED_ITEM_RE = re.compile(
+        r"for the following item\(s\):\s*(.+?)\s*We(?:'|’| a)re unable",
+        re.IGNORECASE | re.DOTALL,
+    )
+    _CANCEL_BODY_RE = re.compile(
+        r"had to cancel|(?:was|were|been)\s+cancelled|cancelled successfully",
+        re.IGNORECASE,
     )
     _TOTAL_RE = re.compile(r"^\s*Total\s*\n\s*([\d,]+\.\d{2})\s*([A-Z]{3})", re.MULTILINE)
     _ARRIVING_RE = re.compile(r"\bArriving\s+([A-Za-z]+)", re.IGNORECASE)
@@ -175,6 +186,12 @@ class AmazonParser(BaseRetailerParser):
             rec.status = "shipped"
         elif sl.startswith("delivered"):
             rec.status = "delivered"
+        elif "cancelled" in sl or "canceled" in sl:
+            rec.status = "cancelled"
+        elif self._CANCEL_BODY_RE.search(text):
+            # Generic subjects ("Important Information Regarding Your ... Order")
+            # only count as cancellations when the body says so explicitly.
+            rec.status = "cancelled"
 
         m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
         if m:
@@ -192,6 +209,11 @@ class AmazonParser(BaseRetailerParser):
                 unit_price=float(m.group("price").replace(",", "")),
             ))
             rec.currency = m.group("currency")
+
+        if not rec.items and rec.status == "cancelled":
+            m = self._CANCELLED_ITEM_RE.search(text)
+            if m:
+                rec.items.append(OrderItem(name=re.sub(r"\s+", " ", m.group(1)).strip()))
 
         m = self._TOTAL_RE.search(text)
         if m:

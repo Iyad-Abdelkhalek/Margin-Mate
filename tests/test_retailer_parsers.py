@@ -95,6 +95,62 @@ class TestAmazonDelivered:
         assert rec.needs_review is False
 
 
+class TestAmazonCancelledVoluntary:
+    """User-initiated cancellation: 'Item cancelled successfully: ...'"""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("amazon/cancelled_voluntary.eml"))
+
+    def test_status_cancelled(self, rec):
+        assert rec.status == "cancelled"
+        assert rec.order_number == "249-8793822-8574235"
+
+    def test_item_with_whole_dollar_price(self, rec):
+        # This email prices the item as "100 AUD" — no decimals
+        assert len(rec.items) == 1
+        assert rec.items[0].name == "Pokemon TCG Mega Evolutions 4 Elite Trainer Box"
+        assert rec.items[0].quantity == 1
+        assert rec.items[0].unit_price == 100.0
+
+    def test_no_review_needed(self, rec):
+        assert rec.needs_review is False
+
+
+class TestAmazonCancelledByAmazon:
+    """Supplier cancellation: 'Important Information Regarding Your ... Order #...'"""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("amazon/cancelled_by_amazon.eml"))
+
+    def test_status_cancelled_from_body_confirmation(self, rec):
+        # Subject is generic; the body says "we've had to cancel them from your order"
+        assert rec.status == "cancelled"
+        assert rec.order_number == "249-5149556-3776617"
+
+    def test_item_name_from_free_text_body(self, rec):
+        # No line-item block here — name appears after "for the following item(s):"
+        assert len(rec.items) == 1
+        assert rec.items[0].name == "Pokemon TCG Mega Evolutions 1 Enhance DISPLAY"
+        assert rec.items[0].unit_price is None
+
+    def test_no_review_needed(self, rec):
+        assert rec.needs_review is False
+
+
+def test_important_information_without_cancel_language_is_flagged():
+    """The generic 'Important Information' subject must not blindly map to cancelled."""
+    msg = _make_email(
+        '"Amazon.com.au" <order-update@amazon.com.au>',
+        "Important Information Regarding Your Amazon.com.au Order #123-4567890-1234567",
+        "Hello, there is a delay with your order #123-4567890-1234567. New arrival date: soon.",
+    )
+    rec = rp.parse_order_email(msg)
+    assert rec.status is None
+    assert rec.needs_review is True
+
+
 # ── Registry / fallback ──────────────────────────────────────────────────────
 
 def _make_email(from_addr, subject, body):
