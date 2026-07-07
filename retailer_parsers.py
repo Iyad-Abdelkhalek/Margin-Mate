@@ -72,11 +72,13 @@ _MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
 
 # Carrier detection from tracking-number shape (most specific first)
 _TRACKING_FORMATS = [
-    (re.compile(r"^GPM[A-Z0-9]{5,}$"),  "GoPeople",        "https://www.gopeople.com.au/tracking/?code={}"),
-    (re.compile(r"^TBA\d{9,}$"),        "Amazon Logistics", "https://track.amazon.com.au/tracking/{}"),
-    (re.compile(r"^[A-Z]{2}\d{9}AU$"),  "Australia Post",  "https://auspost.com.au/mypost/track/#/details/{}"),
-    (re.compile(r"^JD\d{16,}$"),        "Australia Post",  "https://auspost.com.au/mypost/track/#/details/{}"),
-    (re.compile(r"^CP[A-Z0-9]{6,}$"),   "Couriers Please", "https://couriersplease.com.au/Track/Summary?consignmentNumber={}"),
+    (re.compile(r"^GPM[A-Z0-9]{5,}$"),          "GoPeople",         "https://www.gopeople.com.au/tracking/?code={}"),
+    (re.compile(r"^TBA\d{9,}$"),                "Amazon Logistics", "https://track.amazon.com.au/tracking/{}"),
+    (re.compile(r"^[A-Z]{2}\d{9}AU$"),          "Australia Post",   "https://auspost.com.au/mypost/track/#/details/{}"),
+    (re.compile(r"^JD\d{16,}$"),                "Australia Post",   "https://auspost.com.au/mypost/track/#/details/{}"),
+    (re.compile(r"^\d{2}[A-Z]{2,4}\d{7,10}$"),  "Australia Post",   "https://auspost.com.au/mypost/track/#/details/{}"),   # e.g. 36UAR00000001
+    (re.compile(r"^CP[A-Z0-9]{6,}$"),           "Couriers Please",  "https://couriersplease.com.au/Track/Summary?consignmentNumber={}"),
+    (re.compile(r"^PP[A-Za-z0-9]{8,15}$"),      "Couriers Please",  "https://couriersplease.com.au/Track/Summary?consignmentNumber={}"),  # e.g. PPAa00A0A0aaa
 ]
 
 
@@ -287,7 +289,8 @@ class TargetParser(BaseRetailerParser):
     _PRICE_RE  = re.compile(r"Unit Price:\s*\$([\d,]+\.\d{2})")
     _QTY_RE    = re.compile(r"Qty:\s*(\d+)")
     _TOTAL_RE  = re.compile(r"Order Total\s*\n\s*\$?([\d,]+\.\d{2})")
-    _TRACK_RE  = re.compile(r"Tracking ID:\s*([A-Z0-9]{6,})")
+    # Mixed case — Couriers Please consignments look like "PPAa00A0A0aaa"
+    _TRACK_RE  = re.compile(r"Tracking ID:\s*([A-Za-z0-9]{6,})")
     # "Estimate delivery time: Friday, 10 July" — weekday optional, year absent
     _ETA_RE    = re.compile(
         r"Estimate[d]? delivery time:\s*(?:[A-Za-z]+day,?\s*)?(\d{1,2})\s+([A-Za-z]{3,9})",

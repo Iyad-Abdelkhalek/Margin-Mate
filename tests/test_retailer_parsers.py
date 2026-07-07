@@ -214,6 +214,87 @@ class TestTargetShipped:
         assert rec.needs_review is False
 
 
+class TestTargetShippedAuspost:
+    """Same template, Australia Post consignment (digit-prefixed format)."""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("target/shipped_auspost.eml"))
+
+    def test_core_fields(self, rec):
+        assert rec.status == "shipped"
+        assert rec.order_number == "426346536"
+        assert rec.order_date == "2025-11-17"
+
+    def test_auspost_tracking_detected(self, rec):
+        assert rec.tracking_number == "36UAR00000001"
+        assert rec.carrier == "Australia Post"
+        assert "auspost.com.au" in rec.tracking_url
+
+    def test_item_with_qty_5(self, rec):
+        assert len(rec.items) == 1
+        assert rec.items[0].name == "Pokemon TCG: Mega Evolution - Phantasmal Flames Blisters - Assorted"
+        assert rec.items[0].sku == "72086971"
+        assert rec.items[0].quantity == 5
+        assert rec.items[0].unit_price == 8.50
+        assert rec.total == 42.50
+
+    def test_eta_november(self, rec):
+        # "Monday, 24 November" with email dated 17 Nov 2025
+        assert rec.estimated_delivery == "2025-11-24"
+
+
+class TestTargetShippedCouriersPlease:
+    """Couriers Please consignments are mixed-case ('PPAa00A0A0aaa')."""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("target/shipped_couriersplease.eml"))
+
+    def test_core_fields(self, rec):
+        assert rec.status == "shipped"
+        assert rec.order_number == "576433627"
+        assert rec.order_date == "2026-06-16"
+
+    def test_mixed_case_couriers_please_tracking(self, rec):
+        assert rec.tracking_number == "PPAa00A0A0aaa"
+        assert rec.carrier == "Couriers Please"
+        assert "couriersplease.com.au" in rec.tracking_url
+
+    def test_item_and_eta(self, rec):
+        assert rec.items[0].sku == "69562792"
+        assert rec.items[0].unit_price == 0.50
+        assert rec.total == 0.50
+        assert rec.estimated_delivery == "2026-06-23"
+
+
+class TestTargetCancelled:
+    """'Order update: Order cancelled' — insufficient stock, refund promised."""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("target/cancelled.eml"))
+
+    def test_status_cancelled(self, rec):
+        assert rec.status == "cancelled"
+        assert rec.order_number == "559264496"
+        assert rec.order_date == "2026-04-24"
+
+    def test_cancelled_item_details(self, rec):
+        assert len(rec.items) == 1
+        item = rec.items[0]
+        assert item.name.startswith("Pokemon TCG: Mega Evolution")
+        assert item.name.endswith("- Assorted")
+        assert item.sku == "72474310"
+        assert item.quantity == 1
+        assert item.unit_price == 44.00
+
+    def test_total_and_no_review(self, rec):
+        assert rec.total == 44.00
+        assert rec.tracking_number is None
+        assert rec.needs_review is False
+
+
 # ── Registry / fallback ──────────────────────────────────────────────────────
 
 def _make_email(from_addr, subject, body):
