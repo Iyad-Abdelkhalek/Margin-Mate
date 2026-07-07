@@ -54,6 +54,11 @@
         <span class="nav-label">Sales</span>
       </button>
 
+      <button class="nav-item" data-tab="listings" onclick="App.switchTab('listings')">
+        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M7.6 1.5H12a1.5 1.5 0 0 1 1.5 1.5v4.4a1.5 1.5 0 0 1-.44 1.06l-5.1 5.1a1.5 1.5 0 0 1-2.12 0l-3.4-3.4a1.5 1.5 0 0 1 0-2.12l5.1-5.1A1.5 1.5 0 0 1 7.6 1.5Z" stroke="currentColor" stroke-width="1.4"/><circle cx="10.4" cy="4.6" r="1.1" fill="currentColor"/></svg></span>
+        <span class="nav-label">eBay Listings</span>
+      </button>
+
       <button class="nav-item" data-tab="preorders" onclick="App.switchTab('preorders')">
         <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 4V7.5L9.8 9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         <span class="nav-label">Pre-orders</span>
@@ -191,6 +196,25 @@
       <div id="sales-list2"></div>
     </div>
 
+    <!-- ── eBay Listings ─────────────────────────────────────────── -->
+    <div id="tab-listings" class="tab-pane">
+      <div class="page-head">
+        <h1 class="page-title">eBay Listings</h1>
+        <div class="page-head-right">
+          <button class="btn btn-ghost" onclick="App.bulkPublishDrafts()">⇈ Publish Drafts</button>
+          <button class="btn btn-primary" onclick="App.openListingModal()">+ New Listing</button>
+        </div>
+      </div>
+      <div class="filter-pills" id="lst-pills">
+        <button class="filter-pill active" data-lstatus="all" onclick="App.setListingFilter('all',this)">All <span class="filter-count" id="lc-all">0</span></button>
+        <button class="filter-pill" data-lstatus="draft" onclick="App.setListingFilter('draft',this)">Drafts <span class="filter-count" id="lc-draft">0</span></button>
+        <button class="filter-pill" data-lstatus="published" onclick="App.setListingFilter('published',this)">Live <span class="filter-count" id="lc-published">0</span></button>
+        <button class="filter-pill" data-lstatus="error" onclick="App.setListingFilter('error',this)">Errors <span class="filter-count" id="lc-error">0</span></button>
+        <button class="filter-pill" data-lstatus="ended" onclick="App.setListingFilter('ended',this)">Ended <span class="filter-count" id="lc-ended">0</span></button>
+      </div>
+      <div id="listings-grid" class="listings-grid"></div>
+    </div>
+
     <!-- ── Pre-orders ───────────────────────────────────────────── -->
     <div id="tab-preorders" class="tab-pane">
       <div class="page-head">
@@ -311,6 +335,16 @@
           <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Re-run the first-run setup, or load/remove demo data for screenshots and trials.</p>
           <button class="btn btn-secondary" onclick="App.openOnboarding()">Re-run setup wizard</button>
           <div id="demo-data-control" style="margin-top:14px"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">AI Descriptions <span class="ai-spark">✦</span></h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Powers “Generate with AI” on eBay listings. Your Claude API key is stored locally in config.json and never leaves this machine except to call Claude.</p>
+          <label class="label" for="anth-api-key">Claude API key</label>
+          <input id="anth-api-key" class="input input-full" type="password" placeholder="sk-ant-…" autocomplete="off" />
+          <label class="label" for="anth-model" style="margin-top:12px;display:block">Model</label>
+          <input id="anth-model" class="input input-full" placeholder="claude-opus-4-8" />
+          <button class="btn btn-primary" onclick="App.saveAnthropicSettings()" style="margin-top:14px">Save AI Settings</button>
         </div>
 
         <div class="card">

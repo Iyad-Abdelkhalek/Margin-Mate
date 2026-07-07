@@ -203,7 +203,8 @@ const App = (() => {
     if (name === "preorders") { loadPreorders(); }
     if (name === "expenses")  { loadExpenses(); }
     if (name === "summary")   { loadSummary(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); }
+    if (name === "listings")  { loadListings(); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
   }
@@ -2763,6 +2764,380 @@ const App = (() => {
   }
 
 // ── Init ───────────────────────────────────────────────────────
+  // ── eBay Listings ──────────────────────────────────────────────
+  let _listings = [];
+  let _listingFilter = "all";
+  let _listingTemplates = [];
+  let _lstEditorId = null;
+  let _lstCategoryId = "";
+  let _policiesCache = null;
+
+  const _LST_STATUS_LABEL = { draft: "Draft", published: "Live", error: "Error", ended: "Ended" };
+  const _LST_DROP_HINT = "Drop photos here or click to browse — they upload straight to eBay Picture Services";
+
+  // api.get throws with the raw response body — unwrap {"error": "..."} JSON for display
+  function _apiErr(e) {
+    try { return JSON.parse(e.message).error || e.message; } catch (_) { return e.message; }
+  }
+
+  async function loadListings() {
+    try {
+      const [listings, templates] = await Promise.all([
+        api.get("/api/listings"),
+        _listingTemplates.length ? Promise.resolve(_listingTemplates) : api.get("/api/listing-templates"),
+      ]);
+      _listings = listings;
+      _listingTemplates = templates;
+      renderListings();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function setListingFilter(f, el) {
+    _listingFilter = f;
+    document.querySelectorAll("#lst-pills .filter-pill").forEach(p => p.classList.remove("active"));
+    el?.classList.add("active");
+    renderListings();
+  }
+
+  function renderListings() {
+    const counts = { all: _listings.length, draft: 0, published: 0, error: 0, ended: 0 };
+    _listings.forEach(l => { counts[l.status] = (counts[l.status] || 0) + 1; });
+    ["all", "draft", "published", "error", "ended"].forEach(k => {
+      const el = document.getElementById(`lc-${k}`);
+      if (el) el.textContent = counts[k] || 0;
+    });
+    const rows = _listingFilter === "all" ? _listings : _listings.filter(l => l.status === _listingFilter);
+    const grid = document.getElementById("listings-grid");
+    if (!rows.length) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
+        <div class="empty-state-icon" style="font-size:40px">🏷️</div>
+        <p>No listings${_listingFilter === "all" ? " yet" : " here"} — draft one, add your photos, let Claude write the words, and publish without leaving Margin Mate.</p>
+        <button class="btn btn-primary" onclick="App.openListingModal()" style="margin-top:10px">+ New Listing</button></div>`;
+      return;
+    }
+    grid.innerHTML = rows.map(_listingCard).join("");
+  }
+
+  function _listingCard(l) {
+    const img = (l.image_urls || [])[0];
+    const price = l.price != null ? fmtMoney(l.price) : "—";
+    const actions = [];
+    if (l.status !== "published")
+      actions.push(`<button class="btn btn-sm btn-secondary" onclick="App.openListingModal(${l.id})">Edit</button>`);
+    if (l.status === "draft" || l.status === "error")
+      actions.push(`<button class="btn btn-sm btn-primary" onclick="App.publishListing(${l.id})">Publish</button>`);
+    if (l.status === "published")
+      actions.push(`<button class="btn btn-sm btn-ghost" onclick="App.endListing(${l.id})">End</button>`);
+    actions.push(`<button class="btn btn-sm btn-ghost" title="Delete" onclick="App.deleteListing(${l.id})">✕</button>`);
+    return `
+      <div class="listing-card">
+        <div class="listing-thumb">
+          ${img ? `<img src="${esc(img)}" alt="" loading="lazy" />`
+                : `<span class="listing-thumb-empty">✦ no photos yet</span>`}
+          <span class="listing-status listing-status--${esc(l.status)}">${_LST_STATUS_LABEL[l.status] || esc(l.status)}</span>
+          ${(l.image_urls || []).length > 1 ? `<span class="listing-imgcount">⧉ ${l.image_urls.length}</span>` : ""}
+        </div>
+        <div class="listing-body">
+          <div class="listing-title">${esc(l.title || "Untitled draft")}</div>
+          <div class="listing-meta"><span class="listing-sku">${esc(l.sku)}</span><span class="listing-price">${price}</span></div>
+          <div class="listing-meta2">Qty ${l.quantity || 1}${l.ebay_listing_id ? ` · eBay #${esc(l.ebay_listing_id)}` : ""}</div>
+          ${l.status === "error" && l.error ? `<div class="listing-error" title="${esc(l.error)}">${esc(l.error)}</div>` : ""}
+          <div class="listing-actions">${actions.join("")}</div>
+        </div>
+      </div>`;
+  }
+
+  function _aspectRowHtml(k = "", v = "") {
+    return `<div class="lst-aspect-row">
+      <input class="input lst-akey" placeholder="Aspect (e.g. Set)" value="${esc(k)}" />
+      <input class="input lst-aval" placeholder="Value" value="${esc(v)}" />
+      <button class="btn btn-ghost btn-sm" onclick="this.parentElement.remove()">✕</button></div>`;
+  }
+
+  function addAspectRow() {
+    document.getElementById("lst-aspects").insertAdjacentHTML("beforeend", _aspectRowHtml());
+  }
+
+  function openListingModal(id = null) {
+    const l = id ? (_listings.find(x => x.id === id) || {}) : {};
+    _lstEditorId = id;
+    _lstCategoryId = l.category_id || "";
+    const aspects = Object.entries(l.aspects || {});
+    const html = `
+      <div class="form-row">
+        <div class="form-group" style="flex:2">
+          <label class="label">Title</label>
+          <input id="lst-title" class="input input-full" maxlength="80" placeholder="Specific, searchable — you have 80 characters" value="${esc(l.title || "")}" />
+        </div>
+        <div class="form-group">
+          <label class="label">SKU</label>
+          <input id="lst-sku" class="input input-full" value="${esc(l.sku || "MM-" + Date.now().toString(36).toUpperCase())}" ${id ? "disabled" : ""} />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Template</label>
+          <select id="lst-template" class="select input-full" onchange="App._applyListingTemplate()">
+            <option value="">— none —</option>
+            ${_listingTemplates.map(t => `<option value="${t.id}" ${l.template_id === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="label">Condition</label>
+          <select id="lst-condition" class="select input-full">
+            ${["NEW", "LIKE_NEW", "USED_EXCELLENT", "USED_VERY_GOOD", "USED_GOOD"].map(c =>
+              `<option ${(l.condition || "NEW") === c ? "selected" : ""}>${c}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Price</label>
+          <input id="lst-price" class="input input-full" type="number" step="0.01" min="0" value="${l.price ?? ""}" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="label">Quantity</label>
+          <input id="lst-qty" class="input input-full" type="number" min="1" value="${l.quantity || 1}" />
+        </div>
+      </div>
+      <div class="form-group" style="position:relative">
+        <label class="label">eBay category</label>
+        <input id="lst-cat-q" class="input input-full" placeholder="Search categories — e.g. “pokemon booster box”" autocomplete="off"
+               oninput="App._lstCatInput()" value="${esc(l.category_id ? "#" + l.category_id : "")}" />
+        <div id="lst-cat-results" class="lst-cat-results hidden"></div>
+      </div>
+      <div class="form-group">
+        <label class="label">Item specifics</label>
+        <div id="lst-aspects">${aspects.map(([k, v]) => _aspectRowHtml(k, v)).join("")}</div>
+        <button class="btn btn-ghost btn-sm" onclick="App.addAspectRow()">+ Add specific</button>
+      </div>
+      <div class="form-group">
+        <label class="label">Photos</label>
+        <div id="lst-images" class="lst-images">${(l.image_urls || []).map(u =>
+          `<span class="lst-image-thumb"><img src="${esc(u)}" alt="" /></span>`).join("")}</div>
+        <div class="lst-dropzone" onclick="document.getElementById('lst-file').click()"
+             ondragover="event.preventDefault();this.classList.add('drag')"
+             ondragleave="this.classList.remove('drag')"
+             ondrop="event.preventDefault();this.classList.remove('drag');App._lstFilesSelected(event.dataTransfer.files)">${_LST_DROP_HINT}</div>
+        <input id="lst-file" type="file" accept="image/*" multiple class="hidden" onchange="App._lstFilesSelected(this.files)" />
+      </div>
+      <div class="form-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+          <label class="label" style="margin:0">Description</label>
+          <button id="lst-ai-btn" class="btn btn-sm btn-ai" onclick="App.generateListingDescription()">✦ Generate with AI</button>
+        </div>
+        <textarea id="lst-desc" class="input input-full" rows="6" placeholder="Simple HTML — or let Claude write it from your details and photos">${esc(l.description || "")}</textarea>
+      </div>
+      <div id="lst-policies"></div>
+      <div class="form-actions">
+        <button class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button class="btn btn-secondary" onclick="App.saveListingDraft()">Save Draft</button>
+        <button class="btn btn-primary" onclick="App.publishListing()">Publish to eBay</button>
+      </div>`;
+    showModal(id ? "Edit Listing" : "New Listing", html);
+    _loadPolicySelects(l);
+  }
+
+  function _applyListingTemplate() {
+    const tpl = _listingTemplates.find(t => t.id === parseInt(document.getElementById("lst-template").value));
+    if (!tpl) return;
+    if (tpl.condition) document.getElementById("lst-condition").value = tpl.condition;
+    document.getElementById("lst-aspects").innerHTML =
+      Object.entries(tpl.aspects || {}).map(([k, v]) => _aspectRowHtml(k, v)).join("");
+    if (tpl.category_id) _pickCategory(tpl.category_id, tpl.name);
+    const desc = document.getElementById("lst-desc");
+    if (tpl.description_template && !desc.value.trim())
+      desc.value = tpl.description_template.replace("{title}", document.getElementById("lst-title").value || "");
+  }
+
+  const _lstCatSearch = debounce(async () => {
+    const input = document.getElementById("lst-cat-q");
+    const box = document.getElementById("lst-cat-results");
+    if (!input || !box) return;
+    const q = input.value.trim();
+    if (q.length < 3 || q.startsWith("#")) { box.classList.add("hidden"); return; }
+    try {
+      const results = await api.get(`/api/ebay/category-suggestions?q=${encodeURIComponent(q)}`);
+      box.innerHTML = results.slice(0, 6).map(c =>
+        `<button class="lst-cat-item" onclick="App._pickCategory('${esc(c.id)}','${esc(c.name).replace(/'/g, "&#39;")}')">
+           <b>${esc(c.name)}</b><span>${esc(c.path)}</span></button>`).join("")
+        || `<div class="lst-cat-empty">No category matches</div>`;
+      box.classList.remove("hidden");
+    } catch (e) {
+      box.innerHTML = `<div class="lst-cat-empty">${esc(_apiErr(e))}</div>`;
+      box.classList.remove("hidden");
+    }
+  }, 350);
+
+  function _lstCatInput() { _lstCatSearch(); }
+
+  function _pickCategory(id, name) {
+    _lstCategoryId = id;
+    const input = document.getElementById("lst-cat-q");
+    if (input) input.value = `#${id} — ${name}`;
+    document.getElementById("lst-cat-results")?.classList.add("hidden");
+  }
+
+  async function _loadPolicySelects(l) {
+    const box = document.getElementById("lst-policies");
+    if (!box) return;
+    try {
+      _policiesCache = _policiesCache || await api.get("/api/ebay/policies");
+      const sel = (id, list, cur, label) => `
+        <div class="form-group">
+          <label class="label">${label}</label>
+          <select id="${id}" class="select input-full">
+            ${(list || []).map(p => `<option value="${esc(p.id)}" ${p.id === cur ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("")}
+          </select>
+        </div>`;
+      box.innerHTML = `<div class="form-row">
+        ${sel("lst-pol-f", _policiesCache.fulfillment, l.fulfillment_policy_id, "Postage policy")}
+        ${sel("lst-pol-p", _policiesCache.payment, l.payment_policy_id, "Payment policy")}
+        ${sel("lst-pol-r", _policiesCache.return, l.return_policy_id, "Return policy")}
+      </div>`;
+    } catch (e) {
+      box.innerHTML = `<p class="lst-policy-warn">⚠ ${esc(_apiErr(e))}</p>`;
+    }
+  }
+
+  function _collectListing() {
+    const aspects = {};
+    document.querySelectorAll("#lst-aspects .lst-aspect-row").forEach(r => {
+      const k = r.querySelector(".lst-akey").value.trim();
+      const v = r.querySelector(".lst-aval").value.trim();
+      if (k) aspects[k] = v;
+    });
+    return {
+      sku:        document.getElementById("lst-sku").value.trim(),
+      title:      document.getElementById("lst-title").value.trim(),
+      description: document.getElementById("lst-desc").value,
+      condition:  document.getElementById("lst-condition").value,
+      category_id: _lstCategoryId || null,
+      price:      parseFloat(document.getElementById("lst-price").value) || null,
+      quantity:   parseInt(document.getElementById("lst-qty").value) || 1,
+      aspects,
+      template_id: parseInt(document.getElementById("lst-template").value) || null,
+      fulfillment_policy_id: document.getElementById("lst-pol-f")?.value || null,
+      payment_policy_id:     document.getElementById("lst-pol-p")?.value || null,
+      return_policy_id:      document.getElementById("lst-pol-r")?.value || null,
+    };
+  }
+
+  async function saveListingDraft(silent = false) {
+    if (!document.getElementById("lst-sku")) return _lstEditorId;   // editor not open
+    const data = _collectListing();
+    if (!data.sku) { toast("SKU is required", "error"); return null; }
+    try {
+      if (_lstEditorId) {
+        await api.put(`/api/listings/${_lstEditorId}`, data);
+      } else {
+        const r = await api.post("/api/listings", data);
+        _lstEditorId = r.id;
+      }
+      if (!silent) { toast("Draft saved", "success"); closeModal(); loadListings(); }
+      return _lstEditorId;
+    } catch (e) { toast(e.message, "error"); return null; }
+  }
+
+  async function _lstFilesSelected(files) {
+    if (!files || !files.length) return;
+    const id = _lstEditorId || await saveListingDraft(true);
+    if (!id) return;
+    const zone = document.querySelector(".lst-dropzone");
+    for (const f of files) {
+      if (zone) zone.textContent = `Uploading ${f.name} to eBay…`;
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const r = await fetch(`/api/listings/${id}/images`, { method: "POST", body: fd });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        document.getElementById("lst-images").innerHTML = j.image_urls.map(u =>
+          `<span class="lst-image-thumb"><img src="${esc(u)}" alt="" /></span>`).join("");
+      } catch (e) { toast(e.message, "error"); break; }
+    }
+    if (zone) zone.textContent = _LST_DROP_HINT;
+  }
+
+  async function generateListingDescription() {
+    const id = _lstEditorId || await saveListingDraft(true);
+    if (!id) return;
+    const btn = document.getElementById("lst-ai-btn");
+    if (btn) { btn.disabled = true; btn.classList.add("busy"); btn.textContent = "✦ Claude is writing…"; }
+    try {
+      const r = await api.post(`/api/listings/${id}/generate-description`, {});
+      const desc = document.getElementById("lst-desc");
+      if (desc) desc.value = r.description;
+      toast("Description generated", "success");
+    } catch (e) { toast(e.message, "error"); }
+    if (btn) { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = "✦ Generate with AI"; }
+  }
+
+  async function publishListing(id = null) {
+    if (!id) {
+      id = await saveListingDraft(true);
+      if (!id) return;
+    }
+    try {
+      const r = await api.post(`/api/listings/${id}/publish`, {});
+      toast(`Published — eBay #${r.listing_id}`, "success");
+      closeModal();
+    } catch (e) { toast(e.message, "error"); }
+    loadListings();
+  }
+
+  async function bulkPublishDrafts() {
+    const ids = _listings.filter(l => l.status === "draft" || l.status === "error").map(l => l.id);
+    if (!ids.length) { toast("No drafts to publish", "info"); return; }
+    if (!confirm(`Publish ${ids.length} draft listing(s) to eBay?`)) return;
+    try {
+      const r = await api.post("/api/listings/bulk-publish", { ids });
+      const failed = r.failed.length;
+      toast(`${r.succeeded.length} published${failed ? `, ${failed} failed — check the Errors filter` : ""}`,
+            failed ? "error" : "success");
+    } catch (e) { toast(e.message, "error"); }
+    loadListings();
+  }
+
+  async function endListing(id) {
+    if (!confirm("End this live eBay listing?")) return;
+    try { await api.post(`/api/listings/${id}/end`, {}); toast("Listing ended", "info"); }
+    catch (e) { toast(e.message, "error"); }
+    loadListings();
+  }
+
+  async function deleteListing(id) {
+    if (!confirm("Delete this listing record? (This does not end a live eBay listing.)")) return;
+    try { await api.del(`/api/listings/${id}`); } catch (e) { toast(e.message, "error"); }
+    loadListings();
+  }
+
+  // ── Settings: AI descriptions ─────────────────────────────────
+  async function loadAnthropicSettings() {
+    try {
+      const cfg = await api.get("/api/config");
+      const anth = cfg.anthropic || {};
+      const key = document.getElementById("anth-api-key");
+      if (key) { key.value = ""; key.placeholder = anth.api_key ? "•••••••• (saved)" : "sk-ant-…"; }
+      const model = document.getElementById("anth-model");
+      if (model && !model.value) model.value = anth.model || "";
+    } catch (e) { /* keep defaults */ }
+  }
+
+  async function saveAnthropicSettings() {
+    const key = document.getElementById("anth-api-key").value.trim();
+    const model = document.getElementById("anth-model").value.trim();
+    const anthropic = {};
+    if (key) anthropic.api_key = key;
+    if (model) anthropic.model = model;
+    if (!Object.keys(anthropic).length) { toast("Nothing to save", "info"); return; }
+    try {
+      await api.put("/api/config", { anthropic });
+      toast("AI settings saved", "success");
+      loadAnthropicSettings();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
   // ── Onboarding wizard ──────────────────────────────────────────
   let _wizStep = 1;
 
@@ -2904,6 +3279,9 @@ const App = (() => {
     closeModal, debounce,
     openOnboarding, onboardingNext, onboardingBack, onboardingConnect, onboardingFinish, onboardingSkip, _wizTaxLabel,
     loadDemoFromSettings, clearDemoData,
+    loadListings, setListingFilter, openListingModal, saveListingDraft, publishListing, bulkPublishDrafts,
+    endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
+    _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
     _addSaleRow, _removeSaleRow, _saleRowChange, _saleTotalProfit,
   };
