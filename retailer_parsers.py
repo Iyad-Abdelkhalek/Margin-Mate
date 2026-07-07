@@ -11,9 +11,18 @@ from datetime import timedelta
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 
-# Invisible BiDi/format characters (e.g. U+2066 FSI, U+202B RLE) that retailers
-# embed around numbers — they silently break \b anchors and literal matching.
-_FORMAT_CHARS = re.compile(r"[​‎‏‪-‮⁦-⁩﻿]")
+# Invisible format characters retailers embed around numbers/codes — they
+# silently break \b anchors and literal matching. Amazon wraps order numbers in
+# BiDi isolates (U+2066/U+2069, U+202B); Target wraps item codes in zero-width
+# non-joiners (U+200C).
+_FORMAT_CHARS = re.compile("[%s]" % "".join(
+    chr(c) for c in (
+        [0x200B, 0x200C, 0x200D, 0x200E, 0x200F]   # zero-widths, LRM/RLM
+        + list(range(0x202A, 0x202F))               # BiDi embedding/override (incl. RLE)
+        + list(range(0x2066, 0x206A))               # BiDi isolates (FSI/LRI/RLI/PDI)
+        + [0xFEFF, 0x00AD]                          # BOM, soft hyphen
+    )
+))
 
 
 def _clean(s: str) -> str:
@@ -48,8 +57,35 @@ def _get_bodies(msg):
     return plain, html
 
 
+def _html_to_text(html: str) -> str:
+    """Flatten HTML to newline-separated text (one line per element)."""
+    from bs4 import BeautifulSoup
+    return BeautifulSoup(html, "lxml").get_text(separator="\n")
+
+
 _WEEKDAYS = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
              "friday": 4, "saturday": 5, "sunday": 6}
+
+_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+           "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+
+
+# Carrier detection from tracking-number shape (most specific first)
+_TRACKING_FORMATS = [
+    (re.compile(r"^GPM[A-Z0-9]{5,}$"),  "GoPeople",        "https://www.gopeople.com.au/tracking/?code={}"),
+    (re.compile(r"^TBA\d{9,}$"),        "Amazon Logistics", "https://track.amazon.com.au/tracking/{}"),
+    (re.compile(r"^[A-Z]{2}\d{9}AU$"),  "Australia Post",  "https://auspost.com.au/mypost/track/#/details/{}"),
+    (re.compile(r"^JD\d{16,}$"),        "Australia Post",  "https://auspost.com.au/mypost/track/#/details/{}"),
+    (re.compile(r"^CP[A-Z0-9]{6,}$"),   "Couriers Please", "https://couriersplease.com.au/Track/Summary?consignmentNumber={}"),
+]
+
+
+def _carrier_for(tracking_number: str):
+    """Return (carrier, tracking_url) inferred from the number format, or (None, None)."""
+    for pat, carrier, url_tpl in _TRACKING_FORMATS:
+        if pat.match(tracking_number):
+            return carrier, url_tpl.format(tracking_number)
+    return None, None
 
 
 def _resolve_relative_day(phrase: str, base_date):
@@ -236,3 +272,118 @@ class AmazonParser(BaseRetailerParser):
             rec.flag("could not determine status")
 
         return rec
+
+
+# ── Target AU ─────────────────────────────────────────────────────────────────
+
+@register
+class TargetParser(BaseRetailerParser):
+    merchant = "Target"
+    sender_domains = ("targetnewsletter.com.au", "target.com.au")
+
+    _ORDER_RE  = re.compile(r"Your Order#:\s*(\d{6,})")
+    _PLACED_RE = re.compile(r"Order Placed:\s*(\d{1,2})/(\d{1,2})/(\d{4})")   # DD/MM/YYYY (AU)
+    _SKU_RE    = re.compile(r"Item Code:\s*([A-Z0-9]{4,})")
+    _PRICE_RE  = re.compile(r"Unit Price:\s*\$([\d,]+\.\d{2})")
+    _QTY_RE    = re.compile(r"Qty:\s*(\d+)")
+    _TOTAL_RE  = re.compile(r"Order Total\s*\n\s*\$?([\d,]+\.\d{2})")
+    _TRACK_RE  = re.compile(r"Tracking ID:\s*([A-Z0-9]{6,})")
+    # "Estimate delivery time: Friday, 10 July" — weekday optional, year absent
+    _ETA_RE    = re.compile(
+        r"Estimate[d]? delivery time:\s*(?:[A-Za-z]+day,?\s*)?(\d{1,2})\s+([A-Za-z]{3,9})",
+        re.IGNORECASE,
+    )
+    # Lines that can never be a product name when walking back from "Item Code:"
+    _NOT_NAME_RE = re.compile(
+        r"^(?:\$|Qty:|Unit Price:|Item Code:|Order|Date Shipped|Tracking|Status:"
+        r"|Estimate|Delivery|GST:|Receipt|Australia$|.*Shop Now)",
+        re.IGNORECASE,
+    )
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        # Target's shipped email has no plain-text part — always parse the HTML
+        text = _clean(_html_to_text(html)) if html else _clean(plain)
+
+        try:
+            email_date = parsedate_to_datetime(msg.get("Date", "")).date()
+        except Exception:
+            email_date = None
+
+        sl = subject.lower()
+        if "confirmed" in sl:
+            rec.status = "confirmed"
+        elif "shipped" in sl or "on its way" in sl:
+            rec.status = "shipped"
+        elif "cancel" in sl:
+            rec.status = "cancelled"
+
+        m = self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        # Target repeats the labelled order date on every email — always safe to take
+        m = self._PLACED_RE.search(text)
+        if m:
+            d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            rec.order_date = f"{y:04d}-{mo:02d}-{d:02d}"
+
+        rec.items = self._extract_items(text)
+
+        m = self._TOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
+
+        if "Delivery Information" in text:
+            rec.delivery_method = "delivery"
+
+        m = self._TRACK_RE.search(text)
+        if m:
+            rec.tracking_number = m.group(1)
+            rec.carrier, rec.tracking_url = _carrier_for(m.group(1))
+
+        m = self._ETA_RE.search(text)
+        if m and email_date:
+            month = _MONTHS.get(m.group(2)[:3].lower())
+            if month:
+                rec.estimated_delivery = f"{email_date.year:04d}-{month:02d}-{int(m.group(1)):02d}"
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        if not rec.status:
+            rec.flag("could not determine status")
+
+        return rec
+
+    def _extract_items(self, text: str) -> list:
+        """One item per 'Item Code:' block; the name is the nearest preceding
+        substantial line, price/qty come from the lines that follow."""
+        lines = [ln.replace("\xa0", " ").strip() for ln in text.split("\n")]
+        items = []
+        for i, ln in enumerate(lines):
+            sku_m = self._SKU_RE.search(ln)
+            if not sku_m:
+                continue
+            name = None
+            for j in range(i - 1, max(i - 12, -1), -1):
+                cand = re.sub(r"\s+", " ", lines[j]).strip()
+                if len(cand) >= 8 and not self._NOT_NAME_RE.match(cand):
+                    name = cand
+                    break
+            block_end = next(
+                (k for k in range(i + 1, len(lines)) if self._SKU_RE.search(lines[k])),
+                len(lines),
+            )
+            block = "\n".join(lines[i:block_end])
+            price_m = self._PRICE_RE.search(block)
+            qty_m = self._QTY_RE.search(block)
+            if name:
+                items.append(OrderItem(
+                    name=name,
+                    sku=sku_m.group(1),
+                    quantity=int(qty_m.group(1)) if qty_m else 1,
+                    unit_price=float(price_m.group(1).replace(",", "")) if price_m else None,
+                ))
+        return items

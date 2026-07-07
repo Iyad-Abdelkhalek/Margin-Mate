@@ -151,6 +151,69 @@ def test_important_information_without_cancel_language_is_flagged():
     assert rec.needs_review is True
 
 
+# ── Target AU ────────────────────────────────────────────────────────────────
+
+class TestTargetConfirmed:
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("target/confirmed.eml"))
+
+    def test_identity_and_status(self, rec):
+        assert rec.merchant == "Target"
+        assert rec.status == "confirmed"
+        assert rec.order_number == "582131072"
+
+    def test_order_date_from_labelled_body_field(self, rec):
+        # "Order Placed: 03/07/2026" is DD/MM/YYYY (AU)
+        assert rec.order_date == "2026-07-03"
+
+    def test_line_item_with_sku(self, rec):
+        assert len(rec.items) == 1
+        item = rec.items[0]
+        assert item.name == "Pokemon TCG: First Partners Illustration Collection Series 2 - Assorted"
+        # "Item Code" is wrapped in zero-width non-joiners in the HTML — must be stripped
+        assert item.sku == "72979174"
+        assert item.quantity == 1
+        assert item.unit_price == 30.00
+
+    def test_total_and_delivery_method(self, rec):
+        assert rec.total == 30.00
+        assert rec.delivery_method == "delivery"
+        assert rec.needs_review is False
+
+
+class TestTargetShipped:
+    """Target's shipped email is HTML-only — no plain-text part at all."""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("target/shipped.eml"))
+
+    def test_identity_and_status(self, rec):
+        assert rec.merchant == "Target"
+        assert rec.status == "shipped"
+        assert rec.order_number == "582131072"
+
+    def test_order_date_taken_from_labelled_field_even_on_shipped(self, rec):
+        # Unlike Amazon, Target repeats "Order Placed: 03/07/2026" on every email
+        assert rec.order_date == "2026-07-03"
+
+    def test_gopeople_tracking_extracted(self, rec):
+        assert rec.tracking_number == "GPM00000001"
+        assert rec.carrier == "GoPeople"
+        assert "gopeople.com.au" in rec.tracking_url
+
+    def test_estimated_delivery_resolves_yearless_date(self, rec):
+        # "Estimate delivery time: Friday, 10 July" — year comes from the email date
+        assert rec.estimated_delivery == "2026-07-10"
+
+    def test_line_item_still_present(self, rec):
+        assert len(rec.items) == 1
+        assert rec.items[0].sku == "72979174"
+        assert rec.items[0].unit_price == 30.00
+        assert rec.needs_review is False
+
+
 # ── Registry / fallback ──────────────────────────────────────────────────────
 
 def _make_email(from_addr, subject, body):
