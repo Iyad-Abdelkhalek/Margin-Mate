@@ -942,6 +942,20 @@ def api_create_listing():
     return jsonify({"success": True, "id": listing_id}), 201
 
 
+@app.route("/api/listings/from-inventory/<int:inv_id>", methods=["POST"])
+def api_listing_from_inventory(inv_id):
+    """Draft an eBay listing from an inventory item — reuses an existing open
+    draft for that item rather than creating duplicates."""
+    inv = database.get_inventory_item(inv_id)
+    if not inv:
+        return jsonify({"error": "Inventory item not found"}), 404
+    existing = database.get_listing_for_inventory(inv_id)
+    if existing:
+        return jsonify({"success": True, "listing": existing, "reused": True}), 201
+    listing_id = database.save_listing(database.build_listing_from_inventory(inv))
+    return jsonify({"success": True, "listing": database.get_listing(listing_id)}), 201
+
+
 @app.route("/api/listings/<int:listing_id>", methods=["PUT"])
 def api_update_listing(listing_id):
     data = dict(request.json or {})

@@ -703,6 +703,45 @@ def get_inventory():
     return [dict(r) for r in rows]
 
 
+def get_inventory_item(item_id):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM inventory WHERE id = ?", (item_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def build_listing_from_inventory(inv: dict) -> dict:
+    """Map an inventory item to a listing draft, filling only the fields that
+    carry over verbatim. Category, item specifics, photos, and the description
+    are left empty — those need per-listing personalisation and pricing research."""
+    sku = (inv.get("sku") or "").strip() or f"MM-INV-{inv['id']}"
+    price = inv.get("sale_price")
+    return {
+        "sku":          sku,
+        "inventory_id": inv["id"],
+        "title":        inv.get("product_name") or "",
+        "condition":    "NEW",
+        "price":        float(price) if price else None,
+        "quantity":     max(1, int(inv.get("quantity") or 1)),
+        "currency":     "AUD",
+        "marketplace":  "EBAY_AU",
+        "category_id":  None,
+        "aspects":      {},
+    }
+
+
+def get_listing_for_inventory(inv_id):
+    """Return an existing editable (draft/error) listing linked to this inventory
+    item, so we reuse it instead of creating duplicate drafts. Published/ended
+    listings are ignored — those are done."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM ebay_listings WHERE inventory_id = ? AND status IN ('draft', 'error') "
+        "ORDER BY updated_at DESC LIMIT 1", (inv_id,)).fetchone()
+    conn.close()
+    return _listing_row_to_dict(row) if row else None
+
+
 def get_untracked_order_items():
     """Return distinct item_descriptions from orders not yet in inventory."""
     conn = get_conn()

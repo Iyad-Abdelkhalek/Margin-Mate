@@ -38,6 +38,18 @@ def test_settings_ai_card_present():
     assert "saveAnthropicSettings" in JS
 
 
+def test_inventory_to_listing_wiring():
+    # Inventory card gets a "List on eBay" action + controller fn hitting the route
+    assert "listFromInventory" in JS
+    assert "/api/listings/from-inventory/" in JS
+
+
+def test_listing_editor_has_price_check():
+    # Price-gauging button inside the listing editor reuses the research slide-over
+    assert "checkListingPrice" in JS
+    assert "openEbayResearchQuery" in JS
+
+
 def test_listing_card_styles_exist():
     assert ".listing-card" in CSS
     assert ".lst-dropzone" in CSS

@@ -83,6 +83,48 @@ def test_duplicate_sku_rejected(db):
         db.save_listing(dict(DRAFT))
 
 
+def test_build_listing_from_inventory_maps_impersonal_fields(db):
+    inv_id = db.add_inventory_item({
+        "product_name": "Pokemon TCG Mega Evolution Booster Box",
+        "retailer": "Kmart", "quantity": 3, "cost_price": 40.0, "sale_price": 89.95,
+    })
+    inv = db.get_inventory_item(inv_id)
+    draft = db.build_listing_from_inventory(inv)
+    assert draft["title"] == "Pokemon TCG Mega Evolution Booster Box"
+    assert draft["price"] == 89.95           # sale_price carries over
+    assert draft["quantity"] == 3
+    assert draft["condition"] == "NEW"
+    assert draft["inventory_id"] == inv_id
+    assert draft["sku"].startswith("MM-INV-")  # SKU generated when inventory has none
+    # Category, aspects, photos, description stay empty — those need personalisation
+    assert draft["category_id"] is None
+    assert draft["aspects"] == {}
+
+
+def test_get_listing_for_inventory_finds_open_draft_only(db):
+    inv_id = db.add_inventory_item({"product_name": "X", "quantity": 1})
+    lid = db.save_listing(db.build_listing_from_inventory(db.get_inventory_item(inv_id)))
+    assert db.get_listing_for_inventory(inv_id)["id"] == lid
+    db.mark_listing_published(lid, "o1", "110")
+    # A published listing shouldn't be reused as an editable draft
+    assert db.get_listing_for_inventory(inv_id) is None
+
+
+def test_from_inventory_route_creates_then_reuses_draft(api):
+    client, app_module, *_ = api
+    import database as db
+    inv_id = db.add_inventory_item({"product_name": "Sealed Box", "quantity": 2, "sale_price": 120})
+    r1 = client.post(f"/api/listings/from-inventory/{inv_id}")
+    assert r1.status_code == 201
+    first = r1.get_json()
+    assert first["listing"]["title"] == "Sealed Box"
+    assert first["listing"]["inventory_id"] == inv_id
+    # Second call returns the SAME draft, not a duplicate
+    r2 = client.post(f"/api/listings/from-inventory/{inv_id}")
+    assert r2.get_json()["listing"]["id"] == first["listing"]["id"]
+    assert len(db.get_listings()) == 1
+
+
 def test_mark_listing_published_and_error(db):
     listing_id = db.save_listing(dict(DRAFT))
     db.mark_listing_published(listing_id, offer_id="offer-1", listing_id_ebay="110123456")

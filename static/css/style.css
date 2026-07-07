@@ -2539,3 +2539,18 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
   .listings-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
   .listing-title { font-size: 13px; }
 }
+
+/* ── Inventory → eBay listing buttons ───────────────────────────────── */
+.ic-btn-row { display: flex; gap: 6px; margin-top: 4px; }
+.ic-btn-row .ic-research-btn { width: auto; flex: 1; margin-top: 0; }
+.ic-list-btn {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  flex: 1; padding: 8px; border-radius: var(--radius-sm);
+  border: 1px solid var(--green); background: var(--green-dim); color: var(--green);
+  font-size: 12px; font-weight: 700; font-family: var(--font);
+  cursor: pointer; transition: all var(--transition);
+}
+.ic-list-btn:hover { background: var(--green); color: #fff; }
+
+/* Price-check button inside the listing editor */
+.lst-price-check { width: 100%; margin: -4px 0 14px; justify-content: center; }

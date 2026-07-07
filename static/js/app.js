@@ -676,11 +676,26 @@ const App = (() => {
           <button class="btn-icon" title="Delete" onclick="App.deleteInventoryItem(${item.id})">🗑</button>
         </div>
       </div>
-      <button class="ic-research-btn" onclick="App.openEbayResearch(${item.id})">
-        <svg width="13" height="13" viewBox="0 0 15 15" fill="none"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        eBay Research
-      </button>
+      <div class="ic-btn-row">
+        <button class="ic-research-btn" onclick="App.openEbayResearch(${item.id})">
+          <svg width="13" height="13" viewBox="0 0 15 15" fill="none"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          Research
+        </button>
+        <button class="ic-list-btn" onclick="App.listFromInventory(${item.id})">
+          <svg width="13" height="13" viewBox="0 0 15 15" fill="none"><path d="M7.6 1.5H12a1.5 1.5 0 0 1 1.5 1.5v4.4a1.5 1.5 0 0 1-.44 1.06l-5.1 5.1a1.5 1.5 0 0 1-2.12 0l-3.4-3.4a1.5 1.5 0 0 1 0-2.12l5.1-5.1A1.5 1.5 0 0 1 7.6 1.5Z" stroke="currentColor" stroke-width="1.4"/><circle cx="10.4" cy="4.6" r="1.1" fill="currentColor"/></svg>
+          List on eBay
+        </button>
+      </div>
     </div>`;
+  }
+
+  async function listFromInventory(inventoryId) {
+    try {
+      const r = await api.post(`/api/listings/from-inventory/${inventoryId}`, {});
+      if (r.reused) toast("Opened existing draft for this item", "info");
+      await loadListings();
+      openListingModal(r.listing.id);
+    } catch (e) { toast(_apiErr(e), "error"); }
   }
 
   function openInventoryModal(id = null) {
@@ -2427,13 +2442,20 @@ const App = (() => {
   function openEbayResearch(itemId) {
     const item = _inventory.find(x => x.id === itemId);
     if (!item) { toast("Item not found", "error"); return; }
-    _researchCost = parseFloat(item.cost_price) || 0;
+    openEbayResearchQuery(item.product_name, item.cost_price);
+  }
+
+  // Generic price-research entry point — used by inventory cards AND the listing
+  // editor, so you can gauge sold + current comps from either place.
+  function openEbayResearchQuery(name, cost) {
+    if (!name || !name.trim()) { toast("Add a title first", "error"); return; }
+    _researchCost = parseFloat(cost) || 0;
     _researchData = null;
     _researchIntl = false;
     loadEbaySelling();   // refresh plan prefs
 
-    document.getElementById("research-item-name").textContent = item.product_name;
-    document.getElementById("research-query").value = item.product_name;
+    document.getElementById("research-item-name").textContent = name;
+    document.getElementById("research-query").value = name;
     document.getElementById("ebay-research-panel").classList.add("open");
     document.getElementById("ebay-research-scrim").classList.add("open");
     runEbayResearch();
@@ -2863,7 +2885,15 @@ const App = (() => {
     _lstEditorId = id;
     _lstCategoryId = l.category_id || "";
     const aspects = Object.entries(l.aspects || {});
+    const invPicker = id ? "" : `
+      <div class="form-group lst-from-inv">
+        <label class="label">Start from inventory <span style="color:var(--t3);font-weight:400">— auto-fills title, price &amp; quantity</span></label>
+        <select id="lst-inv-pick" class="select input-full" onchange="App._pickInventoryForListing(this.value)">
+          <option value="">— blank listing —</option>
+        </select>
+      </div>`;
     const html = `
+      ${invPicker}
       <div class="form-row">
         <div class="form-group" style="flex:2">
           <label class="label">Title</label>
@@ -2900,6 +2930,10 @@ const App = (() => {
           <input id="lst-qty" class="input input-full" type="number" min="1" value="${l.quantity || 1}" />
         </div>
       </div>
+      <button class="btn btn-secondary btn-sm lst-price-check" onclick="App.checkListingPrice()">
+        <svg width="12" height="12" viewBox="0 0 15 15" fill="none" style="vertical-align:-1px"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        Check eBay prices — sold &amp; current comps
+      </button>
       <div class="form-group" style="position:relative">
         <label class="label">eBay category</label>
         <input id="lst-cat-q" class="input input-full" placeholder="Search categories — e.g. “pokemon booster box”" autocomplete="off"
@@ -2936,6 +2970,24 @@ const App = (() => {
       </div>`;
     showModal(id ? "Edit Listing" : "New Listing", html);
     _loadPolicySelects(l);
+    if (!id) _fillInventoryPicker();
+  }
+
+  async function _fillInventoryPicker() {
+    const sel = document.getElementById("lst-inv-pick");
+    if (!sel) return;
+    try {
+      const inv = _inventory.length ? _inventory : await api.get("/api/inventory");
+      _inventory = inv;
+      sel.insertAdjacentHTML("beforeend", inv.map(i =>
+        `<option value="${i.id}">${esc(i.product_name)}${i.quantity ? ` · ${i.quantity} in stock` : ""}</option>`).join(""));
+    } catch (e) { /* leave the blank option */ }
+  }
+
+  function _pickInventoryForListing(invId) {
+    if (!invId) return;
+    closeModal();
+    listFromInventory(parseInt(invId));
   }
 
   function _applyListingTemplate() {
@@ -3104,6 +3156,11 @@ const App = (() => {
     try { await api.post(`/api/listings/${id}/end`, {}); toast("Listing ended", "info"); }
     catch (e) { toast(e.message, "error"); }
     loadListings();
+  }
+
+  function checkListingPrice() {
+    const title = document.getElementById("lst-title")?.value || "";
+    openEbayResearchQuery(title, null);
   }
 
   async function deleteListing(id) {
@@ -3282,6 +3339,7 @@ const App = (() => {
     loadListings, setListingFilter, openListingModal, saveListingDraft, publishListing, bulkPublishDrafts,
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
+    listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
     _addSaleRow, _removeSaleRow, _saleRowChange, _saleTotalProfit,
   };
