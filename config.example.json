@@ -9,6 +9,12 @@
     "api_key": "",
     "model": "claude-opus-4-8"
   },
+  "kmart": {
+    "email": "",
+    "password": "",
+    "auto_check": false,
+    "check_interval_hours": 6
+  },
   "ebay": {
     "environment": "sandbox",
     "client_id": "",

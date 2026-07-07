@@ -15,6 +15,7 @@ import email_parser as ep
 import ebay_api
 import ebay_listing
 import listing_ai
+import kmart_tracker
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -143,6 +144,26 @@ def reschedule_checker(cfg):
         scheduler.add_job(
             run_email_check, "interval", seconds=interval,
             id="email_check", misfire_grace_time=60,
+        )
+
+
+def run_kmart_check():
+    try:
+        result = kmart_tracker.check_open_orders(load_config(), database)
+        logging.getLogger("margin_mate").info("kmart tracker run: %s", result)
+    except Exception as e:
+        logging.getLogger("margin_mate").error("kmart tracker run failed: %s", e)
+
+
+def reschedule_kmart_tracker(cfg):
+    kmart = cfg.get("kmart", {})
+    if scheduler.get_job("kmart_check"):
+        scheduler.remove_job("kmart_check")
+    if kmart.get("auto_check") and kmart.get("email") and kmart.get("password"):
+        hours = max(1, int(kmart.get("check_interval_hours", 6)))
+        scheduler.add_job(
+            run_kmart_check, "interval", hours=hours,
+            id="kmart_check", misfire_grace_time=600,
         )
 
 
@@ -458,6 +479,8 @@ def api_get_config():
             acc["password"] = "••••••••"
     if masked.get("anthropic", {}).get("api_key"):
         masked["anthropic"]["api_key"] = "••••••••"
+    if masked.get("kmart", {}).get("password"):
+        masked["kmart"]["password"] = "••••••••"
     return jsonify(masked)
 
 
@@ -512,8 +535,23 @@ def api_update_config():
             anth["api_key"] = incoming["api_key"] or ""
         if incoming.get("model"):
             anth["model"] = str(incoming["model"])[:64]
+    if "kmart" in data:
+        incoming = data["kmart"] or {}
+        kmart = cfg.setdefault("kmart", {})
+        if "email" in incoming:
+            kmart["email"] = incoming["email"] or ""
+        if "password" in incoming and incoming["password"] != "••••••••":
+            kmart["password"] = incoming["password"] or ""
+        if "auto_check" in incoming:
+            kmart["auto_check"] = bool(incoming["auto_check"])
+        if "check_interval_hours" in incoming:
+            try:
+                kmart["check_interval_hours"] = max(1, int(incoming["check_interval_hours"]))
+            except (TypeError, ValueError):
+                pass
     save_config(cfg)
     reschedule_checker(cfg)
+    reschedule_kmart_tracker(cfg)
     return jsonify({"success": True})
 
 
@@ -1111,6 +1149,18 @@ def _kmart_query(keycode, postcode):
     if avail is None:
         raise RuntimeError("No availability data — SKU may not exist")
     return avail
+
+
+@app.route("/api/kmart/check-orders", methods=["POST"])
+def api_kmart_check_orders():
+    """Poll the user's own Kmart account for status changes on open orders."""
+    try:
+        result = kmart_tracker.check_open_orders(load_config(), database)
+    except kmart_tracker.KmartTrackerError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+    return jsonify(result)
 
 
 @app.route("/api/utilities/kmart-stock", methods=["GET"])
