@@ -220,6 +220,14 @@ def init_db():
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS product_cache (
+            retailer TEXT NOT NULL,
+            sku TEXT NOT NULL,
+            product_name TEXT,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (retailer, sku)
+        );
+
         CREATE TABLE IF NOT EXISTS listing_templates (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT UNIQUE NOT NULL,
@@ -701,6 +709,29 @@ def get_inventory():
     rows = conn.execute("SELECT * FROM inventory ORDER BY (quantity > 0) DESC, product_name COLLATE NOCASE ASC").fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def get_cached_product(retailer, sku):
+    """Cached full product name for a retailer SKU, or None (cache miss)."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT product_name FROM product_cache WHERE retailer = ? AND sku = ?",
+        (retailer, str(sku))).fetchone()
+    conn.close()
+    return row["product_name"] if row else None
+
+
+def cache_product(retailer, sku, product_name):
+    """Store/refresh a retailer SKU → product name mapping so future emails with
+    the same SKU never need a live retailer lookup."""
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO product_cache (retailer, sku, product_name, updated_at) VALUES (?,?,?,?) "
+        "ON CONFLICT(retailer, sku) DO UPDATE SET product_name = excluded.product_name, "
+        "updated_at = excluded.updated_at",
+        (retailer, str(sku), product_name, _now()))
+    conn.commit()
+    conn.close()
 
 
 def get_inventory_item(item_id):
