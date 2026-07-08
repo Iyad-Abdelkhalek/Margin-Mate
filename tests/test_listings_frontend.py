@@ -50,6 +50,12 @@ def test_listing_editor_has_price_check():
     assert "openEbayResearchQuery" in JS
 
 
+def test_category_pick_loads_item_specifics():
+    # Picking a category pulls that category's item specifics into the editor
+    assert "loadCategoryAspects" in JS
+    assert "category-aspects" in JS
+
+
 def test_listing_card_styles_exist():
     assert ".listing-card" in CSS
     assert ".lst-dropzone" in CSS

@@ -125,6 +125,45 @@ def test_from_inventory_route_creates_then_reuses_draft(api):
     assert len(db.get_listings()) == 1
 
 
+def test_from_inventory_autofills_category_and_aspects(api, monkeypatch):
+    client, app_module, el, _ = api
+    import database as db
+    inv_id = db.add_inventory_item({"product_name": "Pokemon TCG Booster Box", "quantity": 1, "sale_price": 90})
+    monkeypatch.setattr(app_module, "_ebay_cfg",
+                        lambda: {"client_id": "x", "client_secret": "y",
+                                 "environment": "production", "marketplace": "EBAY_AU"})
+    monkeypatch.setattr(app_module, "_ensure_app_token", lambda ebay, force=False: "app-tok")
+    monkeypatch.setattr(el, "best_category", lambda token, env, mkt, q: {"id": "183454", "name": "CCG Sealed"})
+    monkeypatch.setattr(el, "get_item_aspects", lambda token, env, mkt, cid: [
+        {"name": "Game", "required": True, "recommended": False, "values": ["Pokémon TCG"]},
+        {"name": "Set", "required": False, "recommended": True, "values": []},
+        {"name": "Prop 65", "required": False, "recommended": False, "values": []},  # dropped
+    ])
+    listing = client.post(f"/api/listings/from-inventory/{inv_id}").get_json()["listing"]
+    assert listing["category_id"] == "183454"
+    assert set(listing["aspects"].keys()) == {"Game", "Set"}   # required + recommended only
+
+
+def test_from_inventory_autofill_degrades_when_ebay_unconfigured(api):
+    client, *_ = api
+    import database as db
+    inv_id = db.add_inventory_item({"product_name": "Widget", "quantity": 1})
+    listing = client.post(f"/api/listings/from-inventory/{inv_id}").get_json()["listing"]
+    # No client_id in the fixture config → auto-fill skipped, draft still created
+    assert listing["category_id"] is None
+    assert listing["aspects"] == {}
+
+
+def test_category_aspects_route(api, monkeypatch):
+    client, app_module, el, _ = api
+    monkeypatch.setattr(app_module, "_ensure_app_token", lambda ebay, force=False: "app-tok")
+    monkeypatch.setattr(el, "get_item_aspects", lambda token, env, mkt, cid:
+                        [{"name": "Game", "required": True, "recommended": False, "values": ["Pokémon TCG"]}])
+    r = client.get("/api/ebay/category-aspects?category_id=183454")
+    assert r.status_code == 200
+    assert r.get_json()[0]["name"] == "Game"
+
+
 def test_mark_listing_published_and_error(db):
     listing_id = db.save_listing(dict(DRAFT))
     db.mark_listing_published(listing_id, offer_id="offer-1", listing_id_ebay="110123456")

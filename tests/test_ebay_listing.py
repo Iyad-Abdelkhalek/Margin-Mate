@@ -132,6 +132,48 @@ def test_category_suggestions_parsed(monkeypatch):
                             "path": "Collectible Card Games"}]
 
 
+def test_best_category_returns_top_suggestion(monkeypatch):
+    monkeypatch.setattr(el, "_request", lambda *a, **k: {"categorySuggestions": [
+        {"category": {"categoryId": "183454", "categoryName": "CCG Sealed Booster Packs"},
+         "categoryTreeNodeAncestors": [{"categoryName": "Collectible Card Games"}]},
+        {"category": {"categoryId": "999", "categoryName": "Other"},
+         "categoryTreeNodeAncestors": []},
+    ]})
+    top = el.best_category("tok", "production", "EBAY_AU", "pokemon booster box")
+    assert top["id"] == "183454"
+    assert top["name"] == "CCG Sealed Booster Packs"
+
+
+def test_best_category_none_when_no_suggestions(monkeypatch):
+    monkeypatch.setattr(el, "_request", lambda *a, **k: {"categorySuggestions": []})
+    assert el.best_category("tok", "production", "EBAY_AU", "zzzz") is None
+
+
+def test_get_item_aspects_parses_required_and_values(monkeypatch):
+    def fake_request(method, url, token, body=None):
+        assert "category_tree/15/get_item_aspects_for_category" in url
+        assert "category_id=183454" in url
+        return {"aspects": [
+            {"localizedAspectName": "Game",
+             "aspectConstraint": {"aspectRequired": True, "aspectUsage": "REQUIRED"},
+             "aspectValues": [{"localizedValue": "Pokémon TCG"}, {"localizedValue": "Magic"}]},
+            {"localizedAspectName": "Set",
+             "aspectConstraint": {"aspectRequired": False, "aspectUsage": "RECOMMENDED"},
+             "aspectValues": []},
+            {"localizedAspectName": "California Prop 65 Warning",
+             "aspectConstraint": {"aspectRequired": False, "aspectUsage": "OPTIONAL"},
+             "aspectValues": []},
+        ]}
+
+    monkeypatch.setattr(el, "_request", fake_request)
+    aspects = el.get_item_aspects("tok", "production", "EBAY_AU", "183454")
+    game = next(a for a in aspects if a["name"] == "Game")
+    assert game["required"] is True
+    assert "Pokémon TCG" in game["values"]
+    setspec = next(a for a in aspects if a["name"] == "Set")
+    assert setspec["required"] is False and setspec["recommended"] is True
+
+
 def test_oauth_scope_includes_inventory_and_account():
     import ebay_api
     assert "sell.inventory" in ebay_api._SCOPE

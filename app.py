@@ -942,6 +942,30 @@ def api_create_listing():
     return jsonify({"success": True, "id": listing_id}), 201
 
 
+def _try_autofill_category(draft):
+    """Best-effort: use the product title to grab the eBay category and its
+    required/recommended item specifics, so a from-inventory draft comes back
+    with the impersonal listing details already filled. Silently leaves the
+    draft blank if eBay isn't configured/reachable."""
+    ebay = _ebay_cfg()
+    if not ebay.get("client_id") or not draft.get("title"):
+        return
+    try:
+        env = ebay.get("environment", "sandbox")
+        mkt = ebay.get("marketplace", "EBAY_AU")
+        token = _ensure_app_token(ebay)
+        cat = ebay_listing.best_category(token, env, mkt, draft["title"])
+        if not cat:
+            return
+        draft["category_id"] = cat["id"]
+        aspects = ebay_listing.get_item_aspects(token, env, mkt, cat["id"])
+        seeded = {a["name"]: "" for a in aspects if a.get("required") or a.get("recommended")}
+        if seeded:
+            draft["aspects"] = seeded
+    except Exception as e:
+        logging.getLogger("margin_mate").info("category auto-fill skipped: %s", e)
+
+
 @app.route("/api/listings/from-inventory/<int:inv_id>", methods=["POST"])
 def api_listing_from_inventory(inv_id):
     """Draft an eBay listing from an inventory item — reuses an existing open
@@ -952,7 +976,9 @@ def api_listing_from_inventory(inv_id):
     existing = database.get_listing_for_inventory(inv_id)
     if existing:
         return jsonify({"success": True, "listing": existing, "reused": True}), 201
-    listing_id = database.save_listing(database.build_listing_from_inventory(inv))
+    draft = database.build_listing_from_inventory(inv)
+    _try_autofill_category(draft)
+    listing_id = database.save_listing(draft)
     return jsonify({"success": True, "listing": database.get_listing(listing_id)}), 201
 
 
@@ -1085,6 +1111,22 @@ def api_ebay_category_suggestions():
     except (ebay_listing.EbayListingError, Exception) as e:
         return jsonify({"error": str(e)}), 502
     return jsonify(suggestions)
+
+
+@app.route("/api/ebay/category-aspects", methods=["GET"])
+def api_ebay_category_aspects():
+    category_id = (request.args.get("category_id") or "").strip()
+    if not category_id:
+        return jsonify({"error": "category_id is required"}), 400
+    ebay = _ebay_cfg()
+    try:
+        token = _ensure_app_token(ebay)
+        aspects = ebay_listing.get_item_aspects(
+            token, ebay.get("environment", "sandbox"),
+            ebay.get("marketplace", "EBAY_AU"), category_id)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+    return jsonify(aspects)
 
 
 @app.route("/api/ebay/policies", methods=["GET"])

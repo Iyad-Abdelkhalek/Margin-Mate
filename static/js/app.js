@@ -3028,6 +3028,26 @@ const App = (() => {
     const input = document.getElementById("lst-cat-q");
     if (input) input.value = `#${id} — ${name}`;
     document.getElementById("lst-cat-results")?.classList.add("hidden");
+    loadCategoryAspects(id);
+  }
+
+  // Pull the category's required/recommended item specifics into the editor,
+  // merging in (never clobbering) whatever the user has already typed.
+  async function loadCategoryAspects(categoryId) {
+    const box = document.getElementById("lst-aspects");
+    if (!box || !categoryId) return;
+    try {
+      const aspects = await api.get(`/api/ebay/category-aspects?category_id=${encodeURIComponent(categoryId)}`);
+      const merged = {};
+      box.querySelectorAll(".lst-aspect-row").forEach(r => {
+        const k = r.querySelector(".lst-akey").value.trim();
+        if (k) merged[k] = r.querySelector(".lst-aval").value;
+      });
+      aspects.filter(a => a.required || a.recommended).forEach(a => {
+        if (!(a.name in merged)) merged[a.name] = "";
+      });
+      box.innerHTML = Object.entries(merged).map(([k, v]) => _aspectRowHtml(k, v)).join("");
+    } catch (e) { /* eBay unreachable — leave the specifics as they are */ }
   }
 
   async function _loadPolicySelects(l) {

@@ -172,6 +172,35 @@ def get_policies(token, env, marketplace="EBAY_AU") -> dict:
     }
 
 
+def best_category(token, env, marketplace, query):
+    """The single best category match for a product name, or None."""
+    suggestions = suggest_categories(token, env, marketplace, query)
+    return suggestions[0] if suggestions else None
+
+
+def get_item_aspects(token, env, marketplace, category_id) -> list:
+    """The item specifics (aspects) eBay expects for a category, so listings
+    can be pre-filled with the right fields. Returns
+    [{name, required, recommended, values}]."""
+    tree = _CATEGORY_TREE_IDS.get(marketplace, "15")
+    data = _request(
+        "GET",
+        f"{_urls(env)['taxonomy']}/category_tree/{tree}/get_item_aspects_for_category"
+        f"?category_id={category_id}",
+        token,
+    )
+    out = []
+    for a in data.get("aspects", []):
+        constraint = a.get("aspectConstraint", {})
+        out.append({
+            "name": a.get("localizedAspectName"),
+            "required": bool(constraint.get("aspectRequired")),
+            "recommended": constraint.get("aspectUsage") == "RECOMMENDED",
+            "values": [v.get("localizedValue") for v in a.get("aspectValues", [])][:12],
+        })
+    return out
+
+
 def suggest_categories(token, env, marketplace, query) -> list:
     tree = _CATEGORY_TREE_IDS.get(marketplace, "15")
     from urllib.parse import quote
