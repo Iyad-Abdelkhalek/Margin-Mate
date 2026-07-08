@@ -295,6 +295,58 @@ class TestTargetCancelled:
         assert rec.needs_review is False
 
 
+# ── Kmart AU ─────────────────────────────────────────────────────────────────
+
+class TestKmartInvoice:
+    """The tax-invoice email is the only one carrying the item line + SKU."""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("kmart/invoice.eml"))
+
+    def test_identity(self, rec):
+        assert rec.merchant == "Kmart"
+        assert rec.status == "confirmed"
+        assert rec.order_number == "620123990"
+
+    def test_order_date_ddmmyyyy(self, rec):
+        assert rec.order_date == "2026-04-27"
+
+    def test_line_item_with_sku_qty_price(self, rec):
+        assert len(rec.items) == 1
+        item = rec.items[0]
+        assert item.sku == "43756032"
+        assert item.quantity == 10
+        assert item.unit_price == 7.65
+        # Kmart truncates the product name in the email — SKU is the reliable key
+        assert item.name.startswith("Pokemon Trading Card Game")
+
+    def test_preorder_release_date_as_estimated_delivery(self, rec):
+        assert rec.estimated_delivery == "2026-05-22"
+
+
+class TestKmartLifecycle:
+    @pytest.mark.parametrize("fixture,status", [
+        ("kmart/received.eml", "confirmed"),
+        ("kmart/confirmed.eml", "confirmed"),
+        ("kmart/shipped.eml", "shipped"),
+        ("kmart/cancelled.eml", "cancelled"),
+    ])
+    def test_status(self, fixture, status):
+        rec = rp.parse_order_email(load(fixture))
+        assert rec.merchant == "Kmart"
+        assert rec.status == status
+
+    def test_cancelled_order_number_differs(self):
+        rec = rp.parse_order_email(load("kmart/cancelled.eml"))
+        assert rec.order_number == "632500982"
+        assert rec.order_date == "2026-06-11"
+
+    def test_non_invoice_emails_have_no_items(self):
+        # Only the invoice lists the item; status emails merge into it by order number
+        assert rp.parse_order_email(load("kmart/shipped.eml")).items == []
+
+
 # ── Registry / fallback ──────────────────────────────────────────────────────
 
 def _make_email(from_addr, subject, body):

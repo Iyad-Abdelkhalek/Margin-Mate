@@ -390,3 +390,75 @@ class TargetParser(BaseRetailerParser):
                     unit_price=float(price_m.group(1).replace(",", "")) if price_m else None,
                 ))
         return items
+
+
+# ── Kmart AU ──────────────────────────────────────────────────────────────────
+
+@register
+class KmartParser(BaseRetailerParser):
+    merchant = "Kmart"
+    sender_domains = ("orders.kmart.com.au", "kmart.com.au")
+
+    _ORDER_RE   = re.compile(r"#?(\d{9})\b")
+    _DATE_RE    = re.compile(r"Order date\s*[\r\n]+\s*(\d{2})/(\d{2})/(\d{4})")
+    _RELEASE_RE = re.compile(r"Release date:\s*(\d{4}-\d{2}-\d{2})")
+    # Invoice item cell 0 is "<name> #<sku>"; cells 1-3 are qty, unit*, total.
+    _CELL_ITEM_RE = re.compile(r"^(.*?)\s*#(\d{6,9})$")
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        # Some fields (order date) live in the plain text, others (release date,
+        # item table) only in the HTML — scan both.
+        text = _clean(plain) + "\n" + (_clean(_html_to_text(html)) if html else "")
+
+        sl = subject.lower()
+        if "cancel" in sl or "unavailable" in sl:
+            rec.status = "cancelled"
+        elif "shipped" in sl or "on its way" in sl or "on the way" in sl:
+            rec.status = "shipped"
+        else:                       # received / confirmed / invoice
+            rec.status = "confirmed"
+
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._DATE_RE.search(text)
+        if m:
+            rec.order_date = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+
+        m = self._RELEASE_RE.search(text)
+        if m:
+            rec.estimated_delivery = m.group(1)
+
+        if html:
+            rec.items = self._extract_items(html)
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        return rec
+
+    def _extract_items(self, html: str) -> list:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "lxml")
+        items = []
+        for tr in soup.find_all("tr"):
+            cells = tr.find_all(["td", "th"])
+            if len(cells) != 4:
+                continue
+            texts = [_clean(re.sub(r"\s+", " ", c.get_text(" ", strip=True))) for c in cells]
+            m = self._CELL_ITEM_RE.match(texts[0])
+            if not m:
+                continue
+            name, sku = m.group(1).strip(), m.group(2)
+            qty_m = re.match(r"(\d+)$", texts[1])
+            price_m = re.search(r"\$([\d,]+\.\d{2})", texts[2])
+            items.append(OrderItem(
+                name=name,
+                sku=sku,
+                quantity=int(qty_m.group(1)) if qty_m else 1,
+                unit_price=float(price_m.group(1).replace(",", "")) if price_m else None,
+            ))
+        return items
