@@ -6,6 +6,7 @@ subject pattern. `parse_order_email(msg)` returns an OrderRecord, or None when
 no registered parser recognises the sender.
 """
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import timedelta
 from email.header import decode_header
@@ -462,3 +463,109 @@ class KmartParser(BaseRetailerParser):
                 unit_price=float(price_m.group(1).replace(",", "")) if price_m else None,
             ))
         return items
+
+
+# ── BIG W ─────────────────────────────────────────────────────────────────────
+
+@register
+class BigWParser(BaseRetailerParser):
+    merchant = "BigW"
+    sender_domains = ("bigw.com.au",)
+
+    _ORDER_RE   = re.compile(r"\b(AUBW\d{6,})\b")
+    _DATE_RE    = re.compile(r"\b(\d{1,2})\s+([A-Z][a-z]{2})[a-z]*\s+(\d{4})")   # 27 Aug 2025
+    _RELEASE_RE = re.compile(r"Release Date:\s*(\d{2})\.(\d{2})\.(\d{4})")        # 10.10.2025
+    _TOTAL_RE   = re.compile(r"Order total[^$]*\$([\d,]+\.\d{2})")
+    _CANCEL_TOTAL_RE = re.compile(r"\bTotal:\s*\$?([\d,]+\.\d{2})")
+    _SHIPPIT_RE = re.compile(r"app\.shippit\.com/tracking/([A-Za-z0-9]+)")
+    _AWSTRACK_RE = re.compile(r"awstrack\.me/L0/(.+?)/\d+/")
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        _, html = _get_bodies(msg)          # BIG W emails are HTML-only
+        text = _clean(_html_to_text(html)) if html else ""
+
+        sl = subject.lower()
+        if "cancel" in sl:
+            rec.status = "cancelled"
+        elif "on its way" in sl or "shipped" in sl or "on the way" in sl:
+            rec.status = "shipped"
+        else:                               # "received" / confirmation
+            rec.status = "confirmed"
+
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._DATE_RE.search(text)
+        if m:
+            month = _MONTHS.get(m.group(2).lower())
+            if month:
+                rec.order_date = f"{m.group(3)}-{month:02d}-{int(m.group(1)):02d}"
+
+        m = self._RELEASE_RE.search(text)
+        if m:
+            rec.estimated_delivery = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+
+        m = self._TOTAL_RE.search(text) or self._CANCEL_TOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
+
+        if html:
+            rec.items = self._extract_items(html)
+            if rec.status == "shipped":
+                self._extract_shippit(html, rec)
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        return rec
+
+    def _extract_items(self, html: str) -> list:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "lxml")
+        items, seen = [], set()
+        for tr in soup.find_all("tr"):
+            cells = tr.find_all("td", recursive=False) or tr.find_all("td")
+            if len(cells) < 4:
+                continue
+            texts = [_clean(re.sub(r"\s+", " ", c.get_text(" ", strip=True))) for c in cells]
+            code_m = re.search(r"\b(\d{5,7})\b", texts[0])
+            if not code_m or code_m.group(1) in seen:
+                continue                    # header row / non-item row / nested duplicate
+            name = None
+            a = tr.find("a", href=True)
+            if a and "product" in urllib.parse.unquote(str(a["href"])):
+                name = _clean(re.sub(r"\s+", " ", a.get_text(" ", strip=True)))
+            if not name and len(texts) > 1 and len(texts[1]) > 3:
+                name = texts[1]
+            if not name:
+                continue
+            row_text = " ".join(texts)
+            prices = re.findall(r"\$([\d,]+\.\d{2})", row_text)
+            qty = next((int(t) for t in texts if re.fullmatch(r"\d{1,3}", t)), 1)
+            seen.add(code_m.group(1))
+            items.append(OrderItem(
+                name=name,
+                sku=code_m.group(1),
+                quantity=qty,
+                unit_price=float(prices[0].replace(",", "")) if prices else None,
+            ))
+        return items
+
+    def _extract_shippit(self, html: str, rec) -> None:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "lxml")
+        for a in soup.find_all("a", href=True):
+            href = str(a["href"])
+            real = href
+            m = self._AWSTRACK_RE.search(href)   # unwrap the AWS click-tracking redirect
+            if m:
+                real = urllib.parse.unquote(m.group(1))
+            tm = self._SHIPPIT_RE.search(real)
+            if tm:
+                token = tm.group(1)
+                rec.tracking_number = token
+                rec.carrier = "Shippit"
+                rec.tracking_url = f"https://app.shippit.com/tracking/{token}"
+                return

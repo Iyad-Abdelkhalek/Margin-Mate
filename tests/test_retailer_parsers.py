@@ -347,6 +347,66 @@ class TestKmartLifecycle:
         assert rp.parse_order_email(load("kmart/shipped.eml")).items == []
 
 
+# ── BIG W ────────────────────────────────────────────────────────────────────
+
+class TestBigWReceived:
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("bigw/received.eml"))
+
+    def test_identity(self, rec):
+        assert rec.merchant == "BigW"
+        assert rec.status == "confirmed"
+        assert rec.order_number == "AUBW429121858"
+
+    def test_order_date_dd_mon_yyyy(self, rec):
+        assert rec.order_date == "2025-08-27"
+
+    def test_full_line_item(self, rec):
+        # BIG W gives the full product name + product code (no lookup needed)
+        assert len(rec.items) == 1
+        item = rec.items[0]
+        assert item.sku == "6039990"
+        assert item.name.startswith("Pok") and "Prismatic Evolutions" in item.name
+        assert item.quantity == 1
+        assert item.unit_price == 140.00
+
+    def test_preorder_release_date(self, rec):
+        assert rec.estimated_delivery == "2025-10-10"
+
+
+class TestBigWShipped:
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("bigw/shipped.eml"))
+
+    def test_status_and_order(self, rec):
+        assert rec.status == "shipped"
+        assert rec.order_number == "AUBW429121858"
+
+    def test_shippit_tracking_extracted_from_redirect(self, rec):
+        # The Shippit link is wrapped in an AWS awstrack.me redirect
+        assert rec.tracking_number == "ppaaaaaaaaa0d"
+        assert rec.carrier == "Shippit"
+        assert rec.tracking_url == "https://app.shippit.com/tracking/ppaaaaaaaaa0d"
+
+
+class TestBigWCancelled:
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("bigw/cancelled.eml"))
+
+    def test_status_order_item(self, rec):
+        assert rec.status == "cancelled"
+        assert rec.order_number == "AUBW403479653"
+        assert rec.order_date == "2025-03-03"
+        assert len(rec.items) == 1
+        assert rec.items[0].sku == "334503"
+        assert rec.items[0].name == "Pokemon TCG Scarlet & Violet 151 Booster Bundle Set"
+        assert rec.items[0].quantity == 1
+        assert rec.items[0].unit_price == 40.00
+
+
 # ── Registry / fallback ──────────────────────────────────────────────────────
 
 def _make_email(from_addr, subject, body):
