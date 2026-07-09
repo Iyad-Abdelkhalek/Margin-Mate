@@ -407,6 +407,62 @@ class TestBigWCancelled:
         assert rec.items[0].unit_price == 40.00
 
 
+# ── JB Hi-Fi ─────────────────────────────────────────────────────────────────
+
+class TestJBHifiConfirmed:
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("jbhifi/confirmed.eml"))
+
+    def test_identity(self, rec):
+        assert rec.merchant == "JBHiFi"
+        assert rec.status == "confirmed"
+        assert rec.order_number == "JB-25977146"
+
+    def test_order_date_placed_on(self, rec):
+        assert rec.order_date == "2026-06-03"
+
+    def test_line_item(self, rec):
+        assert len(rec.items) == 1
+        item = rec.items[0]
+        assert item.name.startswith("Pokemon TCG - Scarlet & Violet")
+        assert item.quantity == 1
+        assert item.unit_price == 19.00
+
+    def test_total_and_preorder_release(self, rec):
+        assert rec.total == 24.99
+        assert rec.estimated_delivery == "2026-06-27"
+
+
+class TestJBHifiShipped:
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("jbhifi/shipped.eml"))
+
+    def test_status_and_auspost_tracking(self, rec):
+        assert rec.status == "shipped"
+        assert rec.order_number == "JB-25977146"
+        assert rec.tracking_number == "36CWQ0000001"
+        assert rec.carrier == "Australia Post"
+        assert "auspost.com.au" in rec.tracking_url
+
+
+class TestJBHifiInvoiceAndCancelled:
+    def test_invoice_parses_as_confirmed(self):
+        # The tax invoice (PDF attached) repeats the order summary in its body —
+        # it classifies as confirmed and merges with the confirmation by order number
+        rec = rp.parse_order_email(load("jbhifi/invoice.eml"))
+        assert rec.status == "confirmed"
+        assert rec.order_number == "JB-25977146"
+        if rec.items:
+            assert rec.items[0].name.startswith("Pokemon TCG - Scarlet & Violet")
+
+    def test_cancelled(self):
+        rec = rp.parse_order_email(load("jbhifi/cancelled.eml"))
+        assert rec.status == "cancelled"
+        assert rec.order_number == "JB-25984653"
+
+
 # ── Registry / fallback ──────────────────────────────────────────────────────
 
 def _make_email(from_addr, subject, body):

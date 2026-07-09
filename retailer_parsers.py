@@ -569,3 +569,76 @@ class BigWParser(BaseRetailerParser):
                 rec.carrier = "Shippit"
                 rec.tracking_url = f"https://app.shippit.com/tracking/{token}"
                 return
+
+
+# ── JB Hi-Fi ──────────────────────────────────────────────────────────────────
+
+@register
+class JBHifiParser(BaseRetailerParser):
+    merchant = "JBHiFi"
+    sender_domains = ("order.jbhifi.com.au", "jbhifi.com.au")
+
+    _ORDER_RE   = re.compile(r"(JB-\d{6,})")
+    _PLACED_RE  = re.compile(r"placed on\s*\n\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})", re.IGNORECASE)
+    _RELEASE_RE = re.compile(r"release date:?\s*\n?\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})", re.IGNORECASE)
+    _TOTAL_RE   = re.compile(r"Order total \(inc GST\)\s*\n?\s*\$([\d,]+\.\d{2})", re.IGNORECASE)
+    # Product line sits immediately above the "x <qty>" line
+    _ITEM_RE    = re.compile(r"\n([^\n$]{6,160}?)\s*\n\s*x\s*(\d+)\b")
+    _AUSPOST_RE = re.compile(r"\b(\d{2}[A-Z]{2,4}\d{6,10})\b")
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        _, html = _get_bodies(msg)          # JB Hi-Fi emails are HTML-only
+        text = _clean(_html_to_text(html)) if html else ""
+
+        sl = subject.lower()
+        if "cancel" in sl:
+            rec.status = "cancelled"
+        elif "on the way" in sl or "on its way" in sl or "shipped" in sl or "dispatched" in sl:
+            rec.status = "shipped"
+        else:                               # confirmed / tax invoice
+            rec.status = "confirmed"
+
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._PLACED_RE.search(text)
+        if m:
+            mo = _MONTHS.get(m.group(2).lower())
+            if mo:
+                rec.order_date = f"{m.group(3)}-{mo:02d}-{int(m.group(1)):02d}"
+
+        m = self._RELEASE_RE.search(text)
+        if m:
+            mo = _MONTHS.get(m.group(2).lower())
+            if mo:
+                rec.estimated_delivery = f"{m.group(3)}-{mo:02d}-{int(m.group(1)):02d}"
+
+        m = self._TOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
+
+        # Line item (present on the confirmation; invoice/cancel emails have none)
+        im = self._ITEM_RE.search(text)
+        if im and rec.status != "cancelled":
+            name = re.sub(r"\s+", " ", im.group(1)).strip()
+            price_m = re.search(r"\$([\d,]+\.\d{2})", text[im.end():])
+            rec.items = [OrderItem(
+                name=name,
+                quantity=int(im.group(2)),
+                unit_price=float(price_m.group(1).replace(",", "")) if price_m else None,
+            )]
+
+        # Tracking (shipped) — JB ships via Australia Post; the consignment
+        # number's format resolves the carrier + canonical URL.
+        if rec.status == "shipped":
+            tm = self._AUSPOST_RE.search(text)
+            if tm:
+                rec.tracking_number = tm.group(1)
+                rec.carrier, rec.tracking_url = _carrier_for(tm.group(1))
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        return rec
