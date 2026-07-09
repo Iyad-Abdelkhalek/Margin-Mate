@@ -220,6 +220,18 @@ def init_db():
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS tracking_snapshots (
+            order_id INTEGER PRIMARY KEY,
+            tracking_number TEXT,
+            carrier TEXT,
+            status TEXT,
+            last_location TEXT,
+            estimated_delivery TEXT,
+            events TEXT DEFAULT '[]',
+            checked_at TEXT,
+            FOREIGN KEY (order_id) REFERENCES orders(id)
+        );
+
         CREATE TABLE IF NOT EXISTS product_cache (
             retailer TEXT NOT NULL,
             sku TEXT NOT NULL,
@@ -709,6 +721,44 @@ def get_inventory():
     rows = conn.execute("SELECT * FROM inventory ORDER BY (quantity > 0) DESC, product_name COLLATE NOCASE ASC").fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def upsert_tracking_snapshot(order_id, snap: dict):
+    """Store/refresh the latest courier tracking snapshot for an order (one row
+    per order). `events` is stored as JSON."""
+    import json as _json
+    events = snap.get("events", [])
+    if not isinstance(events, str):
+        events = _json.dumps(events, ensure_ascii=False)
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO tracking_snapshots (order_id, tracking_number, carrier, status, "
+        "last_location, estimated_delivery, events, checked_at) VALUES (?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(order_id) DO UPDATE SET tracking_number=excluded.tracking_number, "
+        "carrier=excluded.carrier, status=excluded.status, last_location=excluded.last_location, "
+        "estimated_delivery=excluded.estimated_delivery, events=excluded.events, "
+        "checked_at=excluded.checked_at",
+        (order_id, snap.get("tracking_number"), snap.get("carrier"), snap.get("status"),
+         snap.get("last_location"), snap.get("estimated_delivery"), events, _now()))
+    conn.commit()
+    conn.close()
+
+
+def _snapshot_row_to_dict(row):
+    import json as _json
+    d = dict(row)
+    try:
+        d["events"] = _json.loads(d.get("events") or "[]")
+    except (TypeError, ValueError):
+        d["events"] = []
+    return d
+
+
+def get_tracking_snapshot(order_id):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM tracking_snapshots WHERE order_id = ?", (order_id,)).fetchone()
+    conn.close()
+    return _snapshot_row_to_dict(row) if row else None
 
 
 def get_cached_product(retailer, sku):

@@ -16,6 +16,7 @@ import ebay_api
 import ebay_listing
 import listing_ai
 import kmart_tracker
+import courier_tracker
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -164,6 +165,26 @@ def reschedule_kmart_tracker(cfg):
         scheduler.add_job(
             run_kmart_check, "interval", hours=hours,
             id="kmart_check", misfire_grace_time=600,
+        )
+
+
+def run_courier_check():
+    try:
+        result = courier_tracker.poll_open_trackings(database)
+        logging.getLogger("margin_mate").info("courier tracker run: %s", result)
+    except Exception as e:
+        logging.getLogger("margin_mate").error("courier tracker run failed: %s", e)
+
+
+def reschedule_courier_tracker(cfg):
+    tracking = cfg.get("tracking", {})
+    if scheduler.get_job("courier_check"):
+        scheduler.remove_job("courier_check")
+    if tracking.get("auto_check", True):
+        hours = max(1, int(tracking.get("check_interval_hours", 6)))
+        scheduler.add_job(
+            run_courier_check, "interval", hours=hours,
+            id="courier_check", misfire_grace_time=600,
         )
 
 
@@ -549,9 +570,20 @@ def api_update_config():
                 kmart["check_interval_hours"] = max(1, int(incoming["check_interval_hours"]))
             except (TypeError, ValueError):
                 pass
+    if "tracking" in data:
+        incoming = data["tracking"] or {}
+        tracking = cfg.setdefault("tracking", {})
+        if "auto_check" in incoming:
+            tracking["auto_check"] = bool(incoming["auto_check"])
+        if "check_interval_hours" in incoming:
+            try:
+                tracking["check_interval_hours"] = max(1, int(incoming["check_interval_hours"]))
+            except (TypeError, ValueError):
+                pass
     save_config(cfg)
     reschedule_checker(cfg)
     reschedule_kmart_tracker(cfg)
+    reschedule_courier_tracker(cfg)
     return jsonify({"success": True})
 
 
@@ -1207,6 +1239,22 @@ def _kmart_query(keycode, postcode):
     return avail
 
 
+@app.route("/api/tracking", methods=["GET"])
+def api_tracking_timeline():
+    """Unified 'all orders + latest status' view — email/scrape data + courier
+    snapshot per order."""
+    return jsonify(courier_tracker.get_order_timeline(database))
+
+
+@app.route("/api/tracking/check", methods=["POST"])
+def api_tracking_check():
+    """Poll couriers for every open shipped order with a tracking number."""
+    try:
+        return jsonify(courier_tracker.poll_open_trackings(database))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+
 @app.route("/api/kmart/check-orders", methods=["POST"])
 def api_kmart_check_orders():
     """Poll the user's own Kmart account for status changes on open orders."""
@@ -1273,6 +1321,10 @@ def _start():
     fixed = database.rebuild_tracking_urls()
     if fixed:
         print(f"Rebuilt tracking URLs for {fixed} order(s)")
+    try:
+        reschedule_courier_tracker(load_config())
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("courier tracker not scheduled at boot: %s", e)
 scheduler.start()
 
 
