@@ -204,6 +204,7 @@ const App = (() => {
     if (name === "expenses")  { loadExpenses(); }
     if (name === "summary")   { loadSummary(); }
     if (name === "listings")  { loadListings(); }
+    if (name === "tracking")  { loadTracking(); }
     if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
@@ -3215,6 +3216,117 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
+  // ── Tracking timeline ──────────────────────────────────────────
+  let _tracking = [];
+  let _trackFilter = "all";
+
+  const _COURIER_LABEL = {
+    created: "Label created", in_transit: "In transit", out_for_delivery: "Out for delivery",
+    delivered: "Delivered", exception: "Needs attention",
+  };
+
+  function _trackCategory(row) {
+    const t = row.tracking;
+    if (row.status === "delivered" || (t && t.status === "delivered")) return "delivered";
+    if (row.status === "cancelled") return "other";
+    if (t && t.status === "exception") return "attention";
+    if (row.status === "shipped" && !row.tracking_number) return "attention";
+    if (row.status === "shipped") return "active";
+    return "other";
+  }
+
+  async function loadTracking() {
+    try {
+      _tracking = await api.get("/api/tracking");
+    } catch (e) { toast(_apiErr(e), "error"); _tracking = []; }
+    renderTracking();
+  }
+
+  function setTrackingFilter(f, el) {
+    _trackFilter = f;
+    document.querySelectorAll("#track-pills .filter-pill").forEach(p => p.classList.remove("active"));
+    el?.classList.add("active");
+    renderTracking();
+  }
+
+  function renderTracking() {
+    const counts = { all: 0, active: 0, delivered: 0, attention: 0 };
+    _tracking.forEach(r => {
+      const c = _trackCategory(r);
+      counts.all++;
+      if (c in counts) counts[c]++;
+    });
+    ["all", "active", "delivered", "attention"].forEach(k => {
+      const el = document.getElementById(`tk-${k}`);
+      if (el) el.textContent = counts[k] || 0;
+    });
+    const rows = _tracking.filter(r => _trackFilter === "all" || _trackCategory(r) === _trackFilter);
+    const box = document.getElementById("tracking-list");
+    if (!rows.length) {
+      box.innerHTML = emptyState("🛰️", "Nothing to track here",
+        "Shipped orders with a tracking number appear here. Hit “Check couriers” to pull the latest status.");
+      return;
+    }
+    box.innerHTML = rows.map(_trackCard).join("");
+  }
+
+  function _trackCard(row) {
+    const cat = _trackCategory(row);
+    const t = row.tracking;
+    const courierStatus = t && t.status ? (_COURIER_LABEL[t.status] || t.status) : null;
+    const headline = courierStatus || (row.status ? row.status[0].toUpperCase() + row.status.slice(1) : "—");
+    const events = (t && t.events) || [];
+    const track = row.tracking_number
+      ? `${esc(row.carrier || "Carrier")} · ${esc(row.tracking_number)}${row.tracking_url ? ` · <a href="${esc(row.tracking_url)}" target="_blank" rel="noopener">open</a>` : ""}`
+      : `<span class="track-notrack">no tracking number yet</span>`;
+    const timeline = events.length ? `
+      <button class="track-toggle" onclick="App._toggleTrackingEvents(${row.id})">${events.length} event${events.length !== 1 ? "s" : ""} ▾</button>
+      <div class="track-timeline hidden" id="track-events-${row.id}">
+        ${events.slice().reverse().map(e => `
+          <div class="track-event">
+            <span class="track-dot"></span>
+            <div class="track-event-body">
+              <div class="track-event-desc">${esc(e.description || "—")}</div>
+              <div class="track-event-meta">${e.location ? esc(e.location) + " · " : ""}${e.date ? esc(e.date) : ""}</div>
+            </div>
+          </div>`).join("")}
+      </div>` : "";
+    return `
+      <div class="track-card track-card--${cat}">
+        <div class="track-main">
+          <div class="track-left">
+            <div class="track-order">${esc(row.merchant || "")} ${row.order_number ? `<span class="track-ordernum">#${esc(row.order_number)}</span>` : ""}</div>
+            <div class="track-item">${esc(row.item_description || "")}</div>
+            <div class="track-carrier">${track}</div>
+          </div>
+          <div class="track-right">
+            <span class="track-status track-status--${cat}">${esc(headline)}</span>
+            ${t && t.last_location ? `<span class="track-loc">${esc(t.last_location)}</span>` : ""}
+            ${t && t.estimated_delivery ? `<span class="track-eta">ETA ${esc(fmtDate(t.estimated_delivery))}</span>` : ""}
+          </div>
+        </div>
+        ${timeline}
+      </div>`;
+  }
+
+  function _toggleTrackingEvents(id) {
+    document.getElementById(`track-events-${id}`)?.classList.toggle("hidden");
+  }
+
+  async function checkTracking() {
+    const btn = document.getElementById("track-check-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Checking couriers…"; }
+    try {
+      const r = await api.post("/api/tracking/check", {});
+      const parts = [`${r.checked} checked`];
+      if (r.delivered.length) parts.push(`${r.delivered.length} delivered`);
+      if (r.errors.length) parts.push(`${r.errors.length} error${r.errors.length !== 1 ? "s" : ""}`);
+      toast(parts.join(" · "), r.errors.length ? "info" : "success");
+    } catch (e) { toast(_apiErr(e), "error"); }
+    if (btn) { btn.disabled = false; btn.textContent = "⟳ Check couriers"; }
+    loadTracking();
+  }
+
   // ── Onboarding wizard ──────────────────────────────────────────
   let _wizStep = 1;
 
@@ -3360,6 +3472,7 @@ const App = (() => {
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
     listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
+    loadTracking, setTrackingFilter, checkTracking, _toggleTrackingEvents,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
     _addSaleRow, _removeSaleRow, _saleRowChange, _saleTotalProfit,
   };
