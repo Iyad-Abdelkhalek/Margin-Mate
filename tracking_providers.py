@@ -184,12 +184,17 @@ class GoPeopleProvider(TrackingProvider):
 
     def _fetch(self, tracking_number):
         import json as _json
-        # PROVISIONAL: GoPeople's public tracking page is backed by a JSON API.
+        # BLOCKED (verified live 2026-07-11): GoPeople's public tracking form is
+        # reCAPTCHA-gated and api.gopeople.com.au returns 403 without a sender
+        # API key. Free scraping isn't viable — needs a GoPeople API key or an
+        # aggregator. Left here so the interface is complete; it will error
+        # (captured by track()) until wired to a real credential.
         url = f"https://api.gopeople.com.au/tracking/{tracking_number}"
         resp = _session_get("gopeople", url,
                             headers={"Referer": "https://www.gopeople.com.au/"})
         if resp.status_code != 200:
-            raise RuntimeError(f"GoPeople returned HTTP {resp.status_code}")
+            raise RuntimeError(f"GoPeople returned HTTP {resp.status_code} "
+                               "(reCAPTCHA/API-key gated — see provider note)")
         data = _json.loads(resp.text)
         return {
             "estimated_delivery": data.get("estimatedDeliveryDate"),
@@ -209,7 +214,12 @@ class CouriersPleaseProvider(TrackingProvider):
 
     def _fetch(self, tracking_number):
         import json as _json
-        # PROVISIONAL: CP's track page calls a consignment-details JSON endpoint.
+        # PARTIALLY BLOCKED (verified live 2026-07-11): CP's track page is a SPA
+        # (returns an HTML shell); the backing JSON endpoint wasn't found by URL
+        # probing and is likely protected. NOTE: when a CP parcel is booked
+        # through Shippit (as BIG W does), the full CP event history is available
+        # via ShippitProvider — prefer that. Direct CP needs deeper reversing or
+        # their API. Errors until then (captured by track()).
         url = ("https://www.couriersplease.com.au/api/tracking/"
                f"details?consignmentNumber={tracking_number}")
         resp = _session_get("cp", url,
@@ -234,26 +244,59 @@ class ShippitProvider(TrackingProvider):
     # Shippit slugs are lowercase alphanumeric — too generic to format-detect,
     # so this provider is reached via the carrier hint the BIG W parser records.
     _formats = ()
+    # Shippit status codes → our vocabulary (verified live 2026-07-11)
+    _STATUS_MAP = {
+        "completed": "delivered", "delivered": "delivered",
+        "with_driver": "out_for_delivery", "out_for_delivery": "out_for_delivery",
+        "in_transit": "in_transit",
+        "ready_for_pickup": "in_transit", "collected": "in_transit",
+        "despatch_in_progress": "created", "order_placed": "created", "booked": "created",
+        "cancelled": "exception", "lost": "exception", "damaged": "exception",
+    }
 
     def _fetch(self, tracking_number):
         import json as _json
-        # PROVISIONAL: Shippit exposes a public tracking JSON API by slug.
-        url = f"https://app.shippit.com/api/3/tracking/{tracking_number}"
-        resp = _session_get("shippit", url,
-                            headers={"Referer": "https://app.shippit.com/"})
+        import re
+        # Shippit's public tracking page is a Next.js app; the tracking data is
+        # embedded in __NEXT_DATA__ — no separate API call needed (verified live).
+        url = f"https://app.shippit.com/tracking/{tracking_number}"
+        resp = _session_get("shippit", url, headers={"Referer": "https://app.shippit.com/"})
         if resp.status_code != 200:
             raise RuntimeError(f"Shippit returned HTTP {resp.status_code}")
-        data = _json.loads(resp.text)
-        track = data.get("response", data)
+        m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', resp.text, re.S)
+        if not m:
+            raise RuntimeError("Shippit tracking payload not found on page")
+        data = _json.loads(m.group(1))
+        summary = data.get("props", {}).get("pageProps", {}).get("orderSummary", {})
+        order = summary.get("order", {}) or {}
+        parcels = (summary.get("tracking", {}) or {}).get("parcels") or []
+        raw_events = (parcels[0].get("events") if parcels else []) or []
         return {
-            "estimated_delivery": track.get("estimated_delivery_date"),
-            "events": [
-                {"date": t.get("date"),
-                 "description": t.get("status") or t.get("description", ""),
-                 "location": t.get("location")}
-                for t in (track.get("track") or track.get("events") or [])
-            ],
+            "order_state": order.get("state"),
+            "estimated_delivery": order.get("estimatedDeliveryDatetime") or order.get("expectedDeliveryDate"),
+            "raw_events": raw_events,     # newest-first from Shippit
         }
+
+    def _parse(self, tracking_number, raw):
+        raw_events = raw.get("raw_events") or []
+        # store oldest-first for the timeline
+        events = [
+            TrackingEvent(
+                date=e.get("datetime"),
+                description=e.get("description") or (e.get("status") or "").replace("_", " ").strip(),
+                location=e.get("location"),
+            )
+            for e in reversed(raw_events)
+        ]
+        newest_code = raw_events[0].get("status") if raw_events else None
+        status = self._STATUS_MAP.get(newest_code) or normalise_status(raw.get("order_state") or "")
+        last = events[-1] if events else None
+        return TrackingStatus(
+            carrier=self.carrier, tracking_number=tracking_number, status=status,
+            last_location=last.location if last else None,
+            estimated_delivery=raw.get("estimated_delivery"), events=events,
+            delivered=is_delivered(status),
+        )
 
 
 @register
@@ -267,9 +310,11 @@ class AusPostProvider(TrackingProvider):
 
     def _fetch(self, tracking_number):
         import json as _json
-        # PROVISIONAL + the hard one: AusPost's tracking page sits behind
-        # aggressive bot protection. curl_cffi Chrome impersonation is the first
-        # attempt; if this keeps 403-ing, swap to the Playwright browser.
+        # BLOCKED (verified live 2026-07-11): AusPost's endpoints sit behind
+        # aggressive bot protection — curl_cffi Chrome impersonation still 404/403s.
+        # Options: (a) the Playwright browser path (Chromium is installed), or
+        # (b) the official AusPost Tracking API if a MyPost Business account is
+        # available. Left here for interface completeness; errors until wired.
         url = f"https://digitalapi.auspost.com.au/shipmentController/track?id={tracking_number}"
         resp = _session_get("auspost", url,
                             headers={"Referer": "https://auspost.com.au/mypost/track/"})

@@ -58,22 +58,35 @@ def _prime():
     return sess
 
 
+def _name_from_slug(url: str):
+    """Kmart product URLs are /product/<slug>/<keycode>/ where the slug is the
+    hyphenated product name — e.g. .../pokemon-tcg-mega-evolution-chaos-rising-
+    booster-bundle/43756063/."""
+    m = re.search(r"/product/([^/]+)/", url or "")
+    if not m:
+        return None
+    words = m.group(1).replace("-", " ").strip()
+    return words.title() if words else None
+
+
 def _fetch_product_name(sku):
-    """PROVISIONAL — fetch a product's title by keycode from Kmart's GraphQL.
-    The exact query shape needs verification against a live keycode; isolated
-    here so the cache path is testable and a live tweak touches only this fn."""
+    """Fetch a product's name by keycode from Kmart's GraphQL gateway.
+
+    Verified against the live API (2026-07-11): the query is `getProductsDetails`
+    with input {product_ids, postcode}; the name is derived from data.url (the
+    product-page slug). IMPORTANT: the details endpoint returns an empty array
+    for out-of-stock / delisted products — which is the common reseller case
+    (sold-out pre-orders) — so this returns None for those, and the caller keeps
+    the truncated name from the email. The reliable full-name source for the
+    user's OWN sold-out orders is the Kmart account order page (kmart_tracker)."""
     import json as _json
     import urllib.parse
     global _session
 
-    query = ("query getProducts($input:ProductableQueryInput!){"
-             "getProducts(input:$input){products{keycode name}}}")
-    variables = {"input": {"country": "AU", "keycodes": [str(sku)]}}
-    qs = urllib.parse.urlencode({
-        "operationName": "getProducts",
-        "query": query,
-        "variables": _json.dumps(variables),
-    })
+    query = ("query getProductsDetails($input:ProductDetailsInput!){"
+             "getProductsDetails(input:$input){data{url}}}")
+    variables = {"input": {"product_ids": [str(sku)], "postcode": "3000"}}
+    qs = urllib.parse.urlencode({"query": query, "variables": _json.dumps(variables)})
     url = f"{_GRAPHQL}?{qs}"
     headers = {"Referer": "https://www.kmart.com.au/", "accept": "*/*"}
 
@@ -86,5 +99,7 @@ def _fetch_product_name(sku):
     if resp.status_code != 200:
         raise RuntimeError(f"Kmart returned HTTP {resp.status_code}")
     data = _json.loads(resp.text)
-    products = (data.get("data", {}).get("getProducts", {}) or {}).get("products") or []
-    return products[0].get("name") if products else None
+    rows = (data.get("data", {}) or {}).get("getProductsDetails") or []
+    if not rows:
+        return None                                 # out of stock / delisted — keep email name
+    return _name_from_slug((rows[0].get("data") or {}).get("url") or "")
