@@ -5,7 +5,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 
-from flask import Flask, jsonify, request, render_template
+from flask import Flask, jsonify, request, render_template, send_from_directory, Response
 from flask_cors import CORS
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -170,7 +170,8 @@ def reschedule_kmart_tracker(cfg):
 
 def run_courier_check():
     try:
-        result = courier_tracker.poll_open_trackings(database)
+        verify = load_config().get("tracking", {}).get("verify")
+        result = courier_tracker.poll_open_trackings(database, verify=verify)
         logging.getLogger("margin_mate").info("courier tracker run: %s", result)
     except Exception as e:
         logging.getLogger("margin_mate").error("courier tracker run failed: %s", e)
@@ -193,6 +194,17 @@ def reschedule_courier_tracker(cfg):
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/sw.js")
+def service_worker():
+    """Serve the service worker from the root so its scope covers the whole app
+    (a worker under /static/ could only control /static/)."""
+    resp = send_from_directory(app.static_folder + "/js", "sw.js",
+                               mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"      # always revalidate the worker itself
+    return resp
 
 
 # ── Orders API ────────────────────────────────────────────────────────────────
@@ -457,6 +469,89 @@ def api_fy_summary():
     year  = int(request.args.get("year",  now.year))
     month = int(request.args.get("month", now.month))
     return jsonify(database.get_fy_summary(year, month))
+
+
+# ── Tax reports API ──────────────────────────────────────────────────────────
+
+def _resolve_report_period(args):
+    """Return (start, end, label, gst_rate) from request args. Accepts either
+    ?fy=<start-year> (AU financial year) or ?start=&end= (custom range).
+    Defaults to the current financial year."""
+    gst_rate = float(args.get("gst_rate", 0.10))
+    start, end = args.get("start"), args.get("end")
+    if start and end:
+        return start, end, f"{start} to {end}", gst_rate
+    fy = int(args.get("fy", database.current_fy_start_year()))
+    s, e = database.fy_bounds(fy)
+    return s, e, f"FY{fy}/{str(fy + 1)[-2:]}", gst_rate
+
+
+@app.route("/api/reports/financial-years", methods=["GET"])
+def api_report_financial_years():
+    return jsonify(database.list_financial_years())
+
+
+@app.route("/api/reports/tax", methods=["GET"])
+def api_tax_report():
+    start, end, label, gst_rate = _resolve_report_period(request.args)
+    report = database.get_tax_report(start, end, gst_rate=gst_rate)
+    report["label"] = label
+    return jsonify(report)
+
+
+@app.route("/api/reports/tax.csv", methods=["GET"])
+def api_tax_report_csv():
+    import csv
+    import io
+    start, end, label, gst_rate = _resolve_report_period(request.args)
+    r = database.get_tax_report(start, end, gst_rate=gst_rate)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Margin Mate — Tax Report"])
+    w.writerow(["Period", label, f"{r['start']} to {r['end']}"])
+    w.writerow([])
+    w.writerow(["Profit & Loss", "Amount"])
+    w.writerow(["Revenue (sales)", r["revenue"]])
+    w.writerow(["Cost of goods sold", -r["cogs"]])
+    w.writerow(["Gross profit", r["gross_profit"]])
+    w.writerow(["Postage / shipping", -r["shipping_out"]])
+    w.writerow(["Expenses", -r["expenses_total"]])
+    w.writerow(["Net profit", r["net_profit"]])
+    w.writerow(["Units sold", r["units_sold"]])
+    w.writerow(["Sales count", r["sales_count"]])
+    w.writerow([])
+    w.writerow(["Expenses by category", "Amount"])
+    for cat in r["expenses_by_cat"]:
+        w.writerow([cat["category"], cat["total"]])
+    w.writerow([])
+    w.writerow(["Revenue by platform", "Amount"])
+    for p in r["revenue_by_platform"]:
+        w.writerow([p["platform"], p["total"]])
+    w.writerow([])
+    w.writerow([f"GST estimate ({int(r['gst']['rate'] * 100)}% inclusive — confirm with your accountant)", "Amount"])
+    w.writerow(["GST collected on sales", r["gst"]["gst_on_sales"]])
+    w.writerow(["GST credits (purchases & expenses)", r["gst"]["gst_credits"]])
+    w.writerow(["Net GST", r["gst"]["net_gst"]])
+
+    fname = "margin-mate-tax-" + label.replace("/", "-").replace(" ", "") + ".csv"
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+# ── Analytics API ────────────────────────────────────────────────────────────
+
+@app.route("/api/analytics/profit", methods=["GET"])
+def api_analytics_profit():
+    top_n = int(request.args.get("top_n", 5))
+    trend_months = int(request.args.get("trend_months", 6))
+    return jsonify(database.get_profit_analytics(top_n=top_n, trend_months=trend_months))
+
+
+@app.route("/api/analytics/inventory", methods=["GET"])
+def api_analytics_inventory():
+    aging_days = int(request.args.get("aging_days", 60))
+    low = int(request.args.get("low_stock_threshold", 3))
+    return jsonify(database.get_inventory_intelligence(aging_days=aging_days, low_stock_threshold=low))
 
 
 # ── Expenses API ─────────────────────────────────────────────────────────────
@@ -1250,7 +1345,8 @@ def api_tracking_timeline():
 def api_tracking_check():
     """Poll couriers for every open shipped order with a tracking number."""
     try:
-        return jsonify(courier_tracker.poll_open_trackings(database))
+        verify = load_config().get("tracking", {}).get("verify")
+        return jsonify(courier_tracker.poll_open_trackings(database, verify=verify))
     except Exception as e:
         return jsonify({"error": str(e)}), 502
 

@@ -54,7 +54,7 @@ def test_get_trackable_orders_excludes_terminal_and_untracked(db):
 
 def test_poll_marks_order_delivered_and_reports_change(db, monkeypatch):
     oid = _shipped_order(db, "T1", "GPM00000001", "GoPeople", "Target:1")
-    monkeypatch.setattr(tp, "track", lambda number, carrier_hint=None: tp.TrackingStatus(
+    monkeypatch.setattr(tp, "track", lambda number, carrier_hint=None, verify=None: tp.TrackingStatus(
         carrier="GoPeople", tracking_number=number, status="delivered", delivered=True,
         last_location="Springfield",
         events=[tp.TrackingEvent("2026-07-10", "Delivered", "Springfield")]))
@@ -72,7 +72,7 @@ def test_poll_in_transit_updates_snapshot_without_touching_order_status(db):
     import tracking_providers as _tp
     orig = _tp.track
     try:
-        _tp.track = lambda number, carrier_hint=None: _tp.TrackingStatus(
+        _tp.track = lambda number, carrier_hint=None, verify=None: _tp.TrackingStatus(
             carrier="GoPeople", tracking_number=number, status="in_transit",
             last_location="Sydney", events=[_tp.TrackingEvent("2026-07-08", "In transit", "Sydney")])
         report = ct.poll_open_trackings(db)
@@ -85,7 +85,7 @@ def test_poll_in_transit_updates_snapshot_without_touching_order_status(db):
 
 def test_poll_captures_provider_errors(db, monkeypatch):
     _shipped_order(db, "T1", "36UAR00000001", "Australia Post", "Target:1")
-    monkeypatch.setattr(tp, "track", lambda number, carrier_hint=None: tp.TrackingStatus(
+    monkeypatch.setattr(tp, "track", lambda number, carrier_hint=None, verify=None: tp.TrackingStatus(
         carrier="Australia Post", tracking_number=number, error="bot protection"))
     report = ct.poll_open_trackings(db)
     assert any("bot protection" in e["error"] for e in report["errors"])
@@ -101,7 +101,7 @@ def test_tracking_routes(db, tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "CONFIG_PATH", str(cfgfile))
     _shipped_order(db, "T1", "GPM00000001", "GoPeople", "Target:1")
     monkeypatch.setattr(ct, "poll_open_trackings",
-                        lambda database: {"checked": 1, "updated": [], "delivered": [
+                        lambda database, verify=None: {"checked": 1, "updated": [], "delivered": [
                             {"order_number": "T1"}], "errors": []})
     client = app_module.app.test_client()
     r = client.post("/api/tracking/check")

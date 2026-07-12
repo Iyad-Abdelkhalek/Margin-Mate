@@ -15,6 +15,11 @@
     "auto_check": false,
     "check_interval_hours": 6
   },
+  "tracking": {
+    "auto_check": true,
+    "check_interval_hours": 6,
+    "verify": ""
+  },
   "ebay": {
     "environment": "sandbox",
     "client_id": "",

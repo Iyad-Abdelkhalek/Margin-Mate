@@ -2,9 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Margin Mate</title>
+  <meta name="description" content="Know your real margins, stay tax-ready, and source smarter — the profit & inventory tracker for online resellers." />
   <link rel="icon" href="/static/logo.png" type="image/png" />
+  <!-- PWA -->
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <meta name="theme-color" content="#14301F" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Margin Mate" />
   <script>
     (function () {
       try {
@@ -19,6 +28,18 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
 <body>
+
+<!-- PWA install prompt (hidden until the browser fires beforeinstallprompt) -->
+<div class="pwa-install" id="pwa-install" hidden>
+  <img src="/static/logo.png" class="pwa-install-logo" alt="" />
+  <div class="pwa-install-text">
+    <strong>Install Margin Mate</strong>
+    <span>Add it to your device for a full-screen, offline-ready app.</span>
+  </div>
+  <button class="btn btn-primary" id="pwa-install-btn" onclick="App.installApp()">Install</button>
+  <button class="pwa-install-close" id="pwa-install-dismiss" aria-label="Dismiss" onclick="App.dismissInstall()">&times;</button>
+</div>
+
 <div class="app-shell">
 
   <!-- ── Left Navigation Sidebar ───────────────────────────────── -->
@@ -77,6 +98,16 @@
       <button class="nav-item" data-tab="summary" onclick="App.switchTab('summary')">
         <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><rect x="1" y="9" width="3" height="5" rx=".8" fill="currentColor" opacity=".4"/><rect x="6" y="5.5" width="3" height="8.5" rx=".8" fill="currentColor" opacity=".7"/><rect x="11" y="2" width="3" height="12" rx=".8" fill="currentColor"/></svg></span>
         <span class="nav-label">Summary</span>
+      </button>
+
+      <button class="nav-item" data-tab="reports" onclick="App.switchTab('reports')">
+        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><rect x="2.5" y="1" width="10" height="13" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5 4.5h5M5 7.5h5M5 10.5h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+        <span class="nav-label">Tax Reports</span>
+      </button>
+
+      <button class="nav-item" data-tab="analytics" onclick="App.switchTab('analytics')">
+        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M1.5 13.5V1.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M1.5 13.5h12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M4 10l3-3 2.5 2 3.5-4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="nav-label">Analytics</span>
       </button>
 
     </nav>
@@ -287,6 +318,27 @@
         </div>
       </div>
       <div id="summary-content"></div>
+    </div>
+
+    <!-- ── Tax Reports ──────────────────────────────────────────── -->
+    <div id="tab-reports" class="tab-pane">
+      <div class="page-head">
+        <h1 class="page-title">Tax Reports</h1>
+        <div class="page-head-right">
+          <select id="report-fy" class="report-fy-select" onchange="App.loadTaxReport()"></select>
+          <button class="btn btn-ghost btn-sm" onclick="App.printTaxReport()">Print</button>
+          <button class="btn btn-primary btn-sm" onclick="App.exportTaxCsv()">Export CSV</button>
+        </div>
+      </div>
+      <div id="reports-content"></div>
+    </div>
+
+    <!-- ── Analytics ────────────────────────────────────────────── -->
+    <div id="tab-analytics" class="tab-pane">
+      <div class="page-head">
+        <h1 class="page-title">Analytics</h1>
+      </div>
+      <div id="analytics-content"></div>
     </div>
 
     <!-- ── Settings ─────────────────────────────────────────────── -->

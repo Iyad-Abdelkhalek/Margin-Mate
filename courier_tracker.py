@@ -39,14 +39,17 @@ def _status_to_snapshot(status):
     }
 
 
-def poll_open_trackings(db):
+def poll_open_trackings(db, verify=None):
     """Poll every trackable order; store snapshots; advance delivered orders.
-    Returns {checked, updated, delivered, errors}."""
+    Returns {checked, updated, delivered, errors}. `verify` is the recipient
+    proof GoPeople Metro requires (delivery email or mobile last-4); it is safe
+    to leave None for the other carriers."""
     report = {"checked": 0, "updated": [], "delivered": [], "errors": []}
     for order in get_trackable_orders(db):
         number = order["tracking_number"]
         try:
-            status = tracking_providers.track(number, carrier_hint=order.get("carrier"))
+            status = tracking_providers.track(number, carrier_hint=order.get("carrier"),
+                                              verify=verify)
         except Exception as e:                     # track() shouldn't raise, but be safe
             report["errors"].append({"order_number": order["order_number"], "error": str(e)})
             continue

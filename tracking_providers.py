@@ -68,6 +68,14 @@ def is_delivered(status: str) -> bool:
     return status == "delivered"
 
 
+def _strip_html(s):
+    """Flatten a courier's HTML snippet — CP and GoPeople embed <div>/<a>/<img>
+    inside event text — into plain, single-spaced text."""
+    if not s:
+        return ""
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s)).strip()
+
+
 # ── Provider base + registry ──────────────────────────────────────────────────
 
 PROVIDERS = []
@@ -85,12 +93,12 @@ class TrackingProvider:
     def matches(self, tracking_number: str) -> bool:
         return any(p.match(tracking_number) for p in self._formats)
 
-    def fetch(self, tracking_number: str) -> TrackingStatus:
-        raw = self._fetch(tracking_number)
+    def fetch(self, tracking_number: str, verify: str = None) -> TrackingStatus:
+        raw = self._fetch(tracking_number, verify=verify)
         return self._parse(tracking_number, raw)
 
     # ---- overridden per provider ----
-    def _fetch(self, tracking_number: str):
+    def _fetch(self, tracking_number: str, verify: str = None):
         raise NotImplementedError
 
     def _parse(self, tracking_number: str, raw) -> TrackingStatus:
@@ -139,16 +147,18 @@ def detect_provider(tracking_number: str, carrier_hint: str = None):
     return None
 
 
-def track(tracking_number: str, carrier_hint: str = None) -> TrackingStatus:
+def track(tracking_number: str, carrier_hint: str = None, verify: str = None) -> TrackingStatus:
     """Detect the courier and fetch a normalised status. Never raises — a
-    failure comes back as a TrackingStatus with `.error` set."""
+    failure comes back as a TrackingStatus with `.error` set. `verify` is the
+    recipient proof some carriers require (GoPeople Metro: delivery email or the
+    mobile's last 4 digits)."""
     provider = detect_provider(tracking_number, carrier_hint)
     if provider is None:
         return TrackingStatus(carrier=carrier_hint or "Unknown",
                               tracking_number=tracking_number,
                               error="No tracking provider matches this number/carrier")
     try:
-        return provider.fetch(tracking_number)
+        return provider.fetch(tracking_number, verify=verify)
     except Exception as e:
         logger.warning("tracking fetch failed for %s (%s): %s",
                        tracking_number, provider.carrier, e)
@@ -179,32 +189,107 @@ def _session_get(host_key, url, headers=None, timeout=25):
 
 @register
 class GoPeopleProvider(TrackingProvider):
+    """GoPeople has two product lines with separate tracking endpoints (verified
+    live 2026-07-12 with real Target/Kmart parcels):
+      - Metro / on-demand (GPM…): POST /ppost/tracking.php — needs recipient
+        verification (the delivery email OR the mobile's last 4 digits) in the
+        `verify` field, exactly as the public tracking page asks.
+      - GoEXPRESS (GPS…): POST /ppost/tracking-express.php — no verification.
+    Both return JSON with `result.comments` (newest-first event list). No CAPTCHA,
+    no proxy — a plain curl_cffi Chrome-impersonation POST is enough."""
     carrier = "GoPeople"
-    _formats = (re.compile(r"^GPM[A-Z0-9]{5,}$"),)
+    _formats = (re.compile(r"^GPM[A-Z0-9]{5,}$"), re.compile(r"^GPS[A-Z0-9]{5,}$"))
+    _METRO = "https://www.gopeople.com.au/ppost/tracking.php"
+    _EXPRESS = "https://www.gopeople.com.au/ppost/tracking-express.php"
+    _CLASS_MAP = {
+        "complete": "delivered", "delivering": "out_for_delivery",
+        "pickingup": "in_transit", "intransit": "in_transit",
+        "booked": "created", "preparation": "created",
+    }
 
-    def _fetch(self, tracking_number):
+    def _post(self, url, payload):
+        """HTTP seam (mocked in tests) — returns the decoded JSON dict."""
         import json as _json
-        # BLOCKED (verified live 2026-07-11): GoPeople's public tracking form is
-        # reCAPTCHA-gated and api.gopeople.com.au returns 403 without a sender
-        # API key. Free scraping isn't viable — needs a GoPeople API key or an
-        # aggregator. Left here so the interface is complete; it will error
-        # (captured by track()) until wired to a real credential.
-        url = f"https://api.gopeople.com.au/tracking/{tracking_number}"
-        resp = _session_get("gopeople", url,
-                            headers={"Referer": "https://www.gopeople.com.au/"})
+        from curl_cffi import requests as creq
+        sess = _sessions.get("gopeople")
+        if sess is None:
+            sess = creq.Session(impersonate="chrome")
+            _sessions["gopeople"] = sess
+        resp = sess.post(url, json=payload, timeout=25, headers={
+            "Referer": "https://www.gopeople.com.au/tracking/",
+            "Origin": "https://www.gopeople.com.au",
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+        })
         if resp.status_code != 200:
-            raise RuntimeError(f"GoPeople returned HTTP {resp.status_code} "
-                               "(reCAPTCHA/API-key gated — see provider note)")
-        data = _json.loads(resp.text)
-        return {
-            "estimated_delivery": data.get("estimatedDeliveryDate"),
-            "events": [
-                {"date": h.get("time") or h.get("date"),
-                 "description": h.get("status") or h.get("description", ""),
-                 "location": h.get("location")}
-                for h in (data.get("history") or data.get("events") or [])
-            ],
-        }
+            raise RuntimeError(f"GoPeople returned HTTP {resp.status_code}")
+        return _json.loads(resp.text)
+
+    def _fetch(self, tracking_number, verify=None):
+        if tracking_number.upper().startswith("GPS"):
+            data = self._post(self._EXPRESS, {"code": tracking_number})
+            if data.get("errorCode"):
+                raise RuntimeError(f"GoPeople: {data.get('message') or data.get('errorCode')}")
+            return {"kind": "express", "result": data.get("result") or {}}
+        # Metro
+        payload = {"code": tracking_number, "timestamp": "", "v": 2, "theme": "",
+                   "mode": "", "lang": "en", "userId": "", "brandId": "",
+                   "verify": verify or "", "turnOffCommunication": False}
+        data = self._post(self._METRO, payload)
+        if data.get("errorCode") == 90012:          # this ref is actually a GoEXPRESS order
+            data = self._post(self._EXPRESS, {"code": tracking_number})
+            return {"kind": "express", "result": data.get("result") or {}}
+        if data.get("errorCode"):
+            raise RuntimeError(f"GoPeople: {data.get('message') or data.get('errorCode')}")
+        result = data.get("result") or {}
+        if not result.get("job"):
+            raise RuntimeError("GoPeople Metro needs recipient verification — set "
+                               "tracking.verify to the delivery email or the mobile's "
+                               "last 4 digits")
+        return {"kind": "metro", "result": result}
+
+    def _events_from_comments(self, comments):
+        events = []
+        for c in reversed(comments or []):          # API is newest-first → store oldest-first
+            desc = _strip_html(c.get("content") or c.get("title") or "")
+            if not desc:
+                continue
+            stamp = f"{c.get('date','')} {c.get('time','')}".strip()
+            events.append(TrackingEvent(date=stamp or None, description=desc))
+        return events
+
+    def _status_from_comments(self, comments):
+        for c in comments or []:                     # newest-first
+            cls = (c.get("className") or "").split()
+            if cls and cls[0] in self._CLASS_MAP:
+                return self._CLASS_MAP[cls[0]]
+        return None
+
+    def _parse(self, tracking_number, raw):
+        result = raw.get("result") or {}
+        comments = result.get("comments") or []
+        events = self._events_from_comments(comments)
+        if raw.get("kind") == "express":
+            order = result.get("order") or {}
+            status_text = order.get("statusText") or ""
+            delivered = "delivered" in status_text.lower() or str(order.get("status")) == "5"
+            eta = order.get("deliveryDate")
+            last_loc = order.get("deliveryAddress")
+        else:
+            sd = (result.get("job") or {}).get("statusDetails") or {}
+            status_text = sd.get("statusText") or ""
+            delivered = sd.get("status") == "complete" or "delivered" in status_text.lower()
+            eta = None
+            last_loc = None
+        if delivered:
+            status = "delivered"
+        else:
+            status = self._status_from_comments(comments) or normalise_status(_strip_html(status_text))
+        return TrackingStatus(
+            carrier=self.carrier, tracking_number=tracking_number, status=status,
+            last_location=last_loc, estimated_delivery=eta, events=events,
+            delivered=(status == "delivered"),
+        )
 
 
 @register
@@ -212,30 +297,64 @@ class CouriersPleaseProvider(TrackingProvider):
     carrier = "Couriers Please"
     _formats = (re.compile(r"^CP[A-Z0-9]{6,}$"), re.compile(r"^PP[A-Za-z0-9]{8,15}$"))
 
-    def _fetch(self, tracking_number):
+    _URL = "https://www.couriersplease.com.au/api/track/locate"
+
+    def _post(self, tracking_number):
+        """HTTP seam (mocked in tests) — returns the decoded JSON dict."""
         import json as _json
-        # PARTIALLY BLOCKED (verified live 2026-07-11): CP's track page is a SPA
-        # (returns an HTML shell); the backing JSON endpoint wasn't found by URL
-        # probing and is likely protected. NOTE: when a CP parcel is booked
-        # through Shippit (as BIG W does), the full CP event history is available
-        # via ShippitProvider — prefer that. Direct CP needs deeper reversing or
-        # their API. Errors until then (captured by track()).
-        url = ("https://www.couriersplease.com.au/api/tracking/"
-               f"details?consignmentNumber={tracking_number}")
-        resp = _session_get("cp", url,
-                            headers={"Referer": "https://www.couriersplease.com.au/"})
+        from curl_cffi import requests as creq
+        sess = _sessions.get("cp")
+        if sess is None:
+            sess = creq.Session(impersonate="chrome")
+            _sessions["cp"] = sess
+        resp = sess.post(self._URL, json={"trackingCode": tracking_number}, timeout=25,
+                         headers={"Referer": "https://www.couriersplease.com.au/tools-track",
+                                  "Origin": "https://www.couriersplease.com.au",
+                                  "Content-Type": "application/json"})
         if resp.status_code != 200:
             raise RuntimeError(f"Couriers Please returned HTTP {resp.status_code}")
-        data = _json.loads(resp.text)
-        return {
-            "estimated_delivery": data.get("estimatedDeliveryDate"),
-            "events": [
-                {"date": s.get("eventDateTime") or s.get("date"),
-                 "description": s.get("status") or s.get("description", ""),
-                 "location": s.get("location") or s.get("depot")}
-                for s in (data.get("statusHistory") or data.get("events") or [])
-            ],
-        }
+        return _json.loads(resp.text)
+
+    def _fetch(self, tracking_number, verify=None):
+        # Verified live 2026-07-12: POST /api/track/locate {"trackingCode": …}
+        # returns SUCCESS JSON with consignmentInfo (labelled fields) and
+        # trakingInfo[].tracker.track (depot-by-depot scans). No auth/CAPTCHA.
+        data = self._post(tracking_number)
+        if (data.get("msg") or "").upper() != "SUCCESS":
+            raise RuntimeError(f"Couriers Please: {data.get('msg') or 'no data'}")
+        return (data.get("data") or {}).get("root") or [{}]
+
+    def _parse(self, tracking_number, raw):
+        root = raw[0] if isinstance(raw, list) else raw
+        info = {x.get("time"): x.get("action") for x in (root.get("consignmentInfo") or [])}
+        overall = (root.get("statusInfo") or {}).get("status") or info.get("Status") or ""
+        try:
+            track = root["trakingInfo"][0]["tracker"]["track"]
+        except (KeyError, IndexError, TypeError):
+            track = []
+        events = []
+        for t in track:
+            if not (t.get("nodeType") or t.get("contractor")):
+                continue
+            desc = _strip_html(t.get("action") or "")
+            if not desc:
+                continue
+            loc = t.get("contractor") or ""
+            if t.get("stateName"):
+                loc = f"{loc} {t['stateName']}".strip()
+            events.append(TrackingEvent(
+                date=f"{t.get('date','')} {t.get('time','')}".strip() or None,
+                description=desc, location=loc or None))
+        delivered = overall.lower().startswith("delivered")
+        status = "delivered" if delivered else normalise_status(
+            _strip_html(overall) or (events[-1].description if events else ""))
+        last = events[-1] if events else None
+        return TrackingStatus(
+            carrier=self.carrier, tracking_number=tracking_number, status=status,
+            last_location=last.location if last else None,
+            estimated_delivery=info.get("Delivery ETA"),
+            events=events, delivered=(status == "delivered"),
+        )
 
 
 @register
@@ -254,7 +373,7 @@ class ShippitProvider(TrackingProvider):
         "cancelled": "exception", "lost": "exception", "damaged": "exception",
     }
 
-    def _fetch(self, tracking_number):
+    def _fetch(self, tracking_number, verify=None):
         import json as _json
         import re
         # Shippit's public tracking page is a Next.js app; the tracking data is
@@ -308,7 +427,7 @@ class AusPostProvider(TrackingProvider):
         re.compile(r"^\d{2}[A-Z]{2,4}\d{7,10}$"),   # e.g. 36UAR00000001
     )
 
-    def _fetch(self, tracking_number):
+    def _fetch(self, tracking_number, verify=None):
         import json as _json
         # BLOCKED (verified live 2026-07-11): AusPost's endpoints sit behind
         # aggressive bot protection — curl_cffi Chrome impersonation still 404/403s.

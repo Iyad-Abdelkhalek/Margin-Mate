@@ -1,0 +1,291 @@
+{
+  "message": "success",
+  "errorCode": 0,
+  "result": {
+    "dynamicMap": true,
+    "job": {
+      "id": "20000000",
+      "title": "",
+      "runner": {
+        "guid": "00000000-0000-0000-0000-000000000002",
+        "name": "Test Driver",
+        "mobile": "",
+        "rate": "",
+        "avatar": "",
+        "title": ""
+      },
+      "sender": {
+        "id": "85870",
+        "name": "Target",
+        "avatar": "",
+        "logo": "",
+        "brandId": "270"
+      },
+      "status": "4",
+      "statusDetails": {
+        "isActive": false,
+        "status": "complete",
+        "statusText": "<span class=\"delivered\">Delivered</span>",
+        "statusTitle": "Delivered at:<br/>04/07/2026 <b>01:17 PM</b>",
+        "statusMessage": "If there are any issues with the parcels you have received, please contact Target.<br/>If you have any feedback or questions regarding the delivery service provided, please let GoPeople know!",
+        "notDeliveredLabel": "",
+        "redirect": false
+      },
+      "code": "TESTG2",
+      "number": "#20000000001-0007",
+      "internalRef": "00000000000000000001",
+      "description": "",
+      "ownDriver": false,
+      "changeAddressText": "",
+      "atl": true,
+      "atlText": "Driver will find a safe place to leave if no one is at the location to accept the delivery.",
+      "showPod": true,
+      "showComment": false,
+      "showFeedback": true,
+      "showLike": true,
+      "showAd": true,
+      "runnerLabel": "<span>Runner:</span><span>Test Driver</span><span class=\"label label-success title\"></span>",
+      "likeLink": "https://g.page/r/CWco-9EpBnzREB0/review",
+      "warning": "",
+      "customText": "",
+      "redirectUrl": "",
+      "redirectName": "",
+      "hideLiveChat": false,
+      "isCarBrokenDown": false,
+      "childJob": null,
+      "allowRedirectToCP": false,
+      "cpRedirectAddress": "Testville Pharmacy  Lotto\r\n 1 Example Road Testville VIC 3000",
+      "carType": "parcel",
+      "showEta": false
+    },
+    "routes": {
+      "pickUp": {
+        "lat": "0.0",
+        "lng": "0.0",
+        "address": "2-30 Saintly Drive Truganina VIC 3029"
+      },
+      "dropOff": {
+        "lat": "0.0",
+        "lng": "0.0",
+        "address": "1 Example Street Testville VIC 3000",
+        "formattedAddress": "1 Example Street<br/>Testville VIC 3000"
+      },
+      "accurateEta": "",
+      "allowLiveTracking": true,
+      "priorDeliveries": 0,
+      "googleResponse": [],
+      "actualDropOffLocation": {
+        "lat": "0.0",
+        "lng": "0.0",
+        "content": "Your parcel dropped-off location<br/><br/> Note: The GPS location could be different from the real drop-off location due to mobile device accuracy"
+      },
+      "wayPoints": [],
+      "stopsFiltered": []
+    },
+    "routeUpdated": true,
+    "timestamp": "",
+    "tillNow": 0,
+    "comments": [
+      {
+        "id": 0,
+        "type": 4,
+        "timestampDateCreated": 1783784208,
+        "formattedDateCreated": "01:17 PM 04/07",
+        "date": "04/07",
+        "time": "01:17 PM",
+        "title": "POD (Click to view)",
+        "content": "Leave at door",
+        "user": {
+          "id": 0,
+          "firstName": "",
+          "lastName": "",
+          "displayName": "",
+          "avatar": "",
+          "role": "system"
+        },
+        "media": {
+          "thumbnail": "https://s3.ap-southeast-2.amazonaws.com/img.gopeople.com.au/uploads/00000000000000000000000000000000/thumb_sign-00000000000000-00000.jpg?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAXXXXXXXXXXXXXXXX%2F20260711%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Date=20260711T150929Z&X-Amz-SignedHeaders=host&X-Amz-Expires=21600&X-Amz-Signature=REDACTED",
+          "image": "https://s3.ap-southeast-2.amazonaws.com/img.gopeople.com.au/uploads/00000000000000000000000000000000/sign-00000000000000-00000.jpg?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAXXXXXXXXXXXXXXXX%2F20260711%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Date=20260711T150929Z&X-Amz-SignedHeaders=host&X-Amz-Expires=21600&X-Amz-Signature=REDACTED"
+        },
+        "className": "pod",
+        "mediaList": [
+          {
+            "id": "35707939",
+            "thumbnail": "https://s3.ap-southeast-2.amazonaws.com/img.gopeople.com.au/uploads/00000000000000000000000000000000/thumb_sign-00000000000000-00000.jpg?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAXXXXXXXXXXXXXXXX%2F20260711%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Date=20260711T150929Z&X-Amz-SignedHeaders=host&X-Amz-Expires=21600&X-Amz-Signature=REDACTED",
+            "image": "https://s3.ap-southeast-2.amazonaws.com/img.gopeople.com.au/uploads/00000000000000000000000000000000/sign-00000000000000-00000.jpg?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAXXXXXXXXXXXXXXXX%2F20260711%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Date=20260711T150929Z&X-Amz-SignedHeaders=host&X-Amz-Expires=21600&X-Amz-Signature=REDACTED"
+          },
+          {
+            "id": "35707940",
+            "thumbnail": "https://s3.ap-southeast-2.amazonaws.com/img.gopeople.com.au/uploads/00000000000000000000000000000000/thumb_sign-00000000000000-00000.jpg?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAXXXXXXXXXXXXXXXX%2F20260711%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Date=20260711T150929Z&X-Amz-SignedHeaders=host&X-Amz-Expires=21600&X-Amz-Signature=REDACTED",
+            "image": "https://s3.ap-southeast-2.amazonaws.com/img.gopeople.com.au/uploads/00000000000000000000000000000000/sign-00000000000000-00000.jpg?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAXXXXXXXXXXXXXXXX%2F20260711%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Date=20260711T150929Z&X-Amz-SignedHeaders=host&X-Amz-Expires=21600&X-Amz-Signature=REDACTED"
+          },
+          {
+            "id": "35707941",
+            "thumbnail": "https://s3.ap-southeast-2.amazonaws.com/img.gopeople.com.au/uploads/00000000000000000000000000000000/thumb_sign-00000000000000-00000.jpg?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAXXXXXXXXXXXXXXXX%2F20260711%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Date=20260711T150929Z&X-Amz-SignedHeaders=host&X-Amz-Expires=21600&X-Amz-Signature=REDACTED",
+            "image": "https://s3.ap-southeast-2.amazonaws.com/img.gopeople.com.au/uploads/00000000000000000000000000000000/sign-00000000000000-00000.jpg?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAXXXXXXXXXXXXXXXX%2F20260711%2Fap-southeast-2%2Fs3%2Faws4_request&X-Amz-Date=20260711T150929Z&X-Amz-SignedHeaders=host&X-Amz-Expires=21600&X-Amz-Signature=REDACTED"
+          }
+        ]
+      },
+      {
+        "id": 67432075,
+        "type": 2,
+        "timestampDateCreated": 1783135069,
+        "formattedDateCreated": "01:17 PM 04/07",
+        "date": "04/07",
+        "time": "01:17 PM",
+        "title": "",
+        "content": "Test Driver has completed the delivery and took photos as proof.",
+        "user": {
+          "id": 0,
+          "firstName": "",
+          "lastName": "",
+          "displayName": "",
+          "avatar": "",
+          "role": "system"
+        },
+        "media": {
+          "thumbnail": "",
+          "image": ""
+        },
+        "className": ""
+      },
+      {
+        "id": 67432074,
+        "type": 2,
+        "timestampDateCreated": 1783135069,
+        "formattedDateCreated": "01:17 PM 04/07",
+        "date": "04/07",
+        "time": "01:17 PM",
+        "title": "",
+        "content": "20000000001-0007-1 has been dropped off. (by scanning)",
+        "user": {
+          "id": 0,
+          "firstName": "",
+          "lastName": "",
+          "displayName": "",
+          "avatar": "",
+          "role": "system"
+        },
+        "media": {
+          "thumbnail": "",
+          "image": ""
+        },
+        "className": ""
+      },
+      {
+        "id": 67426123,
+        "type": 1,
+        "timestampDateCreated": 1783133238,
+        "formattedDateCreated": "12:47 PM 04/07",
+        "date": "04/07",
+        "time": "12:47 PM",
+        "title": "",
+        "content": "Someone will be there to accept the delivery.",
+        "user": {
+          "id": "7",
+          "displayName": "Recipient",
+          "avatar": "",
+          "role": ""
+        },
+        "media": {
+          "thumbnail": "",
+          "image": ""
+        },
+        "className": "dialog"
+      },
+      {
+        "id": 67384632,
+        "type": 2,
+        "timestampDateCreated": 1783122328,
+        "formattedDateCreated": "09:45 AM 04/07",
+        "date": "04/07",
+        "time": "09:45 AM",
+        "title": "Delivering",
+        "content": "Test Driver has started delivering.",
+        "user": {
+          "id": 0,
+          "firstName": "",
+          "lastName": "",
+          "displayName": "",
+          "avatar": "",
+          "role": "system"
+        },
+        "media": {
+          "thumbnail": "",
+          "image": ""
+        },
+        "className": "delivering"
+      },
+      {
+        "id": 67384631,
+        "type": 2,
+        "timestampDateCreated": 1783122328,
+        "formattedDateCreated": "09:45 AM 04/07",
+        "date": "04/07",
+        "time": "09:45 AM",
+        "title": "",
+        "content": "20000000001-0007-1 has been picked up. (by scanning)",
+        "user": {
+          "id": 0,
+          "firstName": "",
+          "lastName": "",
+          "displayName": "",
+          "avatar": "",
+          "role": "system"
+        },
+        "media": {
+          "thumbnail": "",
+          "image": ""
+        },
+        "className": ""
+      }
+    ],
+    "survey": null,
+    "trackingGuide": {
+      "title": "Most common problems:",
+      "questionList": [
+        {
+          "type": "not_received_parcel",
+          "content": "Says delivered, but it's not here",
+          "reply": "<h4>Says delivered, but it's not here</h4>\n                                <p>Please verify the address provided is correct, double-check the proof of delivery, and look around nearby areas. Sometimes, drivers move items to a safer spot after taking the delivery photo.</p>\n                                <p>We also recommend checking with neighbors, the apartment manager, or anyone who might have accepted the package on your behalf. Most customers locate their package within a few hours.</p>\n                                <p>If you still can’t find it, please reach out to us for further assistance.</p>"
+        },
+        {
+          "type": "not_my_parcel",
+          "content": "I got an item addressed to someone else.",
+          "childGuide": {
+            "title": "Select issue with received items",
+            "questionList": [
+              {
+                "type": "not_my_parcel_wrong_items",
+                "content": "Correct label, wrong items.",
+                "reply": "<h4>Correct label, wrong items.</h4>\n                                <p>The driver delivered the correct item as assigned to them. Please contact the Target to resolve this issue.</p>"
+              },
+              {
+                "type": "not_my_parcel_wrong_label",
+                "content": "Wrong label. It’s for someone else.",
+                "reply": "<h4>Wrong label. It's for someone else.</h4>\n                                <p>Please click I need more help below for further assistance.</p>"
+              }
+            ]
+          }
+        },
+        {
+          "type": "parcel_damaged",
+          "content": "Damaged or defective item",
+          "reply": "<h4>Damaged or defective item</h4>\n                                <p>We're sorry to hear about the issue.</p>\n                                 <p>If your item is damaged, defective, or not functioning properly, please contact the Target and follow their terms and conditions for assistance.</p>"
+        },
+        {
+          "type": "report_driver",
+          "content": "Report the driver's behavior",
+          "reply": "<h4>Report the driver's behavior</h4>\n                                <p>We apologize for your experience.</p>\n                                 <p>Please click the 'I need more help' button below to share additional details about the driver’s behavior.</p>\n                                  <p>Your message will remain private and will help us improve our service. Thank you for helping us make things better.</p>"
+        }
+      ]
+    },
+    "pushServer": {
+      "address": "wss://ws2.gopeople.com.au:7788",
+      "groupId": "o8PqSwpJFgLN",
+      "userId": "00000000-0000-0000-0000-000000000001",
+      "token": "0000000000000000000000000000000000000000",
+      "name": "TESTG2"
+    }
+  }
+}

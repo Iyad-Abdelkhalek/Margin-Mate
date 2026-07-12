@@ -1516,6 +1516,279 @@ def get_fy_summary(year: int, month: int):
     }
 
 
+# ── Tax-time reporting (P&L + GST/BAS estimate, accountant-ready) ──────────────
+
+def fy_bounds(fy_start_year: int):
+    """(start, end) ISO dates for the Australian financial year (1 Jul – 30 Jun)
+    beginning in `fy_start_year`."""
+    return f"{fy_start_year:04d}-07-01", f"{fy_start_year + 1:04d}-06-30"
+
+
+def current_fy_start_year(today: str = None):
+    d = date.fromisoformat(today) if today else datetime.now(timezone.utc).date()
+    return d.year if d.month >= 7 else d.year - 1
+
+
+def list_financial_years():
+    """Financial years (AU, Jul–Jun) that have any sales or expenses, newest first —
+    for the report's year picker. Always includes the current FY."""
+    conn = get_conn()
+    c = conn.cursor()
+    dates = []
+    for row in c.execute("SELECT sale_date d FROM sales WHERE sale_date IS NOT NULL "
+                         "UNION ALL SELECT expense_date d FROM expenses WHERE expense_date IS NOT NULL"):
+        d = (row["d"] or "")[:10]
+        if len(d) == 10:
+            dates.append(d)
+    conn.close()
+    years = set()
+    for d in dates:
+        try:
+            years.add(current_fy_start_year(d))
+        except ValueError:
+            continue
+    years.add(current_fy_start_year())
+    out = sorted(years, reverse=True)
+    return [{"fy_start_year": y, "label": f"FY{y}/{str(y + 1)[-2:]}"} for y in out]
+
+
+def get_tax_report(start_date: str, end_date: str, gst_rate: float = 0.10):
+    """P&L statement + GST/BAS-style estimate for a date range (accrual basis —
+    based on sales and expenses dated within the period).
+
+    COGS is the cost of goods actually SOLD in the period (the app's per-sale
+    cost basis), which is the correct P&L figure. The GST block is an ESTIMATE
+    that assumes GST-registered and GST-inclusive amounts — a starting point for
+    the user's accountant, not lodged advice."""
+    conn = get_conn()
+    c = conn.cursor()
+
+    revenue, cogs, shipping_out, sales_count, units_sold = c.execute("""
+        SELECT COALESCE(SUM(sale_price * quantity_sold), 0),
+               COALESCE(SUM(cost_price  * quantity_sold), 0),
+               COALESCE(SUM(shipping_cost), 0),
+               COUNT(*),
+               COALESCE(SUM(quantity_sold), 0)
+        FROM sales
+        WHERE status = 'completed' AND sale_date BETWEEN ? AND ?
+    """, (start_date, end_date)).fetchone()
+
+    revenue_by_platform = [
+        {"platform": r["platform"] or "Other", "total": round(r["total"], 2)}
+        for r in c.execute("""
+            SELECT COALESCE(NULLIF(platform, ''), 'Other') platform,
+                   COALESCE(SUM(sale_price * quantity_sold), 0) total
+            FROM sales WHERE status = 'completed' AND sale_date BETWEEN ? AND ?
+            GROUP BY platform ORDER BY total DESC
+        """, (start_date, end_date)).fetchall()
+    ]
+
+    expenses_total = c.execute("""
+        SELECT COALESCE(SUM(amount), 0) FROM expenses
+        WHERE expense_date BETWEEN ? AND ?
+    """, (start_date, end_date)).fetchone()[0]
+
+    expenses_by_cat = [
+        {"category": r["category"] or "Uncategorised", "total": round(r["total"], 2)}
+        for r in c.execute("""
+            SELECT COALESCE(NULLIF(category, ''), 'Uncategorised') category,
+                   COALESCE(SUM(amount), 0) total
+            FROM expenses WHERE expense_date BETWEEN ? AND ?
+            GROUP BY category ORDER BY total DESC
+        """, (start_date, end_date)).fetchall()
+    ]
+    conn.close()
+
+    gross_profit = revenue - cogs
+    total_deductions = shipping_out + expenses_total
+    net_profit = gross_profit - total_deductions
+
+    # GST/BAS estimate (10% inclusive): GST collected on sales vs credits on the
+    # GST-inclusive cost of goods sold + postage + expenses.
+    frac = gst_rate / (1 + gst_rate) if gst_rate else 0
+    gst_on_sales = revenue * frac
+    gst_credits = (cogs + shipping_out + expenses_total) * frac
+    net_gst = gst_on_sales - gst_credits
+
+    return {
+        "start": start_date, "end": end_date,
+        "revenue": round(revenue, 2),
+        "cogs": round(cogs, 2),
+        "gross_profit": round(gross_profit, 2),
+        "shipping_out": round(shipping_out, 2),
+        "expenses_total": round(expenses_total, 2),
+        "expenses_by_cat": expenses_by_cat,
+        "total_deductions": round(total_deductions, 2),
+        "net_profit": round(net_profit, 2),
+        "sales_count": sales_count,
+        "units_sold": units_sold,
+        "revenue_by_platform": revenue_by_platform,
+        "gst": {
+            "rate": gst_rate,
+            "gst_on_sales": round(gst_on_sales, 2),
+            "gst_credits": round(gst_credits, 2),
+            "net_gst": round(net_gst, 2),
+        },
+    }
+
+
+# ── Profit analytics ──────────────────────────────────────────────────────────
+
+def get_profit_analytics(top_n=5, trend_months=6, today=None):
+    """Which SKUs make (or lose) money, plus efficiency metrics and a monthly
+    profit trend. All-time, based on completed sales; profit is net of the item's
+    cost and the postage recorded on the sale."""
+    if today is None:
+        today = datetime.now(timezone.utc).date().isoformat()
+    today_d = date.fromisoformat(today)
+    conn = get_conn()
+    c = conn.cursor()
+
+    rows = c.execute("""
+        SELECT COALESCE(NULLIF(product_name, ''), '(unnamed)') name,
+               SUM(quantity_sold) units,
+               SUM(sale_price  * quantity_sold) revenue,
+               SUM(cost_price  * quantity_sold) cogs,
+               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0)) profit
+        FROM sales WHERE status = 'completed'
+        GROUP BY name
+    """).fetchall()
+
+    def _prod(r):
+        rev, cogs, profit = r["revenue"] or 0, r["cogs"] or 0, r["profit"] or 0
+        return {
+            "name": r["name"], "units": r["units"] or 0,
+            "revenue": round(rev, 2), "profit": round(profit, 2),
+            "roi_pct": round(profit / cogs * 100, 1) if cogs else None,
+            "margin_pct": round(profit / rev * 100, 1) if rev else None,
+        }
+    products = [_prod(r) for r in rows]
+    products.sort(key=lambda p: p["profit"], reverse=True)
+    best = products[:top_n]
+    worst = [p for p in reversed(products) if p["profit"] < 0][:top_n]
+
+    # overall efficiency
+    tot_rev = sum(p["revenue"] for p in products)
+    tot_profit = sum(p["profit"] for p in products)
+    tot_units = sum(p["units"] for p in products)
+    tot_cogs = sum((r["cogs"] or 0) for r in rows)
+    on_hand = c.execute("SELECT COALESCE(SUM(quantity), 0) FROM inventory WHERE quantity > 0").fetchone()[0]
+    sell_through = (tot_units / (tot_units + on_hand) * 100) if (tot_units + on_hand) else 0
+
+    dts = c.execute("""
+        SELECT AVG(julianday(s.sale_date) - julianday(i.created_at))
+        FROM sales s JOIN inventory i ON s.inventory_id = i.id
+        WHERE s.status = 'completed' AND s.sale_date IS NOT NULL AND i.created_at IS NOT NULL
+          AND julianday(s.sale_date) >= julianday(i.created_at)
+    """).fetchone()[0]
+
+    # continuous monthly trend (fill gaps with 0 for a clean chart)
+    raw = {r["m"]: r for r in c.execute("""
+        SELECT strftime('%Y-%m', sale_date) m,
+               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0)) profit,
+               SUM(sale_price * quantity_sold) revenue
+        FROM sales WHERE status = 'completed' AND sale_date IS NOT NULL
+        GROUP BY m
+    """).fetchall()}
+    trend = []
+    y, m = today_d.year, today_d.month
+    months = []
+    for _ in range(trend_months):
+        months.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            m = 12; y -= 1
+    for key in reversed(months):
+        r = raw.get(key)
+        trend.append({"month": key,
+                      "profit": round(r["profit"], 2) if r else 0.0,
+                      "revenue": round(r["revenue"], 2) if r else 0.0})
+    conn.close()
+
+    return {
+        "totals": {
+            "revenue": round(tot_rev, 2), "profit": round(tot_profit, 2),
+            "units_sold": tot_units,
+            "roi_pct": round(tot_profit / tot_cogs * 100, 1) if tot_cogs else None,
+            "margin_pct": round(tot_profit / tot_rev * 100, 1) if tot_rev else None,
+            "sell_through_pct": round(sell_through, 1),
+            "avg_days_to_sell": round(dts, 1) if dts is not None else None,
+        },
+        "best": best,
+        "worst": worst,
+        "trend": trend,
+    }
+
+
+# ── Inventory intelligence ────────────────────────────────────────────────────
+
+def get_inventory_intelligence(aging_days=60, low_stock_threshold=3, today=None):
+    """Capital tied up in stock, what's running low, and what's gone stale —
+    valuation at cost, low-stock alerts, and an aging / dead-stock report."""
+    if today is None:
+        today = datetime.now(timezone.utc).date().isoformat()
+    today_d = date.fromisoformat(today)
+    conn = get_conn()
+    c = conn.cursor()
+
+    units, cost_value, retail_value = c.execute("""
+        SELECT COALESCE(SUM(quantity), 0),
+               COALESCE(SUM(quantity * cost_price), 0),
+               COALESCE(SUM(quantity * COALESCE(sale_price, 0)), 0)
+        FROM inventory WHERE quantity > 0
+    """).fetchone()
+
+    low_stock = [
+        {"id": r["id"], "name": r["product_name"], "sku": r["sku"], "quantity": r["quantity"]}
+        for r in c.execute("""
+            SELECT id, product_name, sku, quantity FROM inventory
+            WHERE quantity > 0 AND quantity <= ? ORDER BY quantity, product_name
+        """, (low_stock_threshold,)).fetchall()
+    ]
+
+    items = c.execute("""
+        SELECT id, product_name, sku, quantity, cost_price, created_at, category, retailer
+        FROM inventory WHERE quantity > 0
+    """).fetchall()
+
+    buckets = {"0-30": 0.0, "31-60": 0.0, "61-90": 0.0, "90+": 0.0}
+    aging = []
+    for r in items:
+        val = (r["quantity"] or 0) * (r["cost_price"] or 0)
+        days = None
+        if r["created_at"]:
+            try:
+                days = (today_d - date.fromisoformat(r["created_at"][:10])).days
+            except ValueError:
+                days = None
+        d = days if days is not None else 0
+        b = "0-30" if d <= 30 else "31-60" if d <= 60 else "61-90" if d <= 90 else "90+"
+        buckets[b] += val
+        if days is not None and days >= aging_days:
+            aging.append({
+                "id": r["id"], "name": r["product_name"], "sku": r["sku"],
+                "quantity": r["quantity"], "days_in_stock": days,
+                "cost_value": round(val, 2),
+            })
+    aging.sort(key=lambda x: x["days_in_stock"], reverse=True)
+    conn.close()
+
+    return {
+        "valuation": {
+            "units": units,
+            "cost_value": round(cost_value, 2),
+            "retail_value": round(retail_value, 2),
+            "potential_profit": round(retail_value - cost_value, 2),
+        },
+        "low_stock": low_stock,
+        "low_stock_threshold": low_stock_threshold,
+        "aging_days": aging_days,
+        "dead_stock": aging,
+        "dead_stock_value": round(sum(x["cost_value"] for x in aging), 2),
+        "age_buckets": [{"bucket": k, "value": round(v, 2)} for k, v in buckets.items()],
+    }
+
+
 # ── Dashboard ─────────────────────────────────────────────────────────────────
 
 def get_dashboard(today=None, low_stock_threshold=3):

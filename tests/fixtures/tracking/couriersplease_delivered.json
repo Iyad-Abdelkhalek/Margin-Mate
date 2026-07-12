@@ -1,0 +1,114 @@
+{
+  "responseCode": "200",
+  "msg": "SUCCESS",
+  "data": {
+    "root": [
+      {
+        "consignmentInfo": [
+          {
+            "date": null,
+            "time": "Consignment #",
+            "action": "CPCAH0Z00000001"
+          },
+          {
+            "date": null,
+            "time": "Delivery ETA",
+            "action": "30 Jan 2026"
+          },
+          {
+            "date": null,
+            "time": "Dead Weight",
+            "action": "Declared 1 kg"
+          },
+          {
+            "date": null,
+            "time": "Volume",
+            "action": "Declared 0.064 m3 / 16 kg"
+          },
+          {
+            "date": null,
+            "time": "References",
+            "action": "Order 599921265"
+          },
+          {
+            "date": null,
+            "time": "Status",
+            "action": "delivered1 of 1"
+          },
+          {
+            "date": null,
+            "time": "Delivered at",
+            "action": "29 Jan 2026 23:42:00 by driver 000"
+          },
+          {
+            "date": null,
+            "time": "POD",
+            "action": "ATL"
+          },
+          {
+            "date": null,
+            "time": "Items/Coupons",
+            "action": "00000000000000000002"
+          }
+        ],
+        "trakingInfo": [
+          {
+            "tracker": {
+              "track": [
+                {
+                  "date": "00000000000000000002",
+                  "time": "SSCC TRACKER",
+                  "action": null,
+                  "nodeType": null,
+                  "contractor": null,
+                  "stateName": null,
+                  "datetime": null
+                },
+                {
+                  "date": "29 Jan 2026",
+                  "time": "10:31 am",
+                  "action": "<div class=\"cv-link ShipmentTimeToolTips\" data-bs-toggle=\"tooltip\" data-bs-placement=\"right\" title=\"Only information has been received. Parcel is yet to be collected, or received by CouriersPlease\">Shipping information received<img id=\"pickImpIcon2\" class=\"importantIcon\" src=\"/media/Important_Icon_9494999b39.png\" alt=\"Important\" style=\"width:26px; height: 26px; display: inline-block;\"></div>",
+                  "nodeType": "manifest",
+                  "contractor": "9407(sydney)",
+                  "stateName": "NSW",
+                  "datetime": "10.31am Thu"
+                },
+                {
+                  "date": "29 Jan 2026",
+                  "time": "6:44 pm",
+                  "action": "Processed in depot",
+                  "nodeType": "reweigh",
+                  "contractor": "9416(sydney)",
+                  "stateName": "NSW",
+                  "datetime": "6.44pm Thu"
+                },
+                {
+                  "date": "30 Jan 2026",
+                  "time": "8:21 am",
+                  "action": "Onboard for delivery",
+                  "nodeType": "accept",
+                  "contractor": "0311(melbourne)",
+                  "stateName": "VIC",
+                  "datetime": "8.21am Fri"
+                },
+                {
+                  "date": "30 Jan 2026",
+                  "time": "10:42 am",
+                  "action": "Delivered - Left In a safe place",
+                  "nodeType": "deliver",
+                  "contractor": "0311(melbourne)",
+                  "stateName": "VIC",
+                  "datetime": "10.42am Fri"
+                }
+              ]
+            }
+          }
+        ],
+        "statusInfo": {
+          "status": "Delivered",
+          "type": "consignment"
+        }
+      }
+    ]
+  }
+}

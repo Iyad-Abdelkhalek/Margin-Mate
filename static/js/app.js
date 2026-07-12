@@ -71,10 +71,13 @@ const App = (() => {
     try { return localStorage.getItem("mm-theme") || "money-ink"; }
     catch (e) { return "money-ink"; }
   }
+  const THEME_COLORS = { "money-ink": "#14301F", "daylight": "#0E9F6E", "midnight": "#070A10" };
   function setTheme(name) {
     if (!THEMES.includes(name)) name = "money-ink";
     document.documentElement.setAttribute("data-theme", name);
     try { localStorage.setItem("mm-theme", name); } catch (e) {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", THEME_COLORS[name] || "#14301F");
     _syncThemePicker(name);
   }
   function _syncThemePicker(name) {
@@ -203,6 +206,8 @@ const App = (() => {
     if (name === "preorders") { loadPreorders(); }
     if (name === "expenses")  { loadExpenses(); }
     if (name === "summary")   { loadSummary(); }
+    if (name === "reports")   { loadTaxReport(); }
+    if (name === "analytics") { loadAnalytics(); }
     if (name === "listings")  { loadListings(); }
     if (name === "tracking")  { loadTracking(); }
     if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); }
@@ -3431,7 +3436,252 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
+  // ── Tax Reports ────────────────────────────────────────────────
+  let _reportFYLoaded = false;
+  async function loadTaxReport() {
+    const sel = document.getElementById("report-fy");
+    if (!sel) return;
+    if (!_reportFYLoaded) {
+      try {
+        const years = await api.get("/api/reports/financial-years");
+        sel.innerHTML = years.map(y =>
+          `<option value="${y.fy_start_year}">${y.label}</option>`).join("");
+        _reportFYLoaded = true;
+      } catch (e) {}
+    }
+    const c = document.getElementById("reports-content");
+    c.innerHTML = `<div class="empty-state">Loading report…</div>`;
+    try {
+      const r = await api.get("/api/reports/tax?fy=" + encodeURIComponent(sel.value || ""));
+      _renderTaxReport(r);
+    } catch (e) {
+      c.innerHTML = `<div class="empty-state">Couldn't load the report: ${e.message}</div>`;
+    }
+  }
+
+  function _pnlRow(label, amount, opts = {}) {
+    const sign = opts.deduct ? "− " : "";
+    const cls = opts.total ? " pnl-row--total" : (opts.deduct ? " pnl-row--deduct" : "");
+    return `<div class="pnl-row${cls}"><span>${label}</span>
+      <span class="pnl-amt">${sign}${fmtMoney(Math.abs(amount))}</span></div>`;
+  }
+
+  function _renderTaxReport(r) {
+    const g = r.gst || {};
+    const kpi = (label, val, cls = "") =>
+      `<div class="report-kpi ${cls}"><span class="report-kpi-val">${val}</span>
+        <span class="report-kpi-lbl">${label}</span></div>`;
+    const list = (rows, empty) => rows.length
+      ? rows.map(x => `<div class="pnl-row"><span>${x.label}</span>
+          <span class="pnl-amt">${fmtMoney(x.total)}</span></div>`).join("")
+      : `<div class="empty-state" style="padding:14px">${empty}</div>`;
+
+    document.getElementById("reports-content").innerHTML = `
+      <div class="report-kpis">
+        ${kpi("Revenue", fmtMoney(r.revenue))}
+        ${kpi("Net profit", fmtMoney(r.net_profit), r.net_profit >= 0 ? "pos" : "neg")}
+        ${kpi("Units sold", r.units_sold)}
+        ${kpi("Sales", r.sales_count)}
+      </div>
+      <div class="report-grid">
+        <div class="card pnl-card">
+          <h3 class="card-title">Profit &amp; Loss <span class="pnl-period">${r.label}</span></h3>
+          ${_pnlRow("Revenue (sales)", r.revenue)}
+          ${_pnlRow("Cost of goods sold", r.cogs, { deduct: true })}
+          ${_pnlRow("Gross profit", r.gross_profit, { total: true })}
+          ${_pnlRow("Postage / shipping", r.shipping_out, { deduct: true })}
+          ${_pnlRow("Expenses", r.expenses_total, { deduct: true })}
+          ${_pnlRow("Net profit", r.net_profit, { total: true })}
+        </div>
+        <div class="card">
+          <h3 class="card-title">Expenses by category</h3>
+          ${list(r.expenses_by_cat.map(x => ({ label: x.category, total: x.total })), "No expenses in this period.")}
+        </div>
+        <div class="card">
+          <h3 class="card-title">Revenue by platform</h3>
+          ${list(r.revenue_by_platform.map(x => ({ label: x.platform, total: x.total })), "No sales in this period.")}
+        </div>
+        <div class="card gst-card">
+          <h3 class="card-title">GST estimate</h3>
+          ${_pnlRow("GST collected on sales", g.gst_on_sales)}
+          ${_pnlRow("GST credits (purchases & expenses)", g.gst_credits, { deduct: true })}
+          ${_pnlRow((g.net_gst >= 0 ? "Net GST payable" : "Net GST refund"), g.net_gst, { total: true })}
+          <p class="gst-note">Estimate at ${Math.round((g.rate || 0) * 100)}% GST-inclusive. Only applies if
+            you're GST-registered — confirm the figures with your accountant.</p>
+        </div>
+      </div>`;
+  }
+
+  function exportTaxCsv() {
+    const sel = document.getElementById("report-fy");
+    window.location.href = "/api/reports/tax.csv?fy=" + encodeURIComponent(sel ? sel.value : "");
+  }
+  function printTaxReport() { window.print(); }
+
+  // ── Analytics ──────────────────────────────────────────────────
+  let _profitChart = null, _ageChart = null;
+  async function loadAnalytics() {
+    const c = document.getElementById("analytics-content");
+    if (!c) return;
+    c.innerHTML = `<div class="empty-state">Crunching your numbers…</div>`;
+    try {
+      const [profit, inv] = await Promise.all([
+        api.get("/api/analytics/profit"),
+        api.get("/api/analytics/inventory"),
+      ]);
+      _renderAnalytics(profit, inv);
+    } catch (e) {
+      c.innerHTML = `<div class="empty-state">Couldn't load analytics: ${e.message}</div>`;
+    }
+  }
+
+  function _pct(v) { return v == null ? "—" : v + "%"; }
+  function _days(v) { return v == null ? "—" : v + (v === 1 ? " day" : " days"); }
+
+  function _skuTable(rows, empty) {
+    if (!rows.length) return `<div class="empty-state" style="padding:14px">${empty}</div>`;
+    return `<table class="an-table"><thead><tr><th>Product</th><th>Units</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${
+      rows.map(p => `<tr><td class="an-name">${p.name}</td><td>${p.units}</td>
+        <td class="${p.profit >= 0 ? "pos" : "neg"}">${fmtMoney(p.profit)}</td>
+        <td>${_pct(p.roi_pct)}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  function _renderAnalytics(a, inv) {
+    const t = a.totals, v = inv.valuation;
+    const kpi = (label, val, cls = "") =>
+      `<div class="report-kpi ${cls}"><span class="report-kpi-val">${val}</span>
+        <span class="report-kpi-lbl">${label}</span></div>`;
+    const list = (rows, empty) => rows.length
+      ? rows.map(x => `<div class="pnl-row"><span>${x.left}</span><span class="pnl-amt">${x.right}</span></div>`).join("")
+      : `<div class="empty-state" style="padding:14px">${empty}</div>`;
+
+    document.getElementById("analytics-content").innerHTML = `
+      <h2 class="an-section-title">Profit</h2>
+      <div class="report-kpis an-kpis-5">
+        ${kpi("Total profit", fmtMoney(t.profit), t.profit >= 0 ? "pos" : "neg")}
+        ${kpi("ROI", _pct(t.roi_pct))}
+        ${kpi("Margin", _pct(t.margin_pct))}
+        ${kpi("Sell-through", _pct(t.sell_through_pct))}
+        ${kpi("Avg days to sell", _days(t.avg_days_to_sell))}
+      </div>
+      <div class="card"><h3 class="card-title">Profit trend</h3>
+        <div class="an-chart"><canvas id="an-profit-chart"></canvas></div>
+      </div>
+      <div class="report-grid">
+        <div class="card"><h3 class="card-title">Best sellers</h3>${_skuTable(a.best, "No sales yet.")}</div>
+        <div class="card"><h3 class="card-title">Losing money</h3>${_skuTable(a.worst, "Nothing in the red — nice.")}</div>
+      </div>
+
+      <h2 class="an-section-title">Inventory</h2>
+      <div class="report-kpis">
+        ${kpi("Units in stock", v.units)}
+        ${kpi("Capital tied up", fmtMoney(v.cost_value))}
+        ${kpi("Retail value", fmtMoney(v.retail_value))}
+        ${kpi("Potential profit", fmtMoney(v.potential_profit), "pos")}
+      </div>
+      <div class="report-grid">
+        <div class="card"><h3 class="card-title">Stock value by age</h3>
+          <div class="an-chart an-chart--sm"><canvas id="an-age-chart"></canvas></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Dead stock <span class="pnl-period">${inv.dead_stock.length} item(s) · ${fmtMoney(inv.dead_stock_value)} · sitting ${inv.aging_days}+ days</span></h3>
+          ${list(inv.dead_stock.map(x => ({ left: `${x.name} <span class="an-sub">×${x.quantity} · ${x.days_in_stock}d</span>`, right: fmtMoney(x.cost_value) })), "No dead stock — everything's moving.")}
+        </div>
+        <div class="card">
+          <h3 class="card-title">Low stock <span class="pnl-period">≤ ${inv.low_stock_threshold} left</span></h3>
+          ${list(inv.low_stock.map(x => ({ left: x.name + (x.sku ? ` <span class="an-sub">${x.sku}</span>` : ""), right: x.quantity + " left" })), "Nothing running low.")}
+        </div>
+      </div>`;
+
+    _drawProfitTrendChart(a.trend);
+    _drawAgeChart(inv.age_buckets);
+  }
+
+  function _drawProfitTrendChart(trend) {
+    const canvas = document.getElementById("an-profit-chart");
+    if (!canvas || typeof Chart === "undefined") return;
+    if (_profitChart) { _profitChart.destroy(); _profitChart = null; }
+    const css  = getComputedStyle(document.documentElement);
+    const green = (css.getPropertyValue("--green") || "#1f7a4d").trim();
+    const grid = (css.getPropertyValue("--border") || "rgba(0,0,0,.08)").trim();
+    const tick = (css.getPropertyValue("--t3") || "#888").trim();
+    _profitChart = new Chart(canvas, {
+      type: "bar",
+      data: {
+        labels: trend.map(t => t.month.slice(2)),   // YY-MM
+        datasets: [{ label: "Profit", data: trend.map(t => t.profit),
+                     backgroundColor: green + "cc", borderRadius: 4 }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => " " + fmtMoney(ctx.raw) } } },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: tick, font: { size: 10 } } },
+          y: { grid: { color: grid }, ticks: { color: tick, font: { size: 10 }, callback: v => fmtMoney(v) } },
+        },
+      },
+    });
+  }
+
+  function _drawAgeChart(buckets) {
+    const canvas = document.getElementById("an-age-chart");
+    if (!canvas || typeof Chart === "undefined") return;
+    if (_ageChart) { _ageChart.destroy(); _ageChart = null; }
+    const css = getComputedStyle(document.documentElement);
+    const tick = (css.getPropertyValue("--t3") || "#888").trim();
+    const colors = ["#1f7a4d", "#e7b53c", "#d98324", (css.getPropertyValue("--red") || "#c0492f").trim()];
+    _ageChart = new Chart(canvas, {
+      type: "doughnut",
+      data: {
+        labels: buckets.map(b => b.bucket + " days"),
+        datasets: [{ data: buckets.map(b => b.value), backgroundColor: colors, borderWidth: 0 }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, cutout: "62%",
+        plugins: {
+          legend: { position: "right", labels: { color: tick, font: { size: 11 }, boxWidth: 12 } },
+          tooltip: { callbacks: { label: ctx => " " + ctx.label + ": " + fmtMoney(ctx.raw) } },
+        },
+      },
+    });
+  }
+
+  // ── PWA: service worker + install prompt ───────────────────────
+  let _pwaPrompt = null;
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) return;
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    });
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      _pwaPrompt = e;
+      if (sessionStorage.getItem("mm-install-dismissed")) return;
+      const el = document.getElementById("pwa-install");
+      if (el) el.hidden = false;
+    });
+    window.addEventListener("appinstalled", () => {
+      _pwaPrompt = null;
+      const el = document.getElementById("pwa-install");
+      if (el) el.hidden = true;
+    });
+  }
+  async function installApp() {
+    const el = document.getElementById("pwa-install");
+    if (!_pwaPrompt) { if (el) el.hidden = true; return; }
+    _pwaPrompt.prompt();
+    try { await _pwaPrompt.userChoice; } catch (e) {}
+    _pwaPrompt = null;
+    if (el) el.hidden = true;
+  }
+  function dismissInstall() {
+    try { sessionStorage.setItem("mm-install-dismissed", "1"); } catch (e) {}
+    const el = document.getElementById("pwa-install");
+    if (el) el.hidden = true;
+  }
+
   async function init() {
+    registerServiceWorker();
     setTheme(getTheme());           // re-asserts attr + syncs picker if rendered
     await loadMoneyPrefs();         // currency/locale ready before first money render
     loadDashboard();                // Dashboard is the landing tab (added in Task 5/6)
@@ -3447,6 +3697,7 @@ const App = (() => {
 
   // ── Public ─────────────────────────────────────────────────────
   return {
+    installApp, dismissInstall,
     switchTab, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
     loadOrders, loadInventory, loadSalesTab,
     toggleOrder, openOrderModal, deleteOrder, duplicateOrder,
@@ -3458,6 +3709,8 @@ const App = (() => {
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,
     loadExpenses, openExpenseModal, _submitExpense, deleteExpense,
     loadSummary, summaryPrevMonth, summaryNextMonth,
+    loadTaxReport, exportTaxCsv, printTaxReport,
+    loadAnalytics,
     openTool, closeUtil, checkKmartStock,
     checkEmails, checkEmailsToday, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
