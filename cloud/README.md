@@ -20,14 +20,19 @@ uvicorn cloud.main:app
 ```
 No code changes — same models, same routes. Never commit these; they live in `.env`.
 
-## Endpoints (v1)
+## Endpoints
 - `GET /health`
 - `orders`: `GET /orders` (filters: `merchant`, `status`, `needs_attention`), `GET /orders/{id}`, `POST /orders`, `PATCH /orders/{id}`, `DELETE /orders/{id}`
-- `tracking`: `GET /tracking` (timeline), `PUT /orders/{id}/tracking` (server job pushes snapshots; `delivered` advances the order)
-- `product-cache`: `GET /product-cache`, `GET /product-cache/{retailer}/{sku}`, `POST /product-cache` (shared, grows organically from resolutions)
+- `tracking`: `GET /tracking` (timeline), `PUT /orders/{id}/tracking` (snapshot upsert; `delivered` advances the order)
+- `product-cache`: `GET /product-cache`, `GET /product-cache/{retailer}/{sku}`, `POST /product-cache` (shared, grows organically)
+- `listings`: `GET /listings` (filters `status`, `sku`), `GET/POST/PATCH/DELETE /listings/{id}` — eBay listing status
+- `jobs`: `POST /jobs/tracking` (poll couriers → update snapshots), `POST /jobs/catalog-sync` (Kmart sitemap → shared cache). Reuse the proven `tracking_providers` / `kmart_catalog` modules.
+
+## Data migration
+`python -m cloud.importer path/to/orders.db` — idempotent one-way import of orders/items/tracking/cache/listings.
 
 ## Increment status
-- **1 (done):** FastAPI + SQLAlchemy foundation, orders/tracking/product-cache API, API-key auth, OpenAPI docs. Local SQLite, Supabase-ready.
-- **2 (next):** import existing SQLite data → Postgres; move email parsing + courier/Kmart tracking to run as server jobs writing here; eBay listings API.
-- **3:** Supabase Auth/JWT (multi-tenant + row-level security), realtime (Supabase Realtime / SSE).
-- **4:** Next.js web dashboard (order list + status, filters, needs-attention, eBay listing status) against this API.
+- **1 (done):** FastAPI + SQLAlchemy foundation, orders/tracking/product-cache API, API-key auth, OpenAPI. Local SQLite, Supabase-ready.
+- **2 (done):** SQLite→cloud importer; eBay listings API; server-side jobs (courier tracking + Kmart catalog sync) writing here. *Remaining: port email ingestion (IMAP→orders) — a larger lift of EmailChecker onto this DB.*
+- **3 (next):** Supabase Auth/JWT (multi-tenant + row-level security), realtime (Supabase Realtime / SSE).
+- **4:** Next.js web dashboard against this API.

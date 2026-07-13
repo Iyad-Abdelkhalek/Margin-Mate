@@ -106,3 +106,18 @@ def test_product_cache_upsert_resolve_list(client):
     assert got.status_code == 200 and got.json()["product_name"].startswith("Pokemon")
     assert client.get("/product-cache/Kmart/nope", headers=H).status_code == 404
     assert any(i["sku"] == "43756032" for i in client.get("/product-cache?search=Mega", headers=H).json())
+
+
+# ── eBay listings ────────────────────────────────────────────────────────────
+
+def test_ebay_listings_crud(client):
+    r = client.post("/listings", json={"sku": "43756032", "title": "Pokemon Booster",
+                                       "price": 89.95, "status": "published", "offer_id": "OF1"}, headers=H)
+    assert r.status_code == 201
+    lid = r.json()["id"]
+    assert client.get(f"/listings/{lid}", headers=H).json()["sku"] == "43756032"
+    assert len(client.get("/listings?status=published", headers=H).json()) == 1
+    assert len(client.get("/listings?status=draft", headers=H).json()) == 0
+    assert client.patch(f"/listings/{lid}", json={"status": "ended"}, headers=H).json()["status"] == "ended"
+    assert client.delete(f"/listings/{lid}", headers=H).json()["deleted"] is True
+    assert client.get(f"/listings/{lid}", headers=H).status_code == 404

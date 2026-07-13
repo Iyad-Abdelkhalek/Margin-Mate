@@ -90,3 +90,27 @@ class ProductCacheIn(BaseModel):
 
 class ProductCacheOut(ProductCacheIn):
     model_config = ConfigDict(from_attributes=True)
+
+
+class EbayListingIn(BaseModel):
+    sku: Optional[str] = None
+    inventory_id: Optional[int] = None
+    title: Optional[str] = None
+    description: Optional[str] = None
+    condition: Optional[str] = None
+    category_id: Optional[str] = None
+    price: Optional[float] = None
+    quantity: Optional[int] = None
+    currency: str = "AUD"
+    marketplace: str = "EBAY_AU"
+    image_urls: Optional[Any] = None
+    aspects: Optional[Any] = None
+    offer_id: Optional[str] = None
+    ebay_listing_id: Optional[str] = None
+    status: str = "draft"
+    error: Optional[str] = None
+
+
+class EbayListingOut(EbayListingIn):
+    id: int
+    model_config = ConfigDict(from_attributes=True)

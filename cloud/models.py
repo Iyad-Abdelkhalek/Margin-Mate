@@ -83,3 +83,27 @@ class ProductCache(Base):
     sku = Column(String, primary_key=True)
     product_name = Column(Text)
     updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+
+class EbayListing(Base):
+    __tablename__ = "ebay_listings"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    sku = Column(String, index=True)
+    inventory_id = Column(Integer)
+    title = Column(Text)
+    description = Column(Text)
+    condition = Column(String)
+    category_id = Column(String)
+    price = Column(Float)
+    quantity = Column(Integer)
+    currency = Column(String, default="AUD")
+    marketplace = Column(String, default="EBAY_AU")
+    image_urls = Column(JSON)
+    aspects = Column(JSON)
+    offer_id = Column(String)
+    ebay_listing_id = Column(String)
+    status = Column(String, index=True)          # draft | published | ended | error
+    error = Column(Text)
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
