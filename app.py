@@ -189,6 +189,27 @@ def reschedule_courier_tracker(cfg):
         )
 
 
+def run_kmart_catalog_sync():
+    try:
+        import kmart_catalog
+        result = kmart_catalog.sync_categories(load_config(), database)
+        logging.getLogger("margin_mate").info("kmart catalog sync: %s", result)
+    except Exception as e:
+        logging.getLogger("margin_mate").error("kmart catalog sync failed: %s", e)
+
+
+def reschedule_kmart_catalog_sync(cfg):
+    sync = cfg.get("kmart", {}).get("catalog_sync", {})
+    if scheduler.get_job("kmart_catalog_sync"):
+        scheduler.remove_job("kmart_catalog_sync")
+    if sync.get("enabled"):
+        hours = max(6, int(sync.get("interval_hours", 24)))
+        scheduler.add_job(
+            run_kmart_catalog_sync, "interval", hours=hours,
+            id="kmart_catalog_sync", misfire_grace_time=3600,
+        )
+
+
 # ── Frontend ──────────────────────────────────────────────────────────────────
 
 @app.route("/")
@@ -554,6 +575,42 @@ def api_analytics_inventory():
     return jsonify(database.get_inventory_intelligence(aging_days=aging_days, low_stock_threshold=low))
 
 
+# ── Dev: product-name cache manager ──────────────────────────────────────────
+
+@app.route("/api/dev/product-cache", methods=["GET"])
+def api_dev_product_cache_list():
+    return jsonify(database.list_cached_products(
+        retailer=request.args.get("retailer") or None,
+        search=request.args.get("search") or None))
+
+
+@app.route("/api/dev/product-cache", methods=["POST"])
+def api_dev_product_cache_add():
+    data = request.get_json(force=True) or {}
+    retailer = (data.get("retailer") or "").strip()
+    sku = str(data.get("sku") or "").strip()
+    name = (data.get("product_name") or "").strip()
+    if not (retailer and sku and name):
+        return jsonify({"error": "retailer, sku and product_name are required"}), 400
+    database.cache_product(retailer, sku, name)
+    return jsonify({"ok": True, "retailer": retailer, "sku": sku, "product_name": name})
+
+
+@app.route("/api/dev/product-cache/<retailer>/<sku>", methods=["DELETE"])
+def api_dev_product_cache_delete(retailer, sku):
+    return jsonify({"deleted": database.delete_cached_product(retailer, sku)})
+
+
+@app.route("/api/dev/kmart-catalog-sync", methods=["POST"])
+def api_dev_kmart_catalog_sync():
+    """Manually trigger a targeted Kmart category sync (reseller niches only)."""
+    try:
+        import kmart_catalog
+        return jsonify(kmart_catalog.sync_categories(load_config(), database))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+
 # ── Expenses API ─────────────────────────────────────────────────────────────
 
 @app.route("/api/expenses", methods=["GET"])
@@ -679,6 +736,7 @@ def api_update_config():
     reschedule_checker(cfg)
     reschedule_kmart_tracker(cfg)
     reschedule_courier_tracker(cfg)
+    reschedule_kmart_catalog_sync(cfg)
     return jsonify({"success": True})
 
 

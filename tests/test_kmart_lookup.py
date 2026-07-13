@@ -67,6 +67,8 @@ def test_resolve_fetch_failure_returns_none_and_caches_nothing(db):
 
 def test_kmart_invoice_item_name_enriched_via_lookup(db, monkeypatch):
     import email_parser as ep
+    import kmart_order
+    monkeypatch.setattr(kmart_order, "enrich_from_email", lambda *a, **k: None)  # isolate the lookup path
     monkeypatch.setattr(kl, "resolve_product_name",
                         lambda sku, database, **kw: "Pokemon TCG: Mega Evolution — Chaos Booster Bundle (10pk)")
     checker = ep.EmailChecker({"merchants": {}})
@@ -80,6 +82,8 @@ def test_kmart_invoice_item_name_enriched_via_lookup(db, monkeypatch):
 
 def test_kmart_enrichment_keeps_truncated_name_when_lookup_fails(db, monkeypatch):
     import email_parser as ep
+    import kmart_order
+    monkeypatch.setattr(kmart_order, "enrich_from_email", lambda *a, **k: None)  # isolate the lookup path
     monkeypatch.setattr(kl, "resolve_product_name", lambda sku, database, **kw: None)
     checker = ep.EmailChecker({"merchants": {}})
     checker._process(load("kmart/invoice.eml"), "2", "Kmart", ep.PARSERS.get("kmart"))

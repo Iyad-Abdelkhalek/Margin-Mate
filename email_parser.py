@@ -834,9 +834,17 @@ class EmailChecker:
         parser_v2 = rp.find_parser(msg)
         if parser_v2 is not None:
             rec = parser_v2.parse(msg)
-            # Kmart truncates product names in email — resolve the full name from
-            # the SKU cache (one live Kmart lookup per new SKU, then cached).
+            # Kmart truncates product names in email. Resolve the FULL name at
+            # ingestion via the order's tokenized tracking link (getOrderByHash gives
+            # the untruncated name + live status + tracking — once the order ships).
+            # Fall back to the SKU cache / product API for anything still unresolved.
             if rec.merchant == "Kmart" and rec.items:
+                try:
+                    import kmart_order
+                    _, k_html = get_email_body(msg)
+                    kmart_order.enrich_from_email(rec.items, k_html, database)
+                except Exception as e:
+                    logger.warning("kmart order enrichment skipped: %s", e)
                 try:
                     import kmart_lookup
                     kmart_lookup.enrich_items(rec.items, database)

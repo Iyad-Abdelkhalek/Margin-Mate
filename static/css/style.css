@@ -2754,3 +2754,40 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 @media (max-width: 760px) {
   .report-kpis.an-kpis-5 { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ── Dev: SKU cache manager ──────────────────────────────────────── */
+.dev-input {
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 0.85rem;
+}
+.dev-cache-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.dev-cache-meta { font-size: 0.72rem; color: var(--t3); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+.dev-cache-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+.dev-cache-row:last-child { border-bottom: none; }
+.dev-cache-sku { font-family: var(--font-mono, monospace); color: var(--t2); flex: 0 0 auto; min-width: 70px; }
+.dev-cache-nm { color: var(--text); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-cache-del {
+  flex: 0 0 auto;
+  background: none;
+  border: none;
+  color: var(--t3);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+.dev-cache-del:hover { color: var(--red); background: var(--bg); }
+#dev-cache-list { max-height: 320px; overflow-y: auto; margin-top: 4px; }

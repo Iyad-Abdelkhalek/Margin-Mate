@@ -562,6 +562,23 @@
           </div>
         </div>
 
+        <div class="card">
+          <h3 class="card-title">Developer — SKU cache</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Manage the SKU → product-name cache and run a targeted Kmart catalog sync (reseller niches only).</p>
+          <div class="form-actions" style="margin-bottom:14px">
+            <button class="btn btn-ghost btn-sm" onclick="App.runKmartCatalogSync()">Sync Kmart catalog</button>
+            <span id="dev-sync-status" style="font-size:12px;color:var(--t3);margin-left:10px"></span>
+          </div>
+          <div class="dev-cache-add">
+            <input id="dev-cache-retailer" class="dev-input" placeholder="Retailer" value="Kmart" style="max-width:96px" />
+            <input id="dev-cache-sku" class="dev-input" placeholder="SKU" style="max-width:120px" />
+            <input id="dev-cache-name" class="dev-input" placeholder="Product name" style="flex:1;min-width:150px" />
+            <button class="btn btn-primary btn-sm" onclick="App.addCachedProduct()">Add</button>
+          </div>
+          <input id="dev-cache-search" class="dev-input" placeholder="Search cache…" oninput="App.loadProductCache()" style="width:100%;margin:12px 0 10px" />
+          <div id="dev-cache-list"></div>
+        </div>
+
       </div>
     </div>
 

@@ -210,7 +210,7 @@ const App = (() => {
     if (name === "analytics") { loadAnalytics(); }
     if (name === "listings")  { loadListings(); }
     if (name === "tracking")  { loadTracking(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
   }
@@ -3646,6 +3646,56 @@ const App = (() => {
     });
   }
 
+  // ── Dev: product-name (SKU) cache ──────────────────────────────
+  async function loadProductCache() {
+    const el = document.getElementById("dev-cache-list");
+    if (!el) return;
+    const q = (document.getElementById("dev-cache-search") || {}).value || "";
+    try {
+      const d = await api.get("/api/dev/product-cache?search=" + encodeURIComponent(q));
+      if (!d.items.length) {
+        el.innerHTML = `<div class="empty-state" style="padding:12px">No cached names${q ? " match" : " yet"}.</div>`;
+        return;
+      }
+      el.innerHTML = `<div class="dev-cache-meta">${d.items.length} of ${d.total} shown</div>` +
+        d.items.map(i => `<div class="dev-cache-row">
+          <span class="dev-cache-sku">${i.sku}</span>
+          <span class="dev-cache-nm" title="${(i.product_name || "").replace(/"/g, "&quot;")}">${i.product_name}</span>
+          <button class="dev-cache-del" title="Delete" onclick="App.deleteCachedProduct('${i.retailer}','${i.sku}')">&times;</button>
+        </div>`).join("");
+    } catch (e) {
+      el.innerHTML = `<div class="empty-state" style="padding:12px">${e.message}</div>`;
+    }
+  }
+  async function addCachedProduct() {
+    const retailer = (document.getElementById("dev-cache-retailer").value || "").trim();
+    const sku = (document.getElementById("dev-cache-sku").value || "").trim();
+    const product_name = (document.getElementById("dev-cache-name").value || "").trim();
+    if (!(retailer && sku && product_name)) { toast("Retailer, SKU and name are required", "error"); return; }
+    try {
+      await api.post("/api/dev/product-cache", { retailer, sku, product_name });
+      document.getElementById("dev-cache-sku").value = "";
+      document.getElementById("dev-cache-name").value = "";
+      toast("Added to cache", "success");
+      loadProductCache();
+    } catch (e) { toast(e.message, "error"); }
+  }
+  async function deleteCachedProduct(retailer, sku) {
+    try {
+      await api.del(`/api/dev/product-cache/${encodeURIComponent(retailer)}/${encodeURIComponent(sku)}`);
+      loadProductCache();
+    } catch (e) { toast(e.message, "error"); }
+  }
+  async function runKmartCatalogSync() {
+    const st = document.getElementById("dev-sync-status");
+    if (st) st.textContent = "Syncing… (this fetches Kmart's sitemap — a few seconds)";
+    try {
+      const r = await api.post("/api/dev/kmart-catalog-sync", {});
+      if (st) st.textContent = `Done — ${r.new} new, ${r.cached} updated, ${r.matched} niche matches across ${r.sitemaps} sitemaps`;
+      loadProductCache();
+    } catch (e) { if (st) st.textContent = "Failed: " + e.message; }
+  }
+
   // ── PWA: service worker + install prompt ───────────────────────
   let _pwaPrompt = null;
   function registerServiceWorker() {
@@ -3711,6 +3761,7 @@ const App = (() => {
     loadSummary, summaryPrevMonth, summaryNextMonth,
     loadTaxReport, exportTaxCsv, printTaxReport,
     loadAnalytics,
+    loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
     checkEmails, checkEmailsToday, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,

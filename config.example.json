@@ -13,7 +13,14 @@
     "email": "",
     "password": "",
     "auto_check": false,
-    "check_interval_hours": 6
+    "check_interval_hours": 6,
+    "catalog_sync": {
+      "enabled": false,
+      "interval_hours": 24,
+      "keywords": ["pokemon", "trading-card", "tcg", "mega-evolution", "booster",
+                   "elite-trainer", "one-piece", "yu-gi-oh", "yugioh", "lorcana"],
+      "max_items": 8000
+    }
   },
   "tracking": {
     "auto_check": true,

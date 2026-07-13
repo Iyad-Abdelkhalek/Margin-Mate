@@ -784,6 +784,38 @@ def cache_product(retailer, sku, product_name):
     conn.close()
 
 
+def list_cached_products(retailer=None, search=None, limit=500):
+    """Every cached SKU → name mapping (newest first), for the dev cache manager.
+    Optional retailer filter + free-text search over sku/name."""
+    conn = get_conn()
+    where, params = [], []
+    if retailer:
+        where.append("retailer = ?"); params.append(retailer)
+    if search:
+        where.append("(sku LIKE ? OR product_name LIKE ?)")
+        params += [f"%{search}%", f"%{search}%"]
+    sql = "SELECT retailer, sku, product_name, updated_at FROM product_cache"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY updated_at DESC LIMIT ?"
+    params.append(int(limit))
+    rows = conn.execute(sql, params).fetchall()
+    total = conn.execute("SELECT COUNT(*) FROM product_cache").fetchone()[0]
+    conn.close()
+    return {"items": [dict(r) for r in rows], "total": total}
+
+
+def delete_cached_product(retailer, sku):
+    """Remove a cached mapping. Returns True if a row was deleted."""
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM product_cache WHERE retailer = ? AND sku = ?",
+                       (retailer, str(sku)))
+    conn.commit()
+    deleted = cur.rowcount > 0
+    conn.close()
+    return deleted
+
+
 def get_inventory_item(item_id):
     conn = get_conn()
     row = conn.execute("SELECT * FROM inventory WHERE id = ?", (item_id,)).fetchone()
