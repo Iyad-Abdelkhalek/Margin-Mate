@@ -1,6 +1,7 @@
-import { getSold } from "../../lib/api";
+import { getSold } from "../../../lib/api";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Sold Comps" };
 
 function money(v) {
   return v == null ? "—" : `$${Number(v).toFixed(2)}`;
@@ -32,7 +33,12 @@ export default async function Research({ searchParams }) {
         <button className="chip on" type="submit">Check sold prices</button>
       </form>
 
-      {!q && <div className="empty" style={{ padding: "48px 0" }}>Search a product to see recent eBay sold prices.</div>}
+      {!q && (
+        <div className="empty" style={{ padding: "48px 0" }}>
+          <strong>What did it actually sell for?</strong>
+          Search any product to see real eBay sold prices — average, median and range in seconds.
+        </div>
+      )}
 
       {q && res.error && <div className="banner">{res.error}</div>}
 

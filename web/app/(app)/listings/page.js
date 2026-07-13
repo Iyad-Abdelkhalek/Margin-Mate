@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { getListings } from "../../lib/api";
-import StatusPill from "../../components/StatusPill";
+import { getListings } from "../../../lib/api";
+import StatusPill from "../../../components/StatusPill";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Listings" };
 
 const STATUSES = ["published", "draft", "ended", "error"];
 
@@ -37,7 +38,12 @@ export default async function Listings({ searchParams }) {
             Listings <span className="count">{listings.length}</span>
           </div>
           {listings.length === 0 ? (
-            <div className="card"><div className="empty">No listings yet — list from inventory to see them here.</div></div>
+            <div className="card">
+              <div className="empty">
+                <strong>No listings yet</strong>
+                List an item from your inventory and it will show up here with its live status.
+              </div>
+            </div>
           ) : (
             <div className="card">
               {listings.map((l) => (

@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { getOrders } from "../../lib/api";
-import OrderList from "../../components/OrderList";
+import { getOrders } from "../../../lib/api";
+import OrderList from "../../../components/OrderList";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Orders" };
 
 const STATUSES = ["confirmed", "shipped", "delivered", "cancelled"];
 const MERCHANTS = ["Kmart", "Target", "BigW", "JBHiFi", "Amazon"];

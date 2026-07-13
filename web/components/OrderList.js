@@ -6,7 +6,14 @@ function money(v) {
 
 export default function OrderList({ orders }) {
   if (!orders.length) {
-    return <div className="card"><div className="empty">No orders match.</div></div>;
+    return (
+      <div className="card">
+        <div className="empty">
+          <strong>Nothing here yet</strong>
+          Orders matching this view will appear the moment they land in your inbox.
+        </div>
+      </div>
+    );
   }
   return (
     <div className="card">

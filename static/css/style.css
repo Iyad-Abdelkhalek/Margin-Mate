@@ -2791,3 +2791,19 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 }
 .dev-cache-del:hover { color: var(--red); background: var(--bg); }
 #dev-cache-list { max-height: 320px; overflow-y: auto; margin-top: 4px; }
+
+/* ── Shared design language (kept in step with the web dashboard) ──────────── */
+/* Staggered reveal when switching views — replays because display:none→block
+   restarts child animations. */
+.tab-pane.active > * { animation: fadeUp .45s cubic-bezier(.22,1,.36,1) both; }
+.tab-pane.active > *:nth-child(2) { animation-delay: 50ms; }
+.tab-pane.active > *:nth-child(3) { animation-delay: 100ms; }
+.tab-pane.active > *:nth-child(4) { animation-delay: 150ms; }
+.tab-pane.active > *:nth-child(n+5) { animation-delay: 200ms; }
+
+/* Hover lift on stat cards, matching the web KPIs */
+.stat-card { transition: border-color var(--transition), transform var(--transition), box-shadow var(--transition); }
+.stat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+
+/* Richer empty-state headline, matching the web `.empty strong` */
+.empty-state-title { font-family: var(--font-display); font-size: 16px; }
