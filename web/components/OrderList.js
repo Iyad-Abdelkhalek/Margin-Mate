@@ -1,0 +1,35 @@
+import StatusPill from "./StatusPill";
+
+function money(v) {
+  return v == null ? "—" : `$${Number(v).toFixed(2)}`;
+}
+
+export default function OrderList({ orders }) {
+  if (!orders.length) {
+    return <div className="card"><div className="empty">No orders match.</div></div>;
+  }
+  return (
+    <div className="card">
+      {orders.map((o) => {
+        const item = o.items?.[0]?.name || o.item_description || "—";
+        const sub = o.carrier
+          ? `${o.carrier}${o.tracking_number ? ` · ${o.tracking_number}` : " · no tracking yet"}`
+          : (o.order_date || "");
+        return (
+          <div className="row" key={o.id}>
+            <div>
+              <div className="row-merchant">{o.merchant || "—"}</div>
+              <div className="row-order mono">#{o.order_number || o.id}</div>
+            </div>
+            <div>
+              <div className="row-item">{item}</div>
+              <div className="row-sub">{sub}</div>
+            </div>
+            <div className="row-amt">{money(o.amount)}</div>
+            <StatusPill status={o.status} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
