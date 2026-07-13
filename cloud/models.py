@@ -1,0 +1,85 @@
+"""ORM models for the cloud backend — the single source of truth.
+
+Mirrors the local Flask/SQLite schema so data migrates cleanly. Every user-owned
+table carries a nullable `user_id` now so multi-tenant + row-level security can be
+layered on later without a rewrite (single-user v1 leaves it null / a default user).
+"""
+import datetime
+
+from sqlalchemy import Column, Float, ForeignKey, Integer, JSON, String, Text, DateTime
+from sqlalchemy.orm import relationship
+
+from .db import Base
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True)
+    email = Column(String, unique=True)
+    api_key = Column(String, unique=True, index=True)
+    created_at = Column(DateTime, default=_now)
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    merchant = Column(String, index=True)
+    order_number = Column(String, index=True)
+    status = Column(String, index=True)
+    item_description = Column(Text)
+    amount = Column(Float)
+    currency = Column(String, default="AUD")
+    order_date = Column(String)
+    shipped_date = Column(String)
+    tracking_number = Column(String)
+    tracking_url = Column(String)
+    carrier = Column(String)
+    delivery_method = Column(String)
+    estimated_delivery = Column(String)
+    pickup_location = Column(String)
+    quantity = Column(Integer)
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+    items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
+    tracking = relationship("TrackingSnapshot", back_populates="order",
+                            uselist=False, cascade="all, delete-orphan")
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    id = Column(Integer, primary_key=True)
+    order_id = Column(Integer, ForeignKey("orders.id"), index=True)
+    name = Column(Text)
+    sku = Column(String)
+    quantity = Column(Integer)
+    unit_price = Column(Float)
+
+    order = relationship("Order", back_populates="items")
+
+
+class TrackingSnapshot(Base):
+    __tablename__ = "tracking_snapshots"
+    order_id = Column(Integer, ForeignKey("orders.id"), primary_key=True)
+    tracking_number = Column(String)
+    carrier = Column(String)
+    status = Column(String)
+    last_location = Column(String)
+    estimated_delivery = Column(String)
+    events = Column(JSON)
+    checked_at = Column(DateTime, default=_now, onupdate=_now)
+
+    order = relationship("Order", back_populates="tracking")
+
+
+class ProductCache(Base):
+    __tablename__ = "product_cache"
+    retailer = Column(String, primary_key=True)
+    sku = Column(String, primary_key=True)
+    product_name = Column(Text)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)

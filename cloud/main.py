@@ -1,0 +1,41 @@
+"""Margin Mate cloud API — FastAPI backend (Phase 5, increment 1).
+
+The single source of truth for orders, tracking, and the shared product-name
+cache, consumable by the web dashboard and a future mobile app over one REST API.
+Interactive OpenAPI docs are served at /docs (Swagger) and /redoc.
+
+Run locally:   uvicorn cloud.main:app --reload
+Point at Supabase:  set DATABASE_URL=postgresql+psycopg://... (see cloud/db.py)
+"""
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+
+from .db import Base, engine
+from .routers import orders, products, tracking
+
+Base.metadata.create_all(bind=engine)
+
+app = FastAPI(
+    title="Margin Mate API",
+    version="0.1.0",
+    description=("Cloud backend for Margin Mate — orders, courier tracking, and a "
+                 "shared SKU→name cache as one source of truth for web + mobile."),
+)
+app.add_middleware(
+    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
+)
+
+app.include_router(orders.router)
+app.include_router(tracking.router)
+app.include_router(products.router)
+
+
+@app.get("/health", tags=["meta"])
+def health():
+    return {"status": "ok", "service": "margin-mate-api", "version": app.version}
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("/docs")
