@@ -299,6 +299,16 @@ def _ebay_scrape_prime(domain):
     return sess
 
 
+def _card_title(card):
+    el = card.select_one(".s-card__title") or card.select_one(".s-item__title")
+    return el.get_text(strip=True) if el else ""
+
+
+def _has_real_cards(cards):
+    return any(t and not t.lower().startswith("shop on ebay")
+               for t in (_card_title(c) for c in cards))
+
+
 def scrape_sold(query, marketplace="EBAY_AU", limit=10):
     import re as _re
     from bs4 import BeautifulSoup
@@ -316,21 +326,31 @@ def scrape_sold(query, marketplace="EBAY_AU", limit=10):
 
     if _ebay_scrape_session is None:
         _ebay_scrape_session = _ebay_scrape_prime(domain)
-    resp = _fetch()
-    if resp.status_code == 403:
-        _ebay_scrape_session = _ebay_scrape_prime(domain)
-        resp = _fetch()
-    if resp.status_code != 200:
-        raise RuntimeError(f"eBay sold page returned HTTP {resp.status_code}")
 
-    soup = BeautifulSoup(resp.text, "lxml")
-    cards = soup.select(".s-card") or soup.select("li.s-item")
+    # eBay intermittently returns the search page WITHOUT result cards — a 200 with
+    # zero .s-card — to cold/untrusted sessions (~75% of the time). A warm session
+    # that has already seen results keeps returning them reliably, so retry on the
+    # SAME session until real cards appear; only re-prime on a hard 403 (a re-prime
+    # resets the session's warmth, so we avoid it on empty-but-200 responses).
+    soup, cards = None, []
+    for _ in range(8):
+        resp = _fetch()
+        if resp.status_code == 403:
+            _ebay_scrape_session = _ebay_scrape_prime(domain)
+            continue
+        if resp.status_code != 200:
+            continue
+        soup = BeautifulSoup(resp.text, "lxml")
+        cards = soup.select(".s-card") or soup.select("li.s-item")
+        if _has_real_cards(cards):
+            break
+    if soup is None:
+        raise RuntimeError("eBay sold page unavailable (no 200 response)")
     conditions = ("Brand new", "Brand New", "Pre-owned", "Pre-Owned",
                   "New (other)", "Opened", "Used", "New")
     items = []
     for c in cards:
-        title_el = c.select_one(".s-card__title") or c.select_one(".s-item__title")
-        title = title_el.get_text(strip=True) if title_el else ""
+        title = _card_title(c)
         if not title or title.lower().startswith("shop on ebay"):
             continue
         price_el = c.select_one(".s-card__price") or c.select_one(".s-item__price")

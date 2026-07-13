@@ -6,6 +6,7 @@ const LINKS = [
   { href: "/", label: "Dashboard" },
   { href: "/orders", label: "Orders" },
   { href: "/listings", label: "eBay Listings" },
+  { href: "/research", label: "Sold Comps" },
 ];
 
 export default function Nav() {

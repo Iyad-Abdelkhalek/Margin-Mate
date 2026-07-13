@@ -20,3 +20,5 @@ async function api(path) {
 export const getOrders = (qs = "") => api(`/orders${qs}`);
 export const getTracking = () => api(`/tracking`);
 export const getListings = (qs = "") => api(`/listings${qs}`);
+export const getSold = (q, marketplace = "EBAY_AU") =>
+  api(`/research/sold?q=${encodeURIComponent(q)}&marketplace=${marketplace}&limit=12`);

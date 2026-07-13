@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
 from .db import Base, engine
-from .routers import jobs, listings, orders, products, tracking
+from .routers import jobs, listings, orders, products, research, tracking
 
 Base.metadata.create_all(bind=engine)
 
@@ -31,6 +31,7 @@ app.include_router(tracking.router)
 app.include_router(products.router)
 app.include_router(listings.router)
 app.include_router(jobs.router)
+app.include_router(research.router)
 
 
 @app.get("/health", tags=["meta"])
