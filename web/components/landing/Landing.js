@@ -9,9 +9,11 @@ import {
   useScroll, useSpring, useTransform,
 } from "motion/react";
 
-/* ── Pricing: edit these two numbers and everything below updates. ── */
-const PRICE_MONTHLY = 19;
-const PRICE_ANNUAL = 190; // two months free
+/* ── Pricing: live Whop plans — edit here and everything below updates. ── */
+const PRICE_MONTHLY = "9.99";
+const PRICE_ANNUAL = "99.99"; // ≈ two months free vs monthly
+const CHECKOUT_MONTHLY = "https://whop.com/checkout/plan_zYeq6dw10UTEp";
+const CHECKOUT_ANNUAL = "https://whop.com/checkout/plan_B3TiysYZQX23g";
 
 const EASE = [0.22, 1, 0.36, 1];
 
@@ -305,7 +307,7 @@ function Pricing() {
               <li>eBay listing &amp; sold comps</li>
               <li>Tax &amp; profit reports</li>
             </ul>
-            <a href="#pricing" className="btn btn-ghost btn-block">Get started</a>
+            <a href={CHECKOUT_MONTHLY} className="btn btn-ghost btn-block">Get started</a>
           </motion.div>
 
           <motion.div className="price-card price-hot price-shimmer" variants={rise}
@@ -325,7 +327,7 @@ function Pricing() {
               <li>Priority parser requests</li>
               <li>Direct line to the builder</li>
             </ul>
-            <a href="#pricing" className="btn btn-primary btn-block">Get started</a>
+            <a href={CHECKOUT_ANNUAL} className="btn btn-primary btn-block">Get started</a>
           </motion.div>
         </div>
         <motion.p className="price-fine mono" variants={rise}>

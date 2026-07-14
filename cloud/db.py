@@ -11,6 +11,11 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./cloud/marginmate.db")
 
+# Supabase hands out plain postgresql:// URIs; route them to the installed
+# psycopg3 driver (SQLAlchemy's bare-postgresql default is psycopg2).
+if DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
+
 # SQLite needs check_same_thread off for FastAPI's threadpool; Postgres ignores it.
 _connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 
