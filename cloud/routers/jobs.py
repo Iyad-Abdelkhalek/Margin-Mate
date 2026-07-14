@@ -1,7 +1,8 @@
 """Server-job trigger endpoints (also callable from a scheduler)."""
 import os
+from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from .. import jobs
@@ -21,3 +22,16 @@ def run_tracking(db: Session = Depends(get_db)):
 def run_catalog_sync(db: Session = Depends(get_db)):
     """Targeted Kmart sitemap sync into the shared product cache."""
     return jobs.sync_catalog(db)
+
+
+@router.post("/email")
+def run_email_check(db: Session = Depends(get_db),
+                    days: Optional[int] = Query(None, ge=1, le=365)):
+    """Poll the configured IMAP inbox(es) and ingest new order emails."""
+    from ..email_ingest import run_email_check as _run
+    try:
+        return _run(db, days=days)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, str(e))

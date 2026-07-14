@@ -44,6 +44,11 @@ class Order(Base):
     estimated_delivery = Column(String)
     pickup_location = Column(String)
     quantity = Column(Integer)
+    email_uid = Column(String, index=True)      # "<Merchant>:<imap uid>" — ingestion dedupe key
+    email_subject = Column(Text)
+    email_from = Column(String)
+    email_received_date = Column(String)
+    notes = Column(Text)
     created_at = Column(DateTime, default=_now)
     updated_at = Column(DateTime, default=_now, onupdate=_now)
 
@@ -158,6 +163,19 @@ class Expense(Base):
     notes = Column(Text)
     created_at = Column(DateTime, default=_now)
     updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+
+class ParseFailure(Base):
+    __tablename__ = "parse_failures"
+    id = Column(Integer, primary_key=True)
+    email_uid = Column(String, unique=True, index=True)
+    merchant_guess = Column(String)
+    email_subject = Column(Text)
+    email_from = Column(String)
+    email_received_date = Column(String)
+    reasons = Column(Text)
+    status = Column(String, default="open", index=True)   # open | resolved
+    created_at = Column(DateTime, default=_now)
 
 
 class EbayListing(Base):

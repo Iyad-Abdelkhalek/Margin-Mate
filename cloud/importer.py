@@ -18,6 +18,8 @@ _ORDER_FIELDS = (
     "merchant", "order_number", "status", "item_description", "amount", "currency",
     "order_date", "shipped_date", "tracking_number", "tracking_url", "carrier",
     "delivery_method", "estimated_delivery", "pickup_location", "quantity",
+    # carried so cloud-side email ingestion dedupes against locally-ingested emails
+    "email_uid", "email_subject", "email_from", "email_received_date", "notes",
 )
 _EBAY_FIELDS = (
     "sku", "inventory_id", "title", "description", "condition", "category_id", "price",

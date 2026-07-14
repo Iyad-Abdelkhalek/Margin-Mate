@@ -13,8 +13,8 @@ from fastapi.responses import RedirectResponse
 
 from .db import Base, engine
 from .routers import (analytics, expenses, inventory, jobs, listings, orders,
-                      preorders, products, reports, research, sales, tracking,
-                      utilities)
+                      preorders, products, reports, research, review, sales,
+                      tracking, utilities)
 
 Base.metadata.create_all(bind=engine)
 
@@ -41,6 +41,7 @@ app.include_router(reports.router)
 app.include_router(analytics.router)
 app.include_router(preorders.router)
 app.include_router(utilities.router)
+app.include_router(review.router)
 
 
 @app.get("/health", tags=["meta"])

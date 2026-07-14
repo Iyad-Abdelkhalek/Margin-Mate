@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getOrders } from "../../../lib/api";
-import { refreshTracking } from "../../../lib/actions";
+import { checkInbox, refreshTracking } from "../../../lib/actions";
 import OrderList from "../../../components/OrderList";
 
 export const dynamic = "force-dynamic";
@@ -116,11 +116,19 @@ export default async function Dashboard() {
           <div className="eyebrow">Overview</div>
           <h1 className="page-title">Your desk</h1>
         </div>
-        <form action={refreshTracking}>
-          <button className="btn btn-ghost btn-sm" type="submit" title="Poll couriers for every tracked parcel">
-            ↻ Refresh tracking
-          </button>
-        </form>
+        <div className="head-actions">
+          <form action={checkInbox}>
+            <button className="btn btn-primary btn-sm" type="submit"
+                    title="Scan your inbox for new order emails (needs IMAP_USERNAME/IMAP_PASSWORD on the server)">
+              ✉ Check inbox
+            </button>
+          </form>
+          <form action={refreshTracking}>
+            <button className="btn btn-ghost btn-sm" type="submit" title="Poll couriers for every tracked parcel">
+              ↻ Refresh tracking
+            </button>
+          </form>
+        </div>
       </div>
 
       {orders.length === 0 ? (

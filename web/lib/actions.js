@@ -65,6 +65,11 @@ export async function refreshTracking() {
   _refresh("/dashboard", "/orders", "/parcels");
 }
 
+export async function checkInbox() {
+  await apiSend("/jobs/email", "POST");
+  _refresh("/dashboard", "/orders", "/parcels");
+}
+
 export async function duplicateOrder(id) {
   const src = await apiSend(`/orders/${id}`, "GET");
   const copy = await apiSend("/orders", "POST", {
