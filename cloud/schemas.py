@@ -124,7 +124,8 @@ class InventoryOut(InventoryIn):
 
 class SellIn(BaseModel):
     """Sell from inventory. `sale_price` is the TOTAL received for the lot
-    (the stored per-unit price is total / quantity, matching the app)."""
+    (the stored per-unit price is total / quantity, matching the app).
+    `presale`: record the sale now, decrement stock later via /sales/{id}/fulfill."""
     quantity_sold: int = 1
     sale_price: float
     sale_date: Optional[str] = None
@@ -132,11 +133,13 @@ class SellIn(BaseModel):
     order_ref: Optional[str] = None
     shipping_cost: float = 0.0
     notes: Optional[str] = None
+    presale: bool = False
 
 
 class SaleIn(BaseModel):
     """Manual sale not linked to inventory (cost basis supplied directly).
-    `sale_price` is the TOTAL for the lot, like SellIn."""
+    `sale_price` is the TOTAL for the lot, like SellIn. A presale may link a
+    `preorder_id` — fulfilling it auto-arrives that preorder."""
     product_name: str
     quantity_sold: int = 1
     sale_price: float
@@ -146,11 +149,14 @@ class SaleIn(BaseModel):
     order_ref: Optional[str] = None
     shipping_cost: float = 0.0
     notes: Optional[str] = None
+    presale: bool = False
+    preorder_id: Optional[int] = None
 
 
 class SaleOut(BaseModel):
     id: int
     inventory_id: Optional[int] = None
+    preorder_id: Optional[int] = None
     product_name: Optional[str] = None
     quantity_sold: Optional[int] = None
     sale_price: Optional[float] = None

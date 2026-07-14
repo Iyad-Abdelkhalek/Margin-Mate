@@ -46,7 +46,7 @@ export default async function InventoryDetail({ params }) {
           <form action={sellInventoryItem.bind(null, it.id)} className="form-grid">
             <label className="field"><span>Quantity</span>
               <input className="input" name="quantity_sold" type="number" min="1"
-                     max={it.quantity || 1} defaultValue="1" required /></label>
+                     defaultValue="1" required /></label>
             <label className="field"><span>Total received (AUD)</span>
               <input className="input" name="sale_price" type="number" step="0.01" min="0"
                      defaultValue={suggestedTotal} required /></label>
@@ -62,12 +62,17 @@ export default async function InventoryDetail({ params }) {
               <input className="input" name="shipping_cost" type="number" step="0.01" min="0" /></label>
             <label className="field"><span>Order ref</span>
               <input className="input" name="order_ref" /></label>
+            <label className="field wide" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <input type="checkbox" name="presale" />
+              <span style={{ textTransform: "none", letterSpacing: 0, fontSize: "0.85rem" }}>
+                Pre-sale — sold before stock arrives; fulfil later from the Sales page
+              </span>
+            </label>
             <div className="form-foot">
               <Link className="btn btn-ghost btn-sm" href={`/research?q=${encodeURIComponent(it.product_name || "")}`}>
                 Check sold prices
               </Link>
-              <button className="btn btn-primary" type="submit"
-                      disabled={!it.quantity}>Record sale</button>
+              <button className="btn btn-primary" type="submit">Record sale</button>
             </div>
           </form>
         </div>

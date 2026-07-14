@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getListing } from "../../../../lib/api";
-import { deleteListing, updateListing } from "../../../../lib/actions";
+import { deleteListing, endListing, publishListing, updateListing } from "../../../../lib/actions";
 import StatusPill from "../../../../components/StatusPill";
 
 export const dynamic = "force-dynamic";
@@ -23,9 +23,22 @@ export default async function ListingDetail({ params }) {
           <div className="eyebrow"><Link href="/listings">Listings</Link> / {l.sku || `#${l.id}`}</div>
           <h1 className="page-title">{l.title || "(untitled)"} <StatusPill status={l.status} /></h1>
         </div>
-        <form action={deleteListing.bind(null, l.id)}>
-          <button className="btn btn-danger btn-sm" type="submit">Delete listing</button>
-        </form>
+        <div className="head-actions">
+          {l.status !== "published" && (
+            <form action={publishListing.bind(null, l.id)}>
+              <button className="btn btn-primary btn-sm" type="submit"
+                      title="Push to eBay: inventory item → offer → publish">⇧ Publish to eBay</button>
+            </form>
+          )}
+          {l.status === "published" && (
+            <form action={endListing.bind(null, l.id)}>
+              <button className="btn btn-ghost btn-sm" type="submit">■ End listing</button>
+            </form>
+          )}
+          <form action={deleteListing.bind(null, l.id)}>
+            <button className="btn btn-danger btn-sm" type="submit">Delete listing</button>
+          </form>
+        </div>
       </div>
 
       <div className="detail-grid">
@@ -36,8 +49,8 @@ export default async function ListingDetail({ params }) {
           <div className="kv"><span>Offer ID</span><b className="mono">{l.offer_id || "—"}</b></div>
           {l.error && <div className="kv"><span>Error</span><b style={{ color: "var(--neg)" }}>{l.error}</b></div>}
           <p className="note">
-            Publishing to eBay (photos, category, item specifics) happens from the app for now —
-            edits here keep the record in sync.
+            Publishing needs the server&rsquo;s eBay connection (EBAY_CONFIG) plus a category and
+            item specifics on the record — drafts made in the app carry those already.
           </p>
         </div>
 

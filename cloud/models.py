@@ -109,6 +109,22 @@ class InventoryItem(Base):
     updated_at = Column(DateTime, default=_now, onupdate=_now)
 
     sales = relationship("Sale", back_populates="item")
+    batches = relationship("InventoryBatch", back_populates="item",
+                           cascade="all, delete-orphan")
+
+
+class InventoryBatch(Base):
+    """A cost lot: units received together at one price. FIFO consumption uses
+    these so profit reflects what each unit actually cost, not a blended average."""
+    __tablename__ = "inventory_batches"
+    id = Column(Integer, primary_key=True)
+    source_ref = Column(String, unique=True, index=True, nullable=True)
+    inventory_id = Column(Integer, ForeignKey("inventory.id"), index=True)
+    quantity_remaining = Column(Integer, default=0)
+    cost_per_unit = Column(Float, default=0.0)
+    received_at = Column(DateTime, default=_now)
+
+    item = relationship("InventoryItem", back_populates="batches")
 
 
 class Sale(Base):
@@ -117,6 +133,7 @@ class Sale(Base):
     user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     source_ref = Column(String, unique=True, index=True, nullable=True)  # e.g. "local:<sqlite id>" for import idempotency
     inventory_id = Column(Integer, ForeignKey("inventory.id"), index=True, nullable=True)
+    preorder_id = Column(Integer, ForeignKey("preorders.id"), index=True, nullable=True)
     product_name = Column(Text)
     quantity_sold = Column(Integer, default=1)
     sale_price = Column(Float, default=0.0)   # per-unit (matches the app's semantics)
@@ -162,6 +179,16 @@ class Expense(Base):
     expense_date = Column(String, index=True)
     notes = Column(Text)
     created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+
+class Setting(Base):
+    """Encrypted key→value store for server-side secrets (eBay OAuth bundle etc.).
+    Values are Fernet ciphertext — a DB dump alone reveals nothing without the
+    MM_SECRET_KEY held only in the host's environment."""
+    __tablename__ = "settings"
+    key = Column(String, primary_key=True)
+    value = Column(Text)                      # Fernet token, never plaintext
     updated_at = Column(DateTime, default=_now, onupdate=_now)
 
 

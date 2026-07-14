@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_api_key
 from ..db import get_db
-from ..models import InventoryItem, Preorder
+from ..models import Preorder
 from ..schemas import PreorderIn, PreorderOut, PreorderUpdate
+from ..stock import merge_stock_in
 
 router = APIRouter(prefix="/preorders", tags=["preorders"], dependencies=[Depends(require_api_key)])
 
@@ -68,6 +69,19 @@ def delete_preorder(preorder_id: int, db: Session = Depends(get_db)):
     return {"deleted": True, "id": preorder_id}
 
 
+def arrive(db: Session, pre: Preorder):
+    """Fold an arrived preorder into inventory (weighted-avg cost + a FIFO batch)."""
+    qty = int(pre.quantity or 1)
+    unit_cost = float(pre.unit_cost or 0)
+    name = (pre.product_name or "").strip()
+    if name:
+        merge_stock_in(db, name, qty, unit_cost,
+                       retailer=pre.supplier, order_number=pre.order_number)
+    pre.status = "arrived"
+    pre.arrived_at = _now()
+    pre.amount_paid = round(qty * unit_cost, 2)
+
+
 @router.post("/{preorder_id}/arrive", response_model=PreorderOut)
 def arrive_preorder(preorder_id: int, db: Session = Depends(get_db)):
     pre = db.get(Preorder, preorder_id)
@@ -75,30 +89,7 @@ def arrive_preorder(preorder_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "Preorder not found")
     if pre.status == "arrived":
         raise HTTPException(409, "Preorder already arrived")
-
-    qty = int(pre.quantity or 1)
-    unit_cost = float(pre.unit_cost or 0)
-    name = (pre.product_name or "").strip()
-
-    if name:
-        item = db.execute(
-            select(InventoryItem).where(InventoryItem.product_name == name)
-        ).scalars().first()
-        if item:
-            old_qty = int(item.quantity or 0)
-            old_cost = float(item.cost_price or 0)
-            new_qty = old_qty + qty
-            item.quantity = new_qty
-            item.cost_price = round((old_cost * old_qty + unit_cost * qty) / new_qty, 4) if new_qty else 0
-        else:
-            db.add(InventoryItem(
-                product_name=name, retailer=pre.supplier, order_number=pre.order_number,
-                quantity=qty, cost_price=unit_cost,
-            ))
-
-    pre.status = "arrived"
-    pre.arrived_at = _now()
-    pre.amount_paid = round(qty * unit_cost, 2)
+    arrive(db, pre)
     db.commit()
     db.refresh(pre)
     return pre

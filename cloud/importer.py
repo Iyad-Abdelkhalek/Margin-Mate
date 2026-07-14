@@ -11,8 +11,8 @@ import datetime
 import json
 import sqlite3
 
-from .models import (EbayListing, Expense, InventoryItem, Order, OrderItem,
-                     Preorder, ProductCache, Sale, TrackingSnapshot)
+from .models import (EbayListing, Expense, InventoryBatch, InventoryItem, Order,
+                     OrderItem, Preorder, ProductCache, Sale, TrackingSnapshot)
 
 _ORDER_FIELDS = (
     "merchant", "order_number", "status", "item_description", "amount", "currency",
@@ -55,7 +55,7 @@ def import_from_sqlite(sqlite_path, session, user_id=None):
     """Import a Flask orders.db into the cloud DB via an active SQLAlchemy session.
     Returns a report {orders, items, tracking, products, listings, inventory, sales, expenses}."""
     report = {"orders": 0, "items": 0, "tracking": 0, "products": 0, "listings": 0,
-              "inventory": 0, "sales": 0, "expenses": 0, "preorders": 0}
+              "inventory": 0, "sales": 0, "expenses": 0, "preorders": 0, "batches": 0}
     conn = sqlite3.connect(sqlite_path)
     conn.row_factory = sqlite3.Row
     try:
@@ -170,6 +170,43 @@ def import_from_sqlite(sqlite_path, session, user_id=None):
                 session.flush()
                 inv_map[row["id"]] = item
 
+        if _has_table(conn, "inventory_batches"):
+            for row in _rows(conn, "inventory_batches"):
+                if not _not_demo(row):
+                    continue
+                ref = f"local:{row['id']}"
+                if session.query(InventoryBatch).filter_by(source_ref=ref).first():
+                    continue
+                item = inv_map.get(row.get("inventory_id"))
+                if not item:
+                    continue
+                session.add(InventoryBatch(
+                    source_ref=ref, inventory_id=item.id,
+                    quantity_remaining=row.get("quantity_remaining") or 0,
+                    cost_per_unit=row.get("cost_per_unit") or 0,
+                    received_at=_parse_dt(row.get("received_at")) or None,
+                ))
+                report["batches"] += 1
+
+        pre_map = {}                                    # old sqlite preorder id -> cloud preorder
+        if _has_table(conn, "preorders"):
+            for row in _rows(conn, "preorders"):
+                if not _not_demo(row):
+                    continue
+                ref = f"local:{row['id']}"
+                pre = session.query(Preorder).filter_by(source_ref=ref).first()
+                if not pre:
+                    pre = Preorder(user_id=user_id, source_ref=ref)
+                    session.add(pre)
+                    report["preorders"] += 1
+                for k in ("product_name", "supplier", "order_number", "quantity",
+                          "unit_cost", "amount_paid", "expected_date", "status", "notes"):
+                    setattr(pre, k, row.get(k))
+                if _parse_dt(row.get("arrived_at")):
+                    pre.arrived_at = _parse_dt(row["arrived_at"])
+                session.flush()
+                pre_map[row["id"]] = pre
+
         if _has_table(conn, "sales"):
             for row in _rows(conn, "sales"):
                 if not _not_demo(row):
@@ -178,10 +215,12 @@ def import_from_sqlite(sqlite_path, session, user_id=None):
                 if session.query(Sale).filter_by(source_ref=ref).first():
                     continue                            # sales are immutable facts — skip
                 item = inv_map.get(row.get("inventory_id"))
+                pre = pre_map.get(row.get("preorder_id"))
                 session.add(Sale(
                     user_id=user_id,
                     source_ref=ref,
                     inventory_id=item.id if item else None,
+                    preorder_id=pre.id if pre else None,
                     product_name=row.get("product_name"),
                     quantity_sold=row.get("quantity_sold"),
                     sale_price=row.get("sale_price"),
@@ -212,22 +251,6 @@ def import_from_sqlite(sqlite_path, session, user_id=None):
                     notes=row.get("notes"),
                 ))
                 report["expenses"] += 1
-
-        if _has_table(conn, "preorders"):
-            for row in _rows(conn, "preorders"):
-                if not _not_demo(row):
-                    continue
-                ref = f"local:{row['id']}"
-                pre = session.query(Preorder).filter_by(source_ref=ref).first()
-                if not pre:
-                    pre = Preorder(user_id=user_id, source_ref=ref)
-                    session.add(pre)
-                    report["preorders"] += 1
-                for k in ("product_name", "supplier", "order_number", "quantity",
-                          "unit_cost", "amount_paid", "expected_date", "status", "notes"):
-                    setattr(pre, k, row.get(k))
-                if _parse_dt(row.get("arrived_at")):
-                    pre.arrived_at = _parse_dt(row["arrived_at"])
 
         session.commit()
     finally:

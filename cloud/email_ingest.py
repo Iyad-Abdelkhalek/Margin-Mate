@@ -17,6 +17,7 @@ import os
 from sqlalchemy import select
 
 from .models import Order, OrderItem, ParseFailure, ProductCache
+from .stock import merge_stock_in
 
 _STATUS_RANK = {"confirmed": 1, "shipped": 2, "delivered": 3, "cancelled": 4, "refunded": 4}
 
@@ -51,6 +52,17 @@ class _CloudDB:
         self.s = session
 
     # ── order persistence ────────────────────────────────────────────────
+
+    def _auto_add_inventory(self, row: Order):
+        """Delivered order → stock on hand (weighted-avg cost + FIFO batch),
+        mirroring database._auto_add_inventory."""
+        name = (row.item_description or (row.items[0].name if row.items else "") or "").strip()
+        if not name or (row.status or "") != "delivered":
+            return
+        qty = int(row.quantity or 1)
+        amount = float(row.amount or 0)
+        merge_stock_in(self.s, name, qty, round(amount / qty, 2) if qty > 0 else 0,
+                       retailer=row.merchant, order_number=row.order_number)
 
     def _by_uid(self, email_uid):
         if not email_uid:
@@ -101,6 +113,8 @@ class _CloudDB:
                 row.items.append(OrderItem(name=it.get("name"), sku=it.get("sku"),
                                            quantity=it.get("quantity", 1),
                                            unit_price=it.get("unit_price")))
+        if (order.get("status") or row.status) == "delivered":
+            self._auto_add_inventory(row)
         self.s.commit()
         return row.id
 
@@ -122,7 +136,11 @@ class _CloudDB:
                 self.s.commit()
                 return True
             return False
-        self.s.add(Order(**{k: data.get(k) for k in _ORDER_COLS}))
+        row = Order(**{k: data.get(k) for k in _ORDER_COLS})
+        self.s.add(row)
+        self.s.flush()
+        if row.status == "delivered":
+            self._auto_add_inventory(row)
         self.s.commit()
         return True
 

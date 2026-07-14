@@ -1,5 +1,5 @@
 import { getSales } from "../../../lib/api";
-import { createSale, deleteSale } from "../../../lib/actions";
+import { createSale, deleteSale, fulfillSale } from "../../../lib/actions";
 import Dlg from "../../../components/Dlg";
 
 export const dynamic = "force-dynamic";
@@ -90,7 +90,10 @@ export default async function Sales() {
                 return (
                   <tr key={s.id}>
                     <td className="mono">{s.sale_date || "—"}</td>
-                    <td>{s.product_name || "—"}</td>
+                    <td>
+                      {s.product_name || "—"}
+                      {s.status === "presale" && <span className="pill shipped" style={{ marginLeft: 8 }}>presale</span>}
+                    </td>
                     <td>{s.platform || "—"}</td>
                     <td className="num">{s.quantity_sold}</td>
                     <td className="num">{money((s.sale_price || 0) * (s.quantity_sold || 0))}</td>
@@ -98,10 +101,18 @@ export default async function Sales() {
                       {money(p)}
                     </td>
                     <td className="num">
-                      <form action={deleteSale.bind(null, s.id)}>
-                        <button className="btn btn-danger btn-sm" type="submit"
-                                title="Delete (restocks linked inventory)">✕</button>
-                      </form>
+                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                        {s.status === "presale" && (
+                          <form action={fulfillSale.bind(null, s.id)}>
+                            <button className="btn btn-primary btn-sm" type="submit"
+                                    title="Stock arrived — consume it and complete this sale">Fulfil</button>
+                          </form>
+                        )}
+                        <form action={deleteSale.bind(null, s.id)}>
+                          <button className="btn btn-danger btn-sm" type="submit"
+                                  title="Delete (restocks linked inventory)">✕</button>
+                        </form>
+                      </div>
                     </td>
                   </tr>
                 );

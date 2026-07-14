@@ -160,9 +160,15 @@ export async function sellInventoryItem(id, fd) {
     order_ref: _s(fd, "order_ref"),
     shipping_cost: _num(fd, "shipping_cost") ?? 0,
     notes: _s(fd, "notes"),
+    presale: fd.get("presale") === "on",
   });
   _refresh("/inventory", `/inventory/${id}`, "/sales", "/analytics", "/reports");
   redirect("/sales");
+}
+
+export async function fulfillSale(id) {
+  await apiSend(`/sales/${id}/fulfill`, "POST");
+  _refresh("/sales", "/inventory", "/preorders", "/analytics", "/reports");
 }
 
 /* ── Sales ──────────────────────────────────────────── */
@@ -250,4 +256,14 @@ export async function deleteListing(id) {
   await apiSend(`/listings/${id}`, "DELETE");
   _refresh("/listings");
   redirect("/listings");
+}
+
+export async function publishListing(id) {
+  await apiSend(`/listings/${id}/publish`, "POST");
+  _refresh("/listings", `/listings/${id}`);
+}
+
+export async function endListing(id) {
+  await apiSend(`/listings/${id}/end`, "POST");
+  _refresh("/listings", `/listings/${id}`);
 }

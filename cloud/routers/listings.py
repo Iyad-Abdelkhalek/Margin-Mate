@@ -1,5 +1,5 @@
-"""eBay listings API — listing status per SKU for the dashboard. The publish flow
-itself stays in the seller-side integration; this stores/queries listing records."""
+"""eBay listings API — records plus the server-side publish/end flow (tokens live
+Fernet-encrypted in the settings table; see cloud/ebay_publish.py)."""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -63,3 +63,37 @@ def delete_listing(listing_id: int, db: Session = Depends(get_db)):
     db.delete(row)
     db.commit()
     return {"deleted": True, "id": listing_id}
+
+
+@router.post("/{listing_id}/publish", response_model=EbayListingOut)
+def publish_listing(listing_id: int, db: Session = Depends(get_db)):
+    """Publish this record to eBay (inventory item -> offer -> publish)."""
+    import ebay_listing as _el
+
+    from .. import ebay_publish
+    row = db.get(EbayListing, listing_id)
+    if not row:
+        raise HTTPException(404, "Listing not found")
+    try:
+        ebay_publish.publish(db, row)
+    except _el.EbayListingError as e:
+        raise HTTPException(502, str(e))
+    db.refresh(row)
+    return row
+
+
+@router.post("/{listing_id}/end", response_model=EbayListingOut)
+def end_listing(listing_id: int, db: Session = Depends(get_db)):
+    """Withdraw the live eBay offer behind this record."""
+    import ebay_listing as _el
+
+    from .. import ebay_publish
+    row = db.get(EbayListing, listing_id)
+    if not row:
+        raise HTTPException(404, "Listing not found")
+    try:
+        ebay_publish.end(db, row)
+    except _el.EbayListingError as e:
+        raise HTTPException(502, str(e))
+    db.refresh(row)
+    return row
