@@ -20,3 +20,8 @@ Thumbs.db
 
 # Visual brainstorm artifacts
 .superpowers/
+
+# Cloud secrets — never commit
+.env.cloud
+.env
+.env.*
