@@ -5,12 +5,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..auth import require_api_key
+from ..auth import current_user_id
 from ..db import get_db
 from ..models import Order, OrderItem
 from ..schemas import OrderIn, OrderOut, OrderUpdate
+from ..scoping import get_owned, owned
 
-router = APIRouter(prefix="/orders", tags=["orders"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/orders", tags=["orders"])
 
 _OPEN = ("confirmed", "shipped")
 
@@ -18,12 +19,14 @@ _OPEN = ("confirmed", "shipped")
 @router.get("", response_model=list[OrderOut])
 def list_orders(
     db: Session = Depends(get_db),
+    uid: Optional[int] = Depends(current_user_id),
     merchant: Optional[str] = None,
     status: Optional[str] = None,
     needs_attention: bool = Query(False, description="Open + shipped orders with no tracking number yet"),
     limit: int = Query(200, le=1000),
 ):
-    stmt = select(Order).options(selectinload(Order.items), selectinload(Order.tracking))
+    stmt = owned(select(Order), Order, uid).options(
+        selectinload(Order.items), selectinload(Order.tracking))
     if merchant:
         stmt = stmt.where(Order.merchant == merchant)
     if status:
@@ -36,17 +39,19 @@ def list_orders(
 
 
 @router.get("/{order_id}", response_model=OrderOut)
-def get_order(order_id: int, db: Session = Depends(get_db)):
-    order = db.get(Order, order_id)
+def get_order(order_id: int, db: Session = Depends(get_db),
+              uid: Optional[int] = Depends(current_user_id)):
+    order = get_owned(db, Order, order_id, uid)
     if not order:
         raise HTTPException(404, "Order not found")
     return order
 
 
 @router.post("", response_model=OrderOut, status_code=201)
-def create_order(payload: OrderIn, db: Session = Depends(get_db)):
+def create_order(payload: OrderIn, db: Session = Depends(get_db),
+                 uid: Optional[int] = Depends(current_user_id)):
     data = payload.model_dump(exclude={"items"})
-    order = Order(**data)
+    order = Order(user_id=uid, **data)
     order.items = [OrderItem(**it.model_dump()) for it in payload.items]
     db.add(order)
     db.commit()
@@ -55,8 +60,9 @@ def create_order(payload: OrderIn, db: Session = Depends(get_db)):
 
 
 @router.patch("/{order_id}", response_model=OrderOut)
-def update_order(order_id: int, payload: OrderUpdate, db: Session = Depends(get_db)):
-    order = db.get(Order, order_id)
+def update_order(order_id: int, payload: OrderUpdate, db: Session = Depends(get_db),
+                 uid: Optional[int] = Depends(current_user_id)):
+    order = get_owned(db, Order, order_id, uid)
     if not order:
         raise HTTPException(404, "Order not found")
     for k, v in payload.model_dump(exclude_unset=True).items():
@@ -67,8 +73,9 @@ def update_order(order_id: int, payload: OrderUpdate, db: Session = Depends(get_
 
 
 @router.delete("/{order_id}")
-def delete_order(order_id: int, db: Session = Depends(get_db)):
-    order = db.get(Order, order_id)
+def delete_order(order_id: int, db: Session = Depends(get_db),
+                 uid: Optional[int] = Depends(current_user_id)):
+    order = get_owned(db, Order, order_id, uid)
     if not order:
         raise HTTPException(404, "Order not found")
     db.delete(order)

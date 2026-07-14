@@ -62,12 +62,15 @@ def consume_fifo(session, inventory_id, qty):
     return round(total, 4)
 
 
-def merge_stock_in(session, product_name, qty, cost_per_unit, retailer=None, order_number=None):
+def merge_stock_in(session, product_name, qty, cost_per_unit, retailer=None,
+                   order_number=None, uid=None):
     """Add units to inventory (weighted-average headline cost + a FIFO batch),
-    creating the line if needed. Returns the InventoryItem."""
-    item = session.execute(
-        select(InventoryItem).where(InventoryItem.product_name == product_name)
-    ).scalars().first()
+    creating the line if needed. Scoped to `uid` so it matches only that user's
+    stock. Returns the InventoryItem."""
+    stmt = select(InventoryItem).where(InventoryItem.product_name == product_name)
+    if uid is not None:
+        stmt = stmt.where(InventoryItem.user_id == uid)
+    item = session.execute(stmt).scalars().first()
     if item:
         old_qty = int(item.quantity or 0)
         old_cost = float(item.cost_price or 0)
@@ -75,7 +78,7 @@ def merge_stock_in(session, product_name, qty, cost_per_unit, retailer=None, ord
         item.quantity = new_qty
         item.cost_price = round((old_cost * old_qty + cost_per_unit * qty) / new_qty, 4) if new_qty else 0
     else:
-        item = InventoryItem(product_name=product_name, retailer=retailer,
+        item = InventoryItem(user_id=uid, product_name=product_name, retailer=retailer,
                              order_number=order_number, quantity=qty,
                              cost_price=cost_per_unit)
         session.add(item)

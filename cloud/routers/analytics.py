@@ -11,11 +11,12 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import require_api_key
+from ..auth import current_user_id
 from ..db import get_db
 from ..models import InventoryItem, Sale
+from ..scoping import owned
 
-router = APIRouter(prefix="/analytics", tags=["analytics"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
 def _today(today: Optional[str] = None):
@@ -25,12 +26,13 @@ def _today(today: Optional[str] = None):
 @router.get("/profit")
 def profit_analytics(
     db: Session = Depends(get_db),
+    uid: Optional[int] = Depends(current_user_id),
     top_n: int = Query(5, le=25),
     trend_months: int = Query(6, le=24),
     today: Optional[str] = None,
 ):
     today_d = datetime.date.fromisoformat(_today(today))
-    sales = db.execute(select(Sale).where(Sale.status == "completed")).scalars().all()
+    sales = db.execute(owned(select(Sale), Sale, uid).where(Sale.status == "completed")).scalars().all()
 
     # per-product rollup
     agg = defaultdict(lambda: {"units": 0, "revenue": 0.0, "cogs": 0.0, "profit": 0.0})
@@ -59,11 +61,11 @@ def profit_analytics(
     tot_units = sum(p["units"] for p in products)
     tot_cogs = sum(a["cogs"] for a in agg.values())
     on_hand = sum(q or 0 for (q,) in db.execute(
-        select(InventoryItem.quantity).where(InventoryItem.quantity > 0)))
+        owned(select(InventoryItem.quantity), InventoryItem, uid).where(InventoryItem.quantity > 0)))
     sell_through = (tot_units / (tot_units + on_hand) * 100) if (tot_units + on_hand) else 0
 
     # average days-to-sell for inventory-linked sales
-    items_by_id = {i.id: i for i in db.execute(select(InventoryItem)).scalars().all()}
+    items_by_id = {i.id: i for i in db.execute(owned(select(InventoryItem), InventoryItem, uid)).scalars().all()}
     diffs = []
     for s in sales:
         item = items_by_id.get(s.inventory_id)
@@ -118,12 +120,13 @@ def profit_analytics(
 @router.get("/inventory")
 def inventory_intelligence(
     db: Session = Depends(get_db),
+    uid: Optional[int] = Depends(current_user_id),
     aging_days: int = Query(60, le=365),
     low_stock_threshold: int = Query(3, le=100),
     today: Optional[str] = None,
 ):
     today_d = datetime.date.fromisoformat(_today(today))
-    items = db.execute(select(InventoryItem).where(InventoryItem.quantity > 0)).scalars().all()
+    items = db.execute(owned(select(InventoryItem), InventoryItem, uid).where(InventoryItem.quantity > 0)).scalars().all()
 
     units = sum(i.quantity or 0 for i in items)
     cost_value = sum((i.quantity or 0) * (i.cost_price or 0) for i in items)

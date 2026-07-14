@@ -14,11 +14,12 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import require_api_key
+from ..auth import current_user_id
 from ..db import get_db
 from ..models import Expense, Order, Sale
+from ..scoping import owned
 
-router = APIRouter(prefix="/reports", tags=["reports"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/reports", tags=["reports"])
 
 
 # ── AU financial-year helpers (Jul–Jun) ──────────────────────────────────────
@@ -34,9 +35,9 @@ def current_fy_start_year(today: Optional[str] = None):
 
 
 @router.get("/financial-years")
-def financial_years(db: Session = Depends(get_db)):
-    dates = [r for (r,) in db.execute(select(Sale.sale_date).where(Sale.sale_date.is_not(None)))]
-    dates += [r for (r,) in db.execute(select(Expense.expense_date).where(Expense.expense_date.is_not(None)))]
+def financial_years(db: Session = Depends(get_db), uid: Optional[int] = Depends(current_user_id)):
+    dates = [r for (r,) in db.execute(owned(select(Sale.sale_date), Sale, uid).where(Sale.sale_date.is_not(None)))]
+    dates += [r for (r,) in db.execute(owned(select(Expense.expense_date), Expense, uid).where(Expense.expense_date.is_not(None)))]
     years = set()
     for d in dates:
         d = (d or "")[:10]
@@ -59,13 +60,13 @@ def _resolve_range(fy: Optional[int], start: Optional[str], end: Optional[str]):
     return fy_bounds(current_fy_start_year())
 
 
-def _tax_report(db: Session, start_date: str, end_date: str, gst_rate: float = 0.10):
+def _tax_report(db: Session, start_date: str, end_date: str, gst_rate: float = 0.10, uid=None):
     sales = db.execute(
-        select(Sale).where(Sale.status == "completed",
+        owned(select(Sale), Sale, uid).where(Sale.status == "completed",
                            Sale.sale_date >= start_date, Sale.sale_date <= end_date)
     ).scalars().all()
     expenses = db.execute(
-        select(Expense).where(Expense.expense_date >= start_date,
+        owned(select(Expense), Expense, uid).where(Expense.expense_date >= start_date,
                               Expense.expense_date <= end_date)
     ).scalars().all()
 
@@ -118,17 +119,19 @@ def _tax_report(db: Session, start_date: str, end_date: str, gst_rate: float = 0
 @router.get("/tax")
 def tax_report(
     db: Session = Depends(get_db),
+    uid: Optional[int] = Depends(current_user_id),
     fy: Optional[int] = Query(None, description="AU financial-year start year, e.g. 2025 = FY2025/26"),
     start: Optional[str] = None,
     end: Optional[str] = None,
 ):
     s, e = _resolve_range(fy, start, end)
-    return _tax_report(db, s, e)
+    return _tax_report(db, s, e, uid=uid)
 
 
 @router.get("/summary")
 def monthly_summary(
     db: Session = Depends(get_db),
+    uid: Optional[int] = Depends(current_user_id),
     month: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$", description="YYYY-MM; defaults to the current month"),
 ):
     """One month at a glance — sales, profit, expenses, and stock that came in."""
@@ -136,14 +139,14 @@ def monthly_summary(
     start, end = f"{ym}-01", f"{ym}-31"
 
     sales = db.execute(
-        select(Sale).where(Sale.status == "completed",
+        owned(select(Sale), Sale, uid).where(Sale.status == "completed",
                            Sale.sale_date >= start, Sale.sale_date <= end)
     ).scalars().all()
     expenses = db.execute(
-        select(Expense).where(Expense.expense_date >= start, Expense.expense_date <= end)
+        owned(select(Expense), Expense, uid).where(Expense.expense_date >= start, Expense.expense_date <= end)
     ).scalars().all()
     orders_in = db.execute(
-        select(Order).where(Order.status == "delivered",
+        owned(select(Order), Order, uid).where(Order.status == "delivered",
                             Order.order_date >= start, Order.order_date <= end)
     ).scalars().all()
 
@@ -175,12 +178,13 @@ def monthly_summary(
 @router.get("/tax.csv")
 def tax_report_csv(
     db: Session = Depends(get_db),
+    uid: Optional[int] = Depends(current_user_id),
     fy: Optional[int] = Query(None),
     start: Optional[str] = None,
     end: Optional[str] = None,
 ):
     s, e = _resolve_range(fy, start, end)
-    r = _tax_report(db, s, e)
+    r = _tax_report(db, s, e, uid=uid)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Margin Mate — Tax Report", f"{r['start']} to {r['end']}"])

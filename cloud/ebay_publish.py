@@ -9,10 +9,9 @@ import datetime
 import json
 import os
 
+from .auth import is_admin
 from .models import EbayListing
 from .secrets import get_secret, set_secret
-
-SECRET_KEY = "ebay"
 
 _LISTING_FIELDS = (
     "sku", "title", "description", "condition", "category_id", "price", "quantity",
@@ -20,20 +19,30 @@ _LISTING_FIELDS = (
 )
 
 
-def _load_bundle(session):
-    bundle = get_secret(session, SECRET_KEY)
-    if bundle is None and os.environ.get("EBAY_CONFIG"):
+def _secret_key(uid):
+    # Each user has their own encrypted eBay connection; the admin/dev keeps the
+    # bare "ebay" key so the EBAY_CONFIG env seed still applies to the owner only.
+    return "ebay" if uid is None else f"ebay:{uid}"
+
+
+def _load_bundle(session, uid):
+    key = _secret_key(uid)
+    bundle = get_secret(session, key)
+    # Only the owner/admin is seeded from the server's EBAY_CONFIG — a new
+    # customer with no eBay connection gets a clean "not connected" error rather
+    # than ever touching the owner's account.
+    if bundle is None and is_admin(session, uid) and os.environ.get("EBAY_CONFIG"):
         bundle = json.loads(os.environ["EBAY_CONFIG"])
-        set_secret(session, SECRET_KEY, bundle)
+        set_secret(session, key, bundle)
     return bundle
 
 
-def _user_ctx(session):
+def _user_ctx(session, uid):
     """(token, env, bundle) with a fresh access token, or raise."""
     import ebay_api
     import ebay_listing
 
-    bundle = _load_bundle(session)
+    bundle = _load_bundle(session, uid)
     if not bundle or not bundle.get("access_token"):
         raise ebay_listing.EbayListingError(
             None, "eBay not connected on the server — set EBAY_CONFIG (or seed the "
@@ -55,15 +64,15 @@ def _user_ctx(session):
                 datetime.datetime.now(datetime.timezone.utc)
                 + datetime.timedelta(seconds=tokens.get("expires_in", 7200))
             ).isoformat()
-            set_secret(session, SECRET_KEY, bundle)   # rotated tokens re-encrypted
+            set_secret(session, _secret_key(uid), bundle)   # rotated tokens re-encrypted
     return bundle["access_token"], bundle.get("environment", "sandbox"), bundle
 
 
-def publish(session, row: EbayListing):
+def publish(session, row: EbayListing, uid=None):
     """Publish a listing row to eBay; updates the row in place. Returns ids."""
     import ebay_listing
 
-    token, env, bundle = _user_ctx(session)
+    token, env, bundle = _user_ctx(session, uid)
     listing = {k: getattr(row, k) for k in _LISTING_FIELDS}
     try:
         location = ebay_listing.ensure_location(
@@ -82,13 +91,13 @@ def publish(session, row: EbayListing):
     return result
 
 
-def end(session, row: EbayListing):
+def end(session, row: EbayListing, uid=None):
     """Withdraw a published listing; marks the row ended."""
     import ebay_listing
 
     if not row.offer_id:
         raise ebay_listing.EbayListingError(None, "Listing was never published")
-    token, env, _ = _user_ctx(session)
+    token, env, _ = _user_ctx(session, uid)
     ebay_listing.end_listing(token, env, row.offer_id)
     row.status = "ended"
     session.commit()

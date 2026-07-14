@@ -16,17 +16,20 @@ from .models import EbayListing  # noqa: F401  (ensures table registered)
 from .models import Order, ProductCache, TrackingSnapshot
 
 
-def poll_tracking(session, verify=None):
-    """Poll every open shipped cloud order with a tracking number; store snapshots;
-    advance delivered. Returns {checked, updated, delivered, errors}."""
+def poll_tracking(session, verify=None, uid=None):
+    """Poll open shipped cloud orders with a tracking number; store snapshots;
+    advance delivered. Scoped to `uid` when given. Returns {checked, updated,
+    delivered, errors}."""
     import tracking_providers
 
     report = {"checked": 0, "updated": [], "delivered": [], "errors": []}
-    orders = (session.query(Order)
-              .filter(Order.status == "shipped",
-                      Order.tracking_number.isnot(None),
-                      Order.tracking_number != "")
-              .all())
+    q = (session.query(Order)
+         .filter(Order.status == "shipped",
+                 Order.tracking_number.isnot(None),
+                 Order.tracking_number != ""))
+    if uid is not None:
+        q = q.filter(Order.user_id == uid)
+    orders = q.all()
     for o in orders:
         status = tracking_providers.track(o.tracking_number, carrier_hint=o.carrier, verify=verify)
         if status.error:

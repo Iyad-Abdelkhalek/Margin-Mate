@@ -46,10 +46,13 @@ def _now():
 
 
 class _CloudDB:
-    """database.py's ingestion surface, backed by a SQLAlchemy session."""
+    """database.py's ingestion surface, backed by a SQLAlchemy session.
+    Every row it creates is stamped with `uid` so ingested orders land in the
+    right user's account."""
 
-    def __init__(self, session):
+    def __init__(self, session, uid=None):
         self.s = session
+        self.uid = uid
 
     # ── order persistence ────────────────────────────────────────────────
 
@@ -62,7 +65,7 @@ class _CloudDB:
         qty = int(row.quantity or 1)
         amount = float(row.amount or 0)
         merge_stock_in(self.s, name, qty, round(amount / qty, 2) if qty > 0 else 0,
-                       retailer=row.merchant, order_number=row.order_number)
+                       retailer=row.merchant, order_number=row.order_number, uid=self.uid)
 
     def _by_uid(self, email_uid):
         if not email_uid:
@@ -103,7 +106,7 @@ class _CloudDB:
             if order.get("estimated_delivery"):
                 row.estimated_delivery = order["estimated_delivery"]
         else:
-            row = Order(**{k: order.get(k) for k in _ORDER_COLS})
+            row = Order(user_id=self.uid, **{k: order.get(k) for k in _ORDER_COLS})
             self.s.add(row)
         self.s.flush()
 
@@ -136,7 +139,7 @@ class _CloudDB:
                 self.s.commit()
                 return True
             return False
-        row = Order(**{k: data.get(k) for k in _ORDER_COLS})
+        row = Order(user_id=self.uid, **{k: data.get(k) for k in _ORDER_COLS})
         self.s.add(row)
         self.s.flush()
         if row.status == "delivered":
@@ -180,7 +183,8 @@ class _CloudDB:
         if self.s.execute(select(ParseFailure)
                           .where(ParseFailure.email_uid == email_uid)).scalars().first():
             return
-        self.s.add(ParseFailure(email_uid=email_uid, merchant_guess=merchant_guess,
+        self.s.add(ParseFailure(user_id=self.uid, email_uid=email_uid,
+                                merchant_guess=merchant_guess,
                                 email_subject=subject, email_from=from_hdr,
                                 email_received_date=received_date,
                                 reasons="; ".join(reasons or [])))
@@ -222,8 +226,8 @@ def _config_from_env():
     }
 
 
-def run_email_check(session, days=None):
-    """Poll the configured inboxes and ingest orders into the cloud DB.
+def run_email_check(session, days=None, uid=None):
+    """Poll the configured inboxes and ingest orders into the cloud DB for `uid`.
     Returns {"processed": n}. Raises ValueError when no account is configured."""
     import email_parser  # local module; reused like tracking_providers/kmart_catalog
 
@@ -232,7 +236,7 @@ def run_email_check(session, days=None):
         raise ValueError("No IMAP account configured — set IMAP_USERNAME/IMAP_PASSWORD "
                          "(or IMAP_ACCOUNTS) in the environment")
 
-    adapter = _CloudDB(session)
+    adapter = _CloudDB(session, uid=uid)
     original = email_parser.database
     email_parser.database = adapter          # swap the persistence layer
     try:

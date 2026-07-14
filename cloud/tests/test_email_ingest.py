@@ -120,7 +120,7 @@ def test_job_requires_imap_config(client, monkeypatch):
 def test_job_runs_checker(client, monkeypatch):
     import cloud.email_ingest as ei
 
-    def fake_run(session, days=None):
+    def fake_run(session, days=None, uid=None):
         return {"processed": 7}
 
     monkeypatch.setattr(ei, "run_email_check", fake_run)

@@ -19,9 +19,14 @@ def _now():
 class User(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True)
-    email = Column(String, unique=True)
+    email = Column(String)
     api_key = Column(String, unique=True, index=True)
+    whop_user_id = Column(String, unique=True, index=True)
+    whop_username = Column(String)
+    membership_status = Column(String)      # active | trialing | expired | canceled | none
+    plan_id = Column(String)
     created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
 
 
 class Order(Base):
@@ -195,6 +200,7 @@ class Setting(Base):
 class ParseFailure(Base):
     __tablename__ = "parse_failures"
     id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     email_uid = Column(String, unique=True, index=True)
     merchant_guess = Column(String)
     email_subject = Column(Text)

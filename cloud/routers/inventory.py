@@ -1,8 +1,4 @@
-"""Inventory API — stock on hand, plus the sell flow that turns stock into sales.
-
-The cloud sell flow is the simplified core of the app's: cost basis comes from the
-item's cost_price (no FIFO batches / presales here — those stay app-side for now).
-"""
+"""Inventory API — stock on hand, plus the sell flow that turns stock into sales."""
 import datetime
 from typing import Optional
 
@@ -10,13 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import require_api_key
+from ..auth import current_user_id
 from ..db import get_db
 from ..models import InventoryItem, Sale
 from ..schemas import InventoryIn, InventoryOut, InventoryUpdate, SaleOut, SellIn
+from ..scoping import get_owned, owned
 from ..stock import consume_fifo, insert_batch
 
-router = APIRouter(prefix="/inventory", tags=["inventory"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/inventory", tags=["inventory"])
 
 
 def _today():
@@ -26,11 +23,12 @@ def _today():
 @router.get("", response_model=list[InventoryOut])
 def list_inventory(
     db: Session = Depends(get_db),
+    uid: Optional[int] = Depends(current_user_id),
     in_stock: bool = Query(False, description="Only items with quantity > 0"),
     q: Optional[str] = Query(None, description="Substring match on product name or SKU"),
     limit: int = Query(500, le=2000),
 ):
-    stmt = select(InventoryItem)
+    stmt = owned(select(InventoryItem), InventoryItem, uid)
     if in_stock:
         stmt = stmt.where(InventoryItem.quantity > 0)
     if q:
@@ -41,16 +39,18 @@ def list_inventory(
 
 
 @router.get("/{item_id}", response_model=InventoryOut)
-def get_item(item_id: int, db: Session = Depends(get_db)):
-    item = db.get(InventoryItem, item_id)
+def get_item(item_id: int, db: Session = Depends(get_db),
+             uid: Optional[int] = Depends(current_user_id)):
+    item = get_owned(db, InventoryItem, item_id, uid)
     if not item:
         raise HTTPException(404, "Inventory item not found")
     return item
 
 
 @router.post("", response_model=InventoryOut, status_code=201)
-def create_item(payload: InventoryIn, db: Session = Depends(get_db)):
-    item = InventoryItem(**payload.model_dump())
+def create_item(payload: InventoryIn, db: Session = Depends(get_db),
+                uid: Optional[int] = Depends(current_user_id)):
+    item = InventoryItem(user_id=uid, **payload.model_dump())
     db.add(item)
     db.flush()
     insert_batch(db, item.id, item.quantity, item.cost_price)   # opening cost lot
@@ -60,8 +60,9 @@ def create_item(payload: InventoryIn, db: Session = Depends(get_db)):
 
 
 @router.patch("/{item_id}", response_model=InventoryOut)
-def update_item(item_id: int, payload: InventoryUpdate, db: Session = Depends(get_db)):
-    item = db.get(InventoryItem, item_id)
+def update_item(item_id: int, payload: InventoryUpdate, db: Session = Depends(get_db),
+                uid: Optional[int] = Depends(current_user_id)):
+    item = get_owned(db, InventoryItem, item_id, uid)
     if not item:
         raise HTTPException(404, "Inventory item not found")
     for k, v in payload.model_dump(exclude_unset=True).items():
@@ -72,8 +73,9 @@ def update_item(item_id: int, payload: InventoryUpdate, db: Session = Depends(ge
 
 
 @router.delete("/{item_id}")
-def delete_item(item_id: int, db: Session = Depends(get_db)):
-    item = db.get(InventoryItem, item_id)
+def delete_item(item_id: int, db: Session = Depends(get_db),
+                uid: Optional[int] = Depends(current_user_id)):
+    item = get_owned(db, InventoryItem, item_id, uid)
     if not item:
         raise HTTPException(404, "Inventory item not found")
     db.delete(item)
@@ -82,8 +84,9 @@ def delete_item(item_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{item_id}/sell", response_model=SaleOut, status_code=201)
-def sell_item(item_id: int, payload: SellIn, db: Session = Depends(get_db)):
-    item = db.get(InventoryItem, item_id)
+def sell_item(item_id: int, payload: SellIn, db: Session = Depends(get_db),
+              uid: Optional[int] = Depends(current_user_id)):
+    item = get_owned(db, InventoryItem, item_id, uid)
     if not item:
         raise HTTPException(404, "Inventory item not found")
     qty = payload.quantity_sold
@@ -100,6 +103,7 @@ def sell_item(item_id: int, payload: SellIn, db: Session = Depends(get_db)):
         item.quantity = (item.quantity or 0) - qty
 
     sale = Sale(
+        user_id=uid,
         inventory_id=item.id,
         product_name=item.product_name,
         quantity_sold=qty,

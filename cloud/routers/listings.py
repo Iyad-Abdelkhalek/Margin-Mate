@@ -1,23 +1,25 @@
 """eBay listings API — records plus the server-side publish/end flow (tokens live
-Fernet-encrypted in the settings table; see cloud/ebay_publish.py)."""
+Fernet-encrypted per user in the settings table; see cloud/ebay_publish.py)."""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import require_api_key
+from ..auth import current_user_id
 from ..db import get_db
 from ..models import EbayListing
 from ..schemas import EbayListingIn, EbayListingOut
+from ..scoping import get_owned, owned
 
-router = APIRouter(prefix="/listings", tags=["listings"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/listings", tags=["listings"])
 
 
 @router.get("", response_model=list[EbayListingOut])
-def list_listings(db: Session = Depends(get_db), status: Optional[str] = None,
-                  sku: Optional[str] = None, limit: int = Query(200, le=1000)):
-    stmt = select(EbayListing)
+def list_listings(db: Session = Depends(get_db), uid: Optional[int] = Depends(current_user_id),
+                  status: Optional[str] = None, sku: Optional[str] = None,
+                  limit: int = Query(200, le=1000)):
+    stmt = owned(select(EbayListing), EbayListing, uid)
     if status:
         stmt = stmt.where(EbayListing.status == status)
     if sku:
@@ -27,16 +29,18 @@ def list_listings(db: Session = Depends(get_db), status: Optional[str] = None,
 
 
 @router.get("/{listing_id}", response_model=EbayListingOut)
-def get_listing(listing_id: int, db: Session = Depends(get_db)):
-    row = db.get(EbayListing, listing_id)
+def get_listing(listing_id: int, db: Session = Depends(get_db),
+                uid: Optional[int] = Depends(current_user_id)):
+    row = get_owned(db, EbayListing, listing_id, uid)
     if not row:
         raise HTTPException(404, "Listing not found")
     return row
 
 
 @router.post("", response_model=EbayListingOut, status_code=201)
-def create_listing(payload: EbayListingIn, db: Session = Depends(get_db)):
-    row = EbayListing(**payload.model_dump())
+def create_listing(payload: EbayListingIn, db: Session = Depends(get_db),
+                   uid: Optional[int] = Depends(current_user_id)):
+    row = EbayListing(user_id=uid, **payload.model_dump())
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -44,8 +48,9 @@ def create_listing(payload: EbayListingIn, db: Session = Depends(get_db)):
 
 
 @router.patch("/{listing_id}", response_model=EbayListingOut)
-def update_listing(listing_id: int, payload: EbayListingIn, db: Session = Depends(get_db)):
-    row = db.get(EbayListing, listing_id)
+def update_listing(listing_id: int, payload: EbayListingIn, db: Session = Depends(get_db),
+                   uid: Optional[int] = Depends(current_user_id)):
+    row = get_owned(db, EbayListing, listing_id, uid)
     if not row:
         raise HTTPException(404, "Listing not found")
     for k, v in payload.model_dump(exclude_unset=True).items():
@@ -56,8 +61,9 @@ def update_listing(listing_id: int, payload: EbayListingIn, db: Session = Depend
 
 
 @router.delete("/{listing_id}")
-def delete_listing(listing_id: int, db: Session = Depends(get_db)):
-    row = db.get(EbayListing, listing_id)
+def delete_listing(listing_id: int, db: Session = Depends(get_db),
+                   uid: Optional[int] = Depends(current_user_id)):
+    row = get_owned(db, EbayListing, listing_id, uid)
     if not row:
         raise HTTPException(404, "Listing not found")
     db.delete(row)
@@ -66,16 +72,17 @@ def delete_listing(listing_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{listing_id}/publish", response_model=EbayListingOut)
-def publish_listing(listing_id: int, db: Session = Depends(get_db)):
+def publish_listing(listing_id: int, db: Session = Depends(get_db),
+                    uid: Optional[int] = Depends(current_user_id)):
     """Publish this record to eBay (inventory item -> offer -> publish)."""
     import ebay_listing as _el
 
     from .. import ebay_publish
-    row = db.get(EbayListing, listing_id)
+    row = get_owned(db, EbayListing, listing_id, uid)
     if not row:
         raise HTTPException(404, "Listing not found")
     try:
-        ebay_publish.publish(db, row)
+        ebay_publish.publish(db, row, uid)
     except _el.EbayListingError as e:
         raise HTTPException(502, str(e))
     db.refresh(row)
@@ -83,16 +90,17 @@ def publish_listing(listing_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{listing_id}/end", response_model=EbayListingOut)
-def end_listing(listing_id: int, db: Session = Depends(get_db)):
+def end_listing(listing_id: int, db: Session = Depends(get_db),
+                uid: Optional[int] = Depends(current_user_id)):
     """Withdraw the live eBay offer behind this record."""
     import ebay_listing as _el
 
     from .. import ebay_publish
-    row = db.get(EbayListing, listing_id)
+    row = get_owned(db, EbayListing, listing_id, uid)
     if not row:
         raise HTTPException(404, "Listing not found")
     try:
-        ebay_publish.end(db, row)
+        ebay_publish.end(db, row, uid)
     except _el.EbayListingError as e:
         raise HTTPException(502, str(e))
     db.refresh(row)
