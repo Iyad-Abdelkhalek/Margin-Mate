@@ -28,6 +28,7 @@ class Order(Base):
     __tablename__ = "orders"
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    source_ref = Column(String, unique=True, index=True, nullable=True)  # e.g. "local:<sqlite id>" for import idempotency
     merchant = Column(String, index=True)
     order_number = Column(String, index=True)
     status = Column(String, index=True)
@@ -82,6 +83,61 @@ class ProductCache(Base):
     retailer = Column(String, primary_key=True)
     sku = Column(String, primary_key=True)
     product_name = Column(Text)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+
+class InventoryItem(Base):
+    __tablename__ = "inventory"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    source_ref = Column(String, unique=True, index=True, nullable=True)  # e.g. "local:<sqlite id>" for import idempotency
+    product_name = Column(Text)
+    sku = Column(String, index=True)
+    category = Column(String)
+    retailer = Column(String)
+    order_number = Column(String)
+    quantity = Column(Integer, default=0)
+    cost_price = Column(Float, default=0.0)
+    sale_price = Column(Float)
+    notes = Column(Text)
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+    sales = relationship("Sale", back_populates="item")
+
+
+class Sale(Base):
+    __tablename__ = "sales"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    source_ref = Column(String, unique=True, index=True, nullable=True)  # e.g. "local:<sqlite id>" for import idempotency
+    inventory_id = Column(Integer, ForeignKey("inventory.id"), index=True, nullable=True)
+    product_name = Column(Text)
+    quantity_sold = Column(Integer, default=1)
+    sale_price = Column(Float, default=0.0)   # per-unit (matches the app's semantics)
+    cost_price = Column(Float, default=0.0)   # per-unit
+    shipping_cost = Column(Float, default=0.0)
+    sale_date = Column(String, index=True)
+    order_ref = Column(String)
+    platform = Column(String)
+    status = Column(String, default="completed", index=True)
+    notes = Column(Text)
+    created_at = Column(DateTime, default=_now)
+
+    item = relationship("InventoryItem", back_populates="sales")
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    source_ref = Column(String, unique=True, index=True, nullable=True)  # e.g. "local:<sqlite id>" for import idempotency
+    description = Column(Text)
+    amount = Column(Float, default=0.0)
+    category = Column(String, default="Other")
+    expense_date = Column(String, index=True)
+    notes = Column(Text)
+    created_at = Column(DateTime, default=_now)
     updated_at = Column(DateTime, default=_now, onupdate=_now)
 
 

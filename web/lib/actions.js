@@ -1,0 +1,206 @@
+"use server";
+// Server actions — every mutation the UI can perform, executed server-side so the
+// API key never reaches the browser. Numbers arrive as form strings; _num/_int
+// coerce them ("" -> undefined so PATCHes stay partial).
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+
+import { apiSend } from "./api";
+
+const _s = (fd, k) => {
+  const v = fd.get(k);
+  return v == null || v === "" ? undefined : String(v).trim() || undefined;
+};
+const _num = (fd, k) => {
+  const v = fd.get(k);
+  return v == null || v === "" ? undefined : Number(v);
+};
+const _int = (fd, k) => {
+  const v = _num(fd, k);
+  return v === undefined ? undefined : Math.trunc(v);
+};
+
+function _refresh(...paths) {
+  for (const p of paths) revalidatePath(p);
+}
+
+/* ── Orders ─────────────────────────────────────────── */
+
+export async function createOrder(fd) {
+  await apiSend("/orders", "POST", {
+    merchant: _s(fd, "merchant") || "Other",
+    order_number: _s(fd, "order_number"),
+    status: _s(fd, "status") || "confirmed",
+    amount: _num(fd, "amount"),
+    order_date: _s(fd, "order_date"),
+    quantity: _int(fd, "quantity"),
+    items: _s(fd, "item_name")
+      ? [{ name: _s(fd, "item_name"), quantity: _int(fd, "quantity") || 1 }]
+      : [],
+  });
+  _refresh("/orders", "/dashboard");
+  redirect("/orders");
+}
+
+export async function updateOrder(id, fd) {
+  await apiSend(`/orders/${id}`, "PATCH", {
+    status: _s(fd, "status"),
+    amount: _num(fd, "amount"),
+    tracking_number: _s(fd, "tracking_number"),
+    carrier: _s(fd, "carrier"),
+    estimated_delivery: _s(fd, "estimated_delivery"),
+  });
+  _refresh("/orders", `/orders/${id}`, "/dashboard");
+  redirect(`/orders/${id}`);
+}
+
+export async function deleteOrder(id) {
+  await apiSend(`/orders/${id}`, "DELETE");
+  _refresh("/orders", "/dashboard");
+  redirect("/orders");
+}
+
+export async function refreshTracking() {
+  await apiSend("/jobs/tracking", "POST");
+  _refresh("/dashboard", "/orders");
+}
+
+/* ── Inventory + sell flow ──────────────────────────── */
+
+export async function createInventoryItem(fd) {
+  await apiSend("/inventory", "POST", {
+    product_name: _s(fd, "product_name") || "(unnamed)",
+    sku: _s(fd, "sku"),
+    category: _s(fd, "category"),
+    retailer: _s(fd, "retailer"),
+    order_number: _s(fd, "order_number"),
+    quantity: _int(fd, "quantity") ?? 0,
+    cost_price: _num(fd, "cost_price") ?? 0,
+    sale_price: _num(fd, "sale_price"),
+    notes: _s(fd, "notes"),
+  });
+  _refresh("/inventory", "/analytics");
+  redirect("/inventory");
+}
+
+export async function updateInventoryItem(id, fd) {
+  await apiSend(`/inventory/${id}`, "PATCH", {
+    product_name: _s(fd, "product_name"),
+    sku: _s(fd, "sku"),
+    category: _s(fd, "category"),
+    retailer: _s(fd, "retailer"),
+    quantity: _int(fd, "quantity"),
+    cost_price: _num(fd, "cost_price"),
+    sale_price: _num(fd, "sale_price"),
+    notes: _s(fd, "notes"),
+  });
+  _refresh("/inventory", `/inventory/${id}`, "/analytics");
+  redirect(`/inventory/${id}`);
+}
+
+export async function deleteInventoryItem(id) {
+  await apiSend(`/inventory/${id}`, "DELETE");
+  _refresh("/inventory", "/analytics");
+  redirect("/inventory");
+}
+
+export async function sellInventoryItem(id, fd) {
+  await apiSend(`/inventory/${id}/sell`, "POST", {
+    quantity_sold: _int(fd, "quantity_sold") ?? 1,
+    sale_price: _num(fd, "sale_price") ?? 0,
+    sale_date: _s(fd, "sale_date"),
+    platform: _s(fd, "platform"),
+    order_ref: _s(fd, "order_ref"),
+    shipping_cost: _num(fd, "shipping_cost") ?? 0,
+    notes: _s(fd, "notes"),
+  });
+  _refresh("/inventory", `/inventory/${id}`, "/sales", "/analytics", "/reports");
+  redirect("/sales");
+}
+
+/* ── Sales ──────────────────────────────────────────── */
+
+export async function createSale(fd) {
+  await apiSend("/sales", "POST", {
+    product_name: _s(fd, "product_name") || "(unnamed)",
+    quantity_sold: _int(fd, "quantity_sold") ?? 1,
+    sale_price: _num(fd, "sale_price") ?? 0,
+    cost_price: _num(fd, "cost_price") ?? 0,
+    sale_date: _s(fd, "sale_date"),
+    platform: _s(fd, "platform"),
+    order_ref: _s(fd, "order_ref"),
+    shipping_cost: _num(fd, "shipping_cost") ?? 0,
+    notes: _s(fd, "notes"),
+  });
+  _refresh("/sales", "/analytics", "/reports");
+  redirect("/sales");
+}
+
+export async function deleteSale(id) {
+  await apiSend(`/sales/${id}`, "DELETE");
+  _refresh("/sales", "/inventory", "/analytics", "/reports");
+}
+
+/* ── Expenses ───────────────────────────────────────── */
+
+export async function createExpense(fd) {
+  await apiSend("/expenses", "POST", {
+    description: _s(fd, "description") || "(no description)",
+    amount: _num(fd, "amount") ?? 0,
+    category: _s(fd, "category") || "Other",
+    expense_date: _s(fd, "expense_date"),
+    notes: _s(fd, "notes"),
+  });
+  _refresh("/expenses", "/reports");
+  redirect("/expenses");
+}
+
+export async function updateExpense(id, fd) {
+  await apiSend(`/expenses/${id}`, "PATCH", {
+    description: _s(fd, "description"),
+    amount: _num(fd, "amount"),
+    category: _s(fd, "category"),
+    expense_date: _s(fd, "expense_date"),
+  });
+  _refresh("/expenses", "/reports");
+  redirect("/expenses");
+}
+
+export async function deleteExpense(id) {
+  await apiSend(`/expenses/${id}`, "DELETE");
+  _refresh("/expenses", "/reports");
+}
+
+/* ── eBay listings ──────────────────────────────────── */
+
+export async function createListing(fd) {
+  await apiSend("/listings", "POST", {
+    sku: _s(fd, "sku"),
+    title: _s(fd, "title"),
+    price: _num(fd, "price"),
+    quantity: _int(fd, "quantity"),
+    condition: _s(fd, "condition"),
+    status: _s(fd, "status") || "draft",
+  });
+  _refresh("/listings");
+  redirect("/listings");
+}
+
+export async function updateListing(id, fd) {
+  await apiSend(`/listings/${id}`, "PATCH", {
+    sku: _s(fd, "sku"),
+    title: _s(fd, "title"),
+    price: _num(fd, "price"),
+    quantity: _int(fd, "quantity"),
+    condition: _s(fd, "condition"),
+    status: _s(fd, "status"),
+  });
+  _refresh("/listings", `/listings/${id}`);
+  redirect(`/listings/${id}`);
+}
+
+export async function deleteListing(id) {
+  await apiSend(`/listings/${id}`, "DELETE");
+  _refresh("/listings");
+  redirect("/listings");
+}

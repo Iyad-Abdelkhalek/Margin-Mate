@@ -7,10 +7,12 @@ cache into the cloud source of truth. Idempotent — orders match by
 
     python -m cloud.importer path/to/orders.db
 """
+import datetime
 import json
 import sqlite3
 
-from .models import EbayListing, Order, OrderItem, ProductCache, TrackingSnapshot
+from .models import (EbayListing, Expense, InventoryItem, Order, OrderItem,
+                     ProductCache, Sale, TrackingSnapshot)
 
 _ORDER_FIELDS = (
     "merchant", "order_number", "status", "item_description", "amount", "currency",
@@ -24,6 +26,20 @@ _EBAY_FIELDS = (
 )
 
 
+def _parse_dt(value):
+    """Flask stores timestamps as strings; coerce to datetime (or None)."""
+    if not value:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace(" ", "T")[:26])
+    except ValueError:
+        return None
+
+
+def _not_demo(row):
+    return not row.get("is_demo")
+
+
 def _has_table(conn, name):
     return conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
@@ -35,16 +51,22 @@ def _rows(conn, table):
 
 def import_from_sqlite(sqlite_path, session, user_id=None):
     """Import a Flask orders.db into the cloud DB via an active SQLAlchemy session.
-    Returns a report {orders, items, tracking, products}."""
-    report = {"orders": 0, "items": 0, "tracking": 0, "products": 0, "listings": 0}
+    Returns a report {orders, items, tracking, products, listings, inventory, sales, expenses}."""
+    report = {"orders": 0, "items": 0, "tracking": 0, "products": 0, "listings": 0,
+              "inventory": 0, "sales": 0, "expenses": 0}
     conn = sqlite3.connect(sqlite_path)
     conn.row_factory = sqlite3.Row
     try:
         id_map = {}                                     # old sqlite order id -> cloud Order
         for row in _rows(conn, "orders"):
             data = {k: row.get(k) for k in _ORDER_FIELDS}
-            existing = None
-            if data["order_number"]:
+            data["order_number"] = data["order_number"] or None   # "" -> None
+            ref = f"local:{row['id']}"
+            # source_ref pins each sqlite row to one cloud row (identical repeat
+            # purchases stay separate); the order_number match covers rows that
+            # were imported before source_ref existed.
+            existing = session.query(Order).filter_by(source_ref=ref).first()
+            if not existing and data["order_number"]:
                 existing = (session.query(Order)
                             .filter_by(merchant=data["merchant"], order_number=data["order_number"])
                             .first())
@@ -56,6 +78,7 @@ def import_from_sqlite(sqlite_path, session, user_id=None):
                 order = Order(user_id=user_id, **data)
                 session.add(order)
                 report["orders"] += 1
+            order.source_ref = ref
             session.flush()
             id_map[row["id"]] = order
 
@@ -123,6 +146,70 @@ def import_from_sqlite(sqlite_path, session, user_id=None):
                 else:
                     session.add(EbayListing(user_id=user_id, **data))
                 report["listings"] += 1
+
+        inv_map = {}                                    # old sqlite inventory id -> cloud item
+        if _has_table(conn, "inventory"):
+            for row in _rows(conn, "inventory"):
+                if not _not_demo(row):
+                    continue
+                ref = f"local:{row['id']}"
+                existing = session.query(InventoryItem).filter_by(source_ref=ref).first()
+                if existing:
+                    item = existing
+                else:
+                    item = InventoryItem(user_id=user_id, source_ref=ref)
+                    session.add(item)
+                    report["inventory"] += 1
+                for k in ("product_name", "sku", "category", "retailer", "order_number",
+                          "quantity", "cost_price", "sale_price", "notes"):
+                    setattr(item, k, row.get(k))
+                if _parse_dt(row.get("created_at")):
+                    item.created_at = _parse_dt(row["created_at"])
+                session.flush()
+                inv_map[row["id"]] = item
+
+        if _has_table(conn, "sales"):
+            for row in _rows(conn, "sales"):
+                if not _not_demo(row):
+                    continue
+                ref = f"local:{row['id']}"
+                if session.query(Sale).filter_by(source_ref=ref).first():
+                    continue                            # sales are immutable facts — skip
+                item = inv_map.get(row.get("inventory_id"))
+                session.add(Sale(
+                    user_id=user_id,
+                    source_ref=ref,
+                    inventory_id=item.id if item else None,
+                    product_name=row.get("product_name"),
+                    quantity_sold=row.get("quantity_sold"),
+                    sale_price=row.get("sale_price"),
+                    cost_price=row.get("cost_price"),
+                    shipping_cost=row.get("shipping_cost") or 0,
+                    sale_date=row.get("sale_date"),
+                    order_ref=row.get("order_ref"),
+                    platform=row.get("platform"),
+                    status=row.get("status") or "completed",
+                    notes=row.get("notes"),
+                ))
+                report["sales"] += 1
+
+        if _has_table(conn, "expenses"):
+            for row in _rows(conn, "expenses"):
+                if not _not_demo(row):
+                    continue
+                ref = f"local:{row['id']}"
+                if session.query(Expense).filter_by(source_ref=ref).first():
+                    continue
+                session.add(Expense(
+                    user_id=user_id,
+                    source_ref=ref,
+                    description=row.get("description"),
+                    amount=row.get("amount"),
+                    category=row.get("category") or "Other",
+                    expense_date=row.get("expense_date"),
+                    notes=row.get("notes"),
+                ))
+                report["expenses"] += 1
 
         session.commit()
     finally:

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { getListings } from "../../../lib/api";
+import { createListing } from "../../../lib/actions";
 import StatusPill from "../../../components/StatusPill";
+import Dlg from "../../../components/Dlg";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Listings" };
@@ -15,9 +17,35 @@ export default async function Listings({ searchParams }) {
 
   return (
     <>
-      <div className="page-head">
-        <div className="eyebrow">Selling on eBay</div>
-        <h1 className="page-title">Listings</h1>
+      <div className="page-head-row">
+        <div className="page-head">
+          <div className="eyebrow">Selling on eBay</div>
+          <h1 className="page-title">Listings</h1>
+        </div>
+        <div className="head-actions">
+          <Dlg label="+ New listing" title="Draft an eBay listing">
+            <form action={createListing} className="form-grid">
+              <label className="field wide"><span>Title</span>
+                <input className="input" name="title" required maxLength={80}
+                       placeholder="Pokémon TCG Prismatic Evolutions ETB — Sealed AU" /></label>
+              <label className="field"><span>SKU</span>
+                <input className="input" name="sku" /></label>
+              <label className="field"><span>Condition</span>
+                <select className="select" name="condition" defaultValue="NEW">
+                  {["NEW", "LIKE_NEW", "USED_EXCELLENT", "USED_GOOD"].map((c) => (
+                    <option key={c} value={c}>{c.replace("_", " ").toLowerCase()}</option>
+                  ))}
+                </select></label>
+              <label className="field"><span>Price (AUD)</span>
+                <input className="input" name="price" type="number" step="0.01" min="0" required /></label>
+              <label className="field"><span>Quantity</span>
+                <input className="input" name="quantity" type="number" min="1" defaultValue="1" /></label>
+              <div className="form-foot">
+                <button className="btn btn-primary" type="submit">Save draft</button>
+              </div>
+            </form>
+          </Dlg>
+        </div>
       </div>
 
       <div className="filters">
@@ -41,13 +69,13 @@ export default async function Listings({ searchParams }) {
             <div className="card">
               <div className="empty">
                 <strong>No listings yet</strong>
-                List an item from your inventory and it will show up here with its live status.
+                Draft one here, or publish from the app — statuses stay in sync either way.
               </div>
             </div>
           ) : (
             <div className="card">
               {listings.map((l) => (
-                <div className="row" key={l.id}>
+                <Link href={`/listings/${l.id}`} className="row row-click" key={l.id}>
                   <div>
                     <div className="row-merchant mono">{l.sku || "—"}</div>
                     <div className="row-order">{l.marketplace || "EBAY_AU"}</div>
@@ -58,7 +86,7 @@ export default async function Listings({ searchParams }) {
                   </div>
                   <div className="row-amt">{l.price != null ? `$${Number(l.price).toFixed(2)}` : "—"}</div>
                   <StatusPill status={l.status} />
-                </div>
+                </Link>
               ))}
             </div>
           )}

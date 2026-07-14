@@ -1,10 +1,11 @@
+import Link from "next/link";
 import StatusPill from "./StatusPill";
 
 function money(v) {
   return v == null ? "—" : `$${Number(v).toFixed(2)}`;
 }
 
-export default function OrderList({ orders }) {
+export default function OrderList({ orders, link = false }) {
   if (!orders.length) {
     return (
       <div className="card">
@@ -22,8 +23,8 @@ export default function OrderList({ orders }) {
         const sub = o.carrier
           ? `${o.carrier}${o.tracking_number ? ` · ${o.tracking_number}` : " · no tracking yet"}`
           : (o.order_date || "");
-        return (
-          <div className="row" key={o.id}>
+        const body = (
+          <>
             <div>
               <div className="row-merchant">{o.merchant || "—"}</div>
               <div className="row-order mono">#{o.order_number || o.id}</div>
@@ -34,7 +35,12 @@ export default function OrderList({ orders }) {
             </div>
             <div className="row-amt">{money(o.amount)}</div>
             <StatusPill status={o.status} />
-          </div>
+          </>
+        );
+        return link ? (
+          <Link href={`/orders/${o.id}`} className="row row-click" key={o.id}>{body}</Link>
+        ) : (
+          <div className="row" key={o.id}>{body}</div>
         );
       })}
     </div>

@@ -54,7 +54,8 @@ def test_import_migrates_everything(tmp_path, session):
     fpath = str(tmp_path / "orders.db")
     _make_flask_db(fpath)
     rep = import_from_sqlite(fpath, session)
-    assert rep == {"orders": 1, "items": 1, "tracking": 1, "products": 1, "listings": 0}
+    assert rep == {"orders": 1, "items": 1, "tracking": 1, "products": 1, "listings": 0,
+                   "inventory": 0, "sales": 0, "expenses": 0}
 
     o = session.query(Order).filter_by(order_number="620121009").first()
     assert o.merchant == "Kmart" and o.amount == 76.5

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { getOrders } from "../../../lib/api";
+import { createOrder } from "../../../lib/actions";
 import OrderList from "../../../components/OrderList";
+import Dlg from "../../../components/Dlg";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Orders" };
@@ -32,9 +34,36 @@ export default async function Orders({ searchParams }) {
 
   return (
     <>
-      <div className="page-head">
-        <div className="eyebrow">Every order, one place</div>
-        <h1 className="page-title">Orders</h1>
+      <div className="page-head-row">
+        <div className="page-head">
+          <div className="eyebrow">Every order, one place</div>
+          <h1 className="page-title">Orders</h1>
+        </div>
+        <div className="head-actions">
+          <Dlg label="+ Add order" title="Add an order">
+            <form action={createOrder} className="form-grid">
+              <label className="field"><span>Merchant</span>
+                <input className="input" name="merchant" placeholder="Kmart" required /></label>
+              <label className="field"><span>Order number</span>
+                <input className="input" name="order_number" placeholder="620-1234567" /></label>
+              <label className="field"><span>Amount (AUD)</span>
+                <input className="input" name="amount" type="number" step="0.01" min="0" /></label>
+              <label className="field"><span>Order date</span>
+                <input className="input" name="order_date" type="date" /></label>
+              <label className="field"><span>Status</span>
+                <select className="select" name="status" defaultValue="confirmed">
+                  {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select></label>
+              <label className="field"><span>Quantity</span>
+                <input className="input" name="quantity" type="number" min="1" /></label>
+              <label className="field wide"><span>Item</span>
+                <input className="input" name="item_name" placeholder="Pokémon TCG Booster Bundle" /></label>
+              <div className="form-foot">
+                <button className="btn btn-primary" type="submit">Add order</button>
+              </div>
+            </form>
+          </Dlg>
+        </div>
       </div>
 
       <div className="filters">
@@ -65,7 +94,7 @@ export default async function Orders({ searchParams }) {
           <div className="section-title">
             {noFilter ? "All orders" : "Filtered"} <span className="count">{orders.length}</span>
           </div>
-          <OrderList orders={orders} />
+          <OrderList orders={orders} link />
         </>
       )}
     </>

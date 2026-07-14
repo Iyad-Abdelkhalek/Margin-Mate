@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getOrders } from "../../../lib/api";
+import { refreshTracking } from "../../../lib/actions";
 import OrderList from "../../../components/OrderList";
 
 export const dynamic = "force-dynamic";
@@ -110,9 +111,16 @@ export default async function Dashboard() {
 
   return (
     <>
-      <div className="page-head">
-        <div className="eyebrow">Overview</div>
-        <h1 className="page-title">Your desk</h1>
+      <div className="page-head-row">
+        <div className="page-head">
+          <div className="eyebrow">Overview</div>
+          <h1 className="page-title">Your desk</h1>
+        </div>
+        <form action={refreshTracking}>
+          <button className="btn btn-ghost btn-sm" type="submit" title="Poll couriers for every tracked parcel">
+            ↻ Refresh tracking
+          </button>
+        </form>
       </div>
 
       {orders.length === 0 ? (
@@ -142,7 +150,7 @@ export default async function Dashboard() {
             Recent orders <span className="count">latest {recent.length}</span>
             <Link href="/orders" className="section-link">All orders →</Link>
           </div>
-          <OrderList orders={recent} />
+          <OrderList orders={recent} link />
         </>
       )}
     </>

@@ -92,6 +92,99 @@ class ProductCacheOut(ProductCacheIn):
     model_config = ConfigDict(from_attributes=True)
 
 
+class InventoryIn(BaseModel):
+    product_name: str
+    sku: Optional[str] = None
+    category: Optional[str] = None
+    retailer: Optional[str] = None
+    order_number: Optional[str] = None
+    quantity: int = 0
+    cost_price: float = 0.0
+    sale_price: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class InventoryUpdate(BaseModel):
+    """Partial update — only provided fields change."""
+    product_name: Optional[str] = None
+    sku: Optional[str] = None
+    category: Optional[str] = None
+    retailer: Optional[str] = None
+    order_number: Optional[str] = None
+    quantity: Optional[int] = None
+    cost_price: Optional[float] = None
+    sale_price: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class InventoryOut(InventoryIn):
+    id: int
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SellIn(BaseModel):
+    """Sell from inventory. `sale_price` is the TOTAL received for the lot
+    (the stored per-unit price is total / quantity, matching the app)."""
+    quantity_sold: int = 1
+    sale_price: float
+    sale_date: Optional[str] = None
+    platform: Optional[str] = None
+    order_ref: Optional[str] = None
+    shipping_cost: float = 0.0
+    notes: Optional[str] = None
+
+
+class SaleIn(BaseModel):
+    """Manual sale not linked to inventory (cost basis supplied directly).
+    `sale_price` is the TOTAL for the lot, like SellIn."""
+    product_name: str
+    quantity_sold: int = 1
+    sale_price: float
+    cost_price: float = 0.0            # per-unit
+    sale_date: Optional[str] = None
+    platform: Optional[str] = None
+    order_ref: Optional[str] = None
+    shipping_cost: float = 0.0
+    notes: Optional[str] = None
+
+
+class SaleOut(BaseModel):
+    id: int
+    inventory_id: Optional[int] = None
+    product_name: Optional[str] = None
+    quantity_sold: Optional[int] = None
+    sale_price: Optional[float] = None
+    cost_price: Optional[float] = None
+    shipping_cost: Optional[float] = None
+    sale_date: Optional[str] = None
+    order_ref: Optional[str] = None
+    platform: Optional[str] = None
+    status: Optional[str] = None
+    notes: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ExpenseIn(BaseModel):
+    description: str
+    amount: float
+    category: str = "Other"
+    expense_date: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ExpenseUpdate(BaseModel):
+    description: Optional[str] = None
+    amount: Optional[float] = None
+    category: Optional[str] = None
+    expense_date: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ExpenseOut(ExpenseIn):
+    id: int
+    model_config = ConfigDict(from_attributes=True)
+
+
 class EbayListingIn(BaseModel):
     sku: Optional[str] = None
     inventory_id: Optional[int] = None
