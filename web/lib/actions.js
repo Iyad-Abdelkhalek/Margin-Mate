@@ -62,7 +62,49 @@ export async function deleteOrder(id) {
 
 export async function refreshTracking() {
   await apiSend("/jobs/tracking", "POST");
-  _refresh("/dashboard", "/orders");
+  _refresh("/dashboard", "/orders", "/parcels");
+}
+
+export async function duplicateOrder(id) {
+  const src = await apiSend(`/orders/${id}`, "GET");
+  const copy = await apiSend("/orders", "POST", {
+    merchant: src.merchant || "Other",
+    order_number: src.order_number ? `${src.order_number}-copy` : undefined,
+    status: "confirmed",
+    amount: src.amount,
+    order_date: src.order_date,
+    quantity: src.quantity,
+    items: (src.items || []).map(({ name, sku, quantity, unit_price }) => ({ name, sku, quantity, unit_price })),
+  });
+  _refresh("/orders", "/dashboard");
+  redirect(`/orders/${copy.id}`);
+}
+
+/* ── Preorders ──────────────────────────────────────── */
+
+export async function createPreorder(fd) {
+  await apiSend("/preorders", "POST", {
+    product_name: _s(fd, "product_name") || "(unnamed)",
+    supplier: _s(fd, "supplier"),
+    order_number: _s(fd, "order_number"),
+    quantity: _int(fd, "quantity") ?? 1,
+    unit_cost: _num(fd, "unit_cost") ?? 0,
+    amount_paid: _num(fd, "amount_paid") ?? 0,
+    expected_date: _s(fd, "expected_date"),
+    notes: _s(fd, "notes"),
+  });
+  _refresh("/preorders");
+  redirect("/preorders");
+}
+
+export async function arrivePreorder(id) {
+  await apiSend(`/preorders/${id}/arrive`, "POST");
+  _refresh("/preorders", "/inventory", "/analytics");
+}
+
+export async function deletePreorder(id) {
+  await apiSend(`/preorders/${id}`, "DELETE");
+  _refresh("/preorders");
 }
 
 /* ── Inventory + sell flow ──────────────────────────── */

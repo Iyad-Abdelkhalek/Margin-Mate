@@ -49,6 +49,10 @@ export const getListing = (id) => api(`/listings/${id}`);
 export const getSold = (q, marketplace = "EBAY_AU") =>
   api(`/research/sold?q=${encodeURIComponent(q)}&marketplace=${marketplace}&limit=12`);
 
+export const getPreorders = (qs = "") => api(`/preorders${qs}`);
+export const getSummary = (month) => api(`/reports/summary${month ? `?month=${month}` : ""}`);
+export const getKmartStock = (sku, region = "National") =>
+  api(`/utilities/kmart-stock?sku=${encodeURIComponent(sku)}&region=${encodeURIComponent(region)}`);
 export const getInventory = (qs = "") => api(`/inventory${qs}`);
 export const getInventoryItem = (id) => api(`/inventory/${id}`);
 export const getSales = (qs = "") => api(`/sales${qs}`);

@@ -127,6 +127,25 @@ class Sale(Base):
     item = relationship("InventoryItem", back_populates="sales")
 
 
+class Preorder(Base):
+    __tablename__ = "preorders"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    source_ref = Column(String, unique=True, index=True, nullable=True)  # e.g. "local:<sqlite id>" for import idempotency
+    product_name = Column(Text)
+    supplier = Column(String)
+    order_number = Column(String)
+    quantity = Column(Integer, default=1)
+    unit_cost = Column(Float, default=0.0)
+    amount_paid = Column(Float, default=0.0)
+    expected_date = Column(String)
+    status = Column(String, default="pending", index=True)   # pending | arrived | cancelled
+    notes = Column(Text)
+    arrived_at = Column(DateTime)
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
+
+
 class Expense(Base):
     __tablename__ = "expenses"
     id = Column(Integer, primary_key=True)

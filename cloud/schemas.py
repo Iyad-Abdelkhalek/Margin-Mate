@@ -164,6 +164,36 @@ class SaleOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class PreorderIn(BaseModel):
+    product_name: str
+    supplier: Optional[str] = None
+    order_number: Optional[str] = None
+    quantity: int = 1
+    unit_cost: float = 0.0
+    amount_paid: float = 0.0
+    expected_date: Optional[str] = None
+    status: str = "pending"
+    notes: Optional[str] = None
+
+
+class PreorderUpdate(BaseModel):
+    product_name: Optional[str] = None
+    supplier: Optional[str] = None
+    order_number: Optional[str] = None
+    quantity: Optional[int] = None
+    unit_cost: Optional[float] = None
+    amount_paid: Optional[float] = None
+    expected_date: Optional[str] = None
+    status: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class PreorderOut(PreorderIn):
+    id: int
+    arrived_at: Optional[Any] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ExpenseIn(BaseModel):
     description: str
     amount: float

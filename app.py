@@ -1324,72 +1324,7 @@ def api_ebay_policies():
 
 
 # ── Utilities API ────────────────────────────────────────────────────────────
-
-# State → representative (capital city) postcode for Click & Collect lookups
-_KMART_STATE_POSTCODES = {
-    "NSW": "2000", "VIC": "3000", "QLD": "4000", "SA": "5000",
-    "WA":  "6000", "TAS": "7000", "NT":  "0800", "ACT": "2600",
-}
-_KMART_GQL = "https://api.kmart.com.au/gateway/graphql"
-_kmart_session = None
-
-
-def _kmart_prime():
-    """Create a curl_cffi session impersonating Chrome and prime Akamai cookies."""
-    from curl_cffi import requests as creq
-    sess = creq.Session(impersonate="chrome")
-    sess.get("https://www.kmart.com.au/", timeout=20)
-    return sess
-
-
-def _kmart_query(keycode, postcode):
-    """Run getProductAvailability for one keycode + postcode. Returns availability dict."""
-    import json as _json, urllib.parse
-    global _kmart_session
-
-    query = ("query getProductAvailability($input:ProductAvailabilityQueryInput!)"
-             "{getProductAvailability(input:$input){availability{"
-             "HOME_DELIVERY{keycode poolName stock{available}} "
-             "CLICK_AND_COLLECT{stock{totalAvailable} locations{location{state postcode}}}}}}")
-    variables = {"input": {
-        "country": "AU",
-        "fulfilmentMethods": ["HOME_DELIVERY", "CLICK_AND_COLLECT"],
-        "products": [{
-            # quantity caps the returned "available" figure, so request a huge
-            # number to surface the true national stock level.
-            "keycode": keycode, "quantity": 999999,
-            "isClickAndCollectOnly": False, "isNationalInventory": True,
-        }],
-        "postcode": postcode,
-    }}
-    qs = urllib.parse.urlencode({
-        "operationName": "getProductAvailability",
-        "query": query,
-        "variables": _json.dumps(variables),
-    })
-    url = f"{_KMART_GQL}?{qs}"
-    headers = {"Referer": "https://www.kmart.com.au/", "accept": "*/*"}
-
-    def _do():
-        return _kmart_session.get(url, headers=headers, timeout=25)
-
-    if _kmart_session is None:
-        _kmart_session = _kmart_prime()
-    resp = _do()
-    # Re-prime once if Akamai blocked (cookies expired)
-    if resp.status_code == 403:
-        _kmart_session = _kmart_prime()
-        resp = _do()
-
-    if resp.status_code != 200:
-        raise RuntimeError(f"Kmart returned HTTP {resp.status_code}")
-    data = _json.loads(resp.text)
-    if "errors" in data:
-        raise RuntimeError(data["errors"][0].get("message", "GraphQL error"))
-    avail = data.get("data", {}).get("getProductAvailability", {}).get("availability")
-    if avail is None:
-        raise RuntimeError("No availability data — SKU may not exist")
-    return avail
+# Kmart stock lookup lives in kmart_stock.py (shared with the cloud API).
 
 
 @app.route("/api/tracking", methods=["GET"])
@@ -1423,49 +1358,15 @@ def api_kmart_check_orders():
 
 @app.route("/api/utilities/kmart-stock", methods=["GET"])
 def api_kmart_stock():
+    import kmart_stock
     sku    = (request.args.get("sku")    or "").strip()
     region = (request.args.get("region") or "National").strip()
     if not sku:
         return jsonify({"error": "SKU is required"}), 400
-
     try:
-        # National Home Delivery number (postcode-independent pool).
-        base = _kmart_query(sku, "3000")
+        return jsonify(kmart_stock.check_stock(sku, region))
     except Exception as e:
         return jsonify({"error": str(e)}), 502
-
-    hd_list = base.get("HOME_DELIVERY") or []
-    hd = hd_list[0] if hd_list else {}
-    home_delivery = hd.get("stock", {}).get("available", 0)
-    pool = hd.get("poolName")
-
-    # Click & Collect per state (each state queried at its capital postcode).
-    states_to_check = (
-        list(_KMART_STATE_POSTCODES.items())
-        if region == "National"
-        else [(region, _KMART_STATE_POSTCODES.get(region, "3000"))]
-    )
-
-    state_rows = []
-    for st, pc in states_to_check:
-        try:
-            avail = _kmart_query(sku, pc)
-            cnc_list = avail.get("CLICK_AND_COLLECT") or []
-            cnc = cnc_list[0] if cnc_list else {}
-            total = cnc.get("stock", {}).get("totalAvailable", 0)
-            stores = len(cnc.get("locations") or [])
-        except Exception:
-            total, stores = None, None
-        state_rows.append({"state": st, "postcode": pc, "cnc_total": total, "stores": stores})
-
-    return jsonify({
-        "ok":            True,
-        "sku":           sku,
-        "region":        region,
-        "home_delivery": home_delivery,
-        "pool":          pool,
-        "states":        state_rows,
-    })
 
 
 # ── Startup ───────────────────────────────────────────────────────────────────

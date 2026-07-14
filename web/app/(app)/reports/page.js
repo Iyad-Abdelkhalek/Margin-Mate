@@ -1,11 +1,22 @@
 import Link from "next/link";
-import { getFinancialYears, getTaxReport } from "../../../lib/api";
+import { getFinancialYears, getSummary, getTaxReport } from "../../../lib/api";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Tax Reports" };
 
 function money(v) {
   return v == null ? "—" : `$${Number(v).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function lastMonths(n = 6) {
+  const now = new Date();
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    return {
+      key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
+      lbl: d.toLocaleString("en-AU", { month: "short", year: "2-digit" }),
+    };
+  });
 }
 
 export default async function Reports({ searchParams }) {
@@ -22,6 +33,10 @@ export default async function Reports({ searchParams }) {
     ({ data: r, error } = await getTaxReport(`?fy=${fy}`));
     if (error) return <div className="banner">{error}</div>;
   }
+
+  const months = lastMonths();
+  const m = /^\d{4}-\d{2}$/.test(searchParams?.m || "") ? searchParams.m : months[0].key;
+  const { data: s } = await getSummary(m);
 
   return (
     <>
@@ -96,6 +111,30 @@ export default async function Reports({ searchParams }) {
           )}
         </div>
       </div>
+
+      {s && (
+        <>
+          <div className="section-title" style={{ marginTop: 34 }}>
+            Month at a glance <span className="count">{s.month}</span>
+          </div>
+          <div className="filters">
+            {months.map((mo) => (
+              <Link key={mo.key} className={`chip ${mo.key === m ? "on" : ""}`}
+                    href={`/reports?fy=${fy}&m=${mo.key}#month`} scroll={false}>
+                {mo.lbl}
+              </Link>
+            ))}
+          </div>
+          <div className="kpis" id="month">
+            <div className="kpi"><div className="kpi-val">{money(s.revenue)}</div><div className="kpi-lbl">Revenue · {s.sales_count} sales</div></div>
+            <div className={`kpi ${s.profit >= 0 ? "good" : "attn"}`}>
+              <div className="kpi-val">{money(s.profit)}</div><div className="kpi-lbl">Profit after costs</div>
+            </div>
+            <div className="kpi"><div className="kpi-val">{money(s.expenses_total)}</div><div className="kpi-lbl">Expenses</div></div>
+            <div className="kpi"><div className="kpi-val">{money(s.inventory_in)}</div><div className="kpi-lbl">Stock in · {s.inventory_in_units} units</div></div>
+          </div>
+        </>
+      )}
     </>
   );
 }

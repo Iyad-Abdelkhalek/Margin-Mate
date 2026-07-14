@@ -90,7 +90,12 @@ a { color: inherit; text-decoration: none; }
 .brand-name em { font-style: normal; color: var(--accent); }
 .brand-sub { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.18em; color: #7f9585; }
 
-.nav { display: flex; flex-direction: column; gap: 2px; }
+.nav { display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-group-lbl {
+  font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.16em;
+  color: #6f8577; padding: 0 12px 5px; font-weight: 600;
+}
 .nav a {
   display: flex; align-items: center; gap: 11px;
   padding: 10px 12px; border-radius: 10px;

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getOrder } from "../../../../lib/api";
-import { deleteOrder, updateOrder } from "../../../../lib/actions";
+import { deleteOrder, duplicateOrder, updateOrder } from "../../../../lib/actions";
 import StatusPill from "../../../../components/StatusPill";
 
 export const dynamic = "force-dynamic";
@@ -29,9 +29,15 @@ export default async function OrderDetail({ params }) {
           <div className="eyebrow"><Link href="/orders">Orders</Link> / #{o.order_number || o.id}</div>
           <h1 className="page-title">{o.merchant || "Order"} <StatusPill status={o.status} /></h1>
         </div>
-        <form action={deleteOrder.bind(null, o.id)}>
-          <button className="btn btn-danger btn-sm" type="submit">Delete order</button>
-        </form>
+        <div className="head-actions">
+          <form action={duplicateOrder.bind(null, o.id)}>
+            <button className="btn btn-ghost btn-sm" type="submit"
+                    title="Copy this order as a new confirmed order">⧉ Duplicate</button>
+          </form>
+          <form action={deleteOrder.bind(null, o.id)}>
+            <button className="btn btn-danger btn-sm" type="submit">Delete order</button>
+          </form>
+        </div>
       </div>
 
       <div className="detail-grid">

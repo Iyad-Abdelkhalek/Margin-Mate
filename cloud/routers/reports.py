@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_api_key
 from ..db import get_db
-from ..models import Expense, Sale
+from ..models import Expense, Order, Sale
 
 router = APIRouter(prefix="/reports", tags=["reports"], dependencies=[Depends(require_api_key)])
 
@@ -124,6 +124,52 @@ def tax_report(
 ):
     s, e = _resolve_range(fy, start, end)
     return _tax_report(db, s, e)
+
+
+@router.get("/summary")
+def monthly_summary(
+    db: Session = Depends(get_db),
+    month: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$", description="YYYY-MM; defaults to the current month"),
+):
+    """One month at a glance — sales, profit, expenses, and stock that came in."""
+    ym = month or datetime.datetime.now(datetime.timezone.utc).date().isoformat()[:7]
+    start, end = f"{ym}-01", f"{ym}-31"
+
+    sales = db.execute(
+        select(Sale).where(Sale.status == "completed",
+                           Sale.sale_date >= start, Sale.sale_date <= end)
+    ).scalars().all()
+    expenses = db.execute(
+        select(Expense).where(Expense.expense_date >= start, Expense.expense_date <= end)
+    ).scalars().all()
+    orders_in = db.execute(
+        select(Order).where(Order.status == "delivered",
+                            Order.order_date >= start, Order.order_date <= end)
+    ).scalars().all()
+
+    revenue = sum((s.sale_price or 0) * (s.quantity_sold or 0) for s in sales)
+    cogs = sum((s.cost_price or 0) * (s.quantity_sold or 0) for s in sales)
+    shipping = sum(s.shipping_cost or 0 for s in sales)
+    expenses_total = sum(e.amount or 0 for e in expenses)
+    by_cat = defaultdict(float)
+    for e in expenses:
+        by_cat[e.category or "Uncategorised"] += e.amount or 0
+
+    return {
+        "month": ym,
+        "revenue": round(revenue, 2),
+        "cogs": round(cogs, 2),
+        "shipping_out": round(shipping, 2),
+        "profit": round(revenue - cogs - shipping - expenses_total, 2),
+        "gross_profit": round(revenue - cogs, 2),
+        "expenses_total": round(expenses_total, 2),
+        "expenses_by_cat": [{"category": k, "total": round(v, 2)}
+                            for k, v in sorted(by_cat.items(), key=lambda x: -x[1])],
+        "sales_count": len(sales),
+        "units_sold": sum(s.quantity_sold or 0 for s in sales),
+        "inventory_in": round(sum(o.amount or 0 for o in orders_in), 2),
+        "inventory_in_units": sum(o.quantity or 0 for o in orders_in),
+    }
 
 
 @router.get("/tax.csv")

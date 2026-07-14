@@ -12,7 +12,7 @@ import json
 import sqlite3
 
 from .models import (EbayListing, Expense, InventoryItem, Order, OrderItem,
-                     ProductCache, Sale, TrackingSnapshot)
+                     Preorder, ProductCache, Sale, TrackingSnapshot)
 
 _ORDER_FIELDS = (
     "merchant", "order_number", "status", "item_description", "amount", "currency",
@@ -53,7 +53,7 @@ def import_from_sqlite(sqlite_path, session, user_id=None):
     """Import a Flask orders.db into the cloud DB via an active SQLAlchemy session.
     Returns a report {orders, items, tracking, products, listings, inventory, sales, expenses}."""
     report = {"orders": 0, "items": 0, "tracking": 0, "products": 0, "listings": 0,
-              "inventory": 0, "sales": 0, "expenses": 0}
+              "inventory": 0, "sales": 0, "expenses": 0, "preorders": 0}
     conn = sqlite3.connect(sqlite_path)
     conn.row_factory = sqlite3.Row
     try:
@@ -210,6 +210,22 @@ def import_from_sqlite(sqlite_path, session, user_id=None):
                     notes=row.get("notes"),
                 ))
                 report["expenses"] += 1
+
+        if _has_table(conn, "preorders"):
+            for row in _rows(conn, "preorders"):
+                if not _not_demo(row):
+                    continue
+                ref = f"local:{row['id']}"
+                pre = session.query(Preorder).filter_by(source_ref=ref).first()
+                if not pre:
+                    pre = Preorder(user_id=user_id, source_ref=ref)
+                    session.add(pre)
+                    report["preorders"] += 1
+                for k in ("product_name", "supplier", "order_number", "quantity",
+                          "unit_cost", "amount_paid", "expected_date", "status", "notes"):
+                    setattr(pre, k, row.get(k))
+                if _parse_dt(row.get("arrived_at")):
+                    pre.arrived_at = _parse_dt(row["arrived_at"])
 
         session.commit()
     finally:
