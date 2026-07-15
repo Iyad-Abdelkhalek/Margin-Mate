@@ -1,6 +1,11 @@
-# Margin Mate cloud backend (Phase 5) — separate from the Flask app's requirements.
+# Margin Mate cloud API runtime deps (no desktop/Playwright/AI weight).
 fastapi>=0.139
 uvicorn[standard]>=0.30
 sqlalchemy>=2.0
 psycopg[binary]>=3.1   # Postgres / Supabase driver (production)
+cryptography           # Fernet-encrypted secrets store
+curl_cffi>=0.7         # Kmart/courier impersonated HTTP
+requests               # eBay + catalog clients
+beautifulsoup4         # email + catalog parsing
+lxml>=5.0
 httpx>=0.27            # FastAPI TestClient
