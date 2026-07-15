@@ -45,11 +45,17 @@ export default async function Research({ searchParams }) {
       {q && res.data && (
         <>
           <div className="kpis">
-            <Kpi val={res.data.summary.count} lbl="Sold found" />
+            <Kpi val={res.data.summary.count} lbl="Sold (stats)" />
             <Kpi val={money(res.data.summary.avg)} lbl="Average" cls="good" />
             <Kpi val={money(res.data.summary.median)} lbl="Median" />
             <Kpi val={`${money(res.data.summary.min)}–${money(res.data.summary.max)}`} lbl="Range" />
           </div>
+          {res.data.summary.excluded > 0 && (
+            <p className="note" style={{ marginTop: -14, marginBottom: 20 }}>
+              {res.data.summary.excluded} outlier{res.data.summary.excluded !== 1 ? "s" : ""}{" "}
+              (multi-packs / cases / far-from-median) excluded from these stats — shown dimmed below.
+            </p>
+          )}
           <div className="section-title">
             Recent sold <span className="count">{res.data.items.length}</span>
           </div>
@@ -58,11 +64,12 @@ export default async function Research({ searchParams }) {
           ) : (
             <div className="card">
               {res.data.items.map((it, i) => (
-                <div className="row" key={i}>
+                <div className={`row${it.outlier ? " row-outlier" : ""}`} key={i}>
                   <div className="row-amt">{money(it.price)}</div>
                   <div>
                     <div className="row-item">
                       {it.url ? <a href={it.url} target="_blank" rel="noreferrer">{it.title}</a> : it.title}
+                      {it.outlier && <span className="outlier-tag">outlier</span>}
                     </div>
                     <div className="row-sub">{it.condition || "—"}</div>
                   </div>

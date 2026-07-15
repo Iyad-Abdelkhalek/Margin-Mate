@@ -742,21 +742,8 @@ def api_update_config():
 
 # ── eBay API ──────────────────────────────────────────────────────────────────
 
-import re as _re_ebay
-
-# Matches multi-pack / case listings that should be excluded from price stats.
-# Deliberately conservative to avoid flagging single boxes (e.g. "Box (36 packs)"
-# must NOT match, so bare "packs"/"Nx" are excluded).
-_MULTIPACK_RE = _re_ebay.compile(
-    r"\bcases?\b"                       # case / cases / sealed case
-    r"|\bcarton\b"
-    r"|\blot\s+of\b"
-    r"|\bbundle\s+of\b"
-    r"|\bset\s+of\s+\d+\b"
-    r"|\b([2-9]|\d{2,})\s*(?:x\s*)?(?:booster\s+)?boxes\b"   # "6 boxes", "2 booster boxes"
-    r"|\bx\s*([2-9]|\d{2,})\s*(?:booster\s+)?boxes\b",       # "x6 boxes"
-    _re_ebay.IGNORECASE,
-)
+# The sold-comps outlier filter + summary live in ebay_api.summarise_sold, shared
+# with the cloud API so both surfaces agree.
 
 
 def _ebay_cfg():
@@ -1005,64 +992,7 @@ def api_ebay_research():
     except Exception as e:
         return jsonify({"error": f"Could not authenticate with eBay: {e}"}), 502
 
-    def summarise(rows):
-        """Tag outliers and summarise on the remaining 'normal' prices.
-
-        Two-stage filter so high-priced multi-packs (e.g. a case of 6 booster
-        boxes) never inflate the average:
-          1. Title keywords flag obvious multi-packs/cases — reliable even when
-             they make up a large share of results (where IQR alone fails).
-          2. IQR removes any remaining statistical outliers from what's left.
-        Flagged items still appear in the list, just excluded from the stats."""
-        priced = [r for r in rows if r.get("price")]
-        for r in rows:
-            r["outlier"] = False
-        if not priced:
-            return {"count": 0, "avg": 0, "min": 0, "max": 0, "median": 0, "excluded": 0}
-
-        def _quantile(data, q):
-            if len(data) == 1:
-                return data[0]
-            pos = (len(data) - 1) * q
-            lo = int(pos)
-            frac = pos - lo
-            if lo + 1 < len(data):
-                return data[lo] + (data[lo + 1] - data[lo]) * frac
-            return data[lo]
-
-        # Stage 1 — keyword-based multipack/case detection
-        for r in priced:
-            if _MULTIPACK_RE.search(r.get("title", "")):
-                r["outlier"] = True
-
-        # Stage 2 — ratio-to-median band on the remaining prices.
-        # The median is robust to outliers, so anything priced far below or above
-        # it is almost certainly a different product (a single promo card, loose
-        # cards, a half box, or a case) rather than the item being researched.
-        normal = [r for r in priced if not r["outlier"]]
-        nprices = sorted(r["price"] for r in normal)
-        if len(nprices) >= 4:
-            med = _quantile(nprices, 0.5)
-            if med > 0:
-                lower, upper = med * 0.4, med * 2.5
-                for r in normal:
-                    if r["price"] < lower or r["price"] > upper:
-                        r["outlier"] = True
-
-        kept = sorted(r["price"] for r in priced if not r["outlier"])
-        if not kept:                       # everything flagged — fall back to all
-            for r in priced:
-                r["outlier"] = False
-            kept = sorted(r["price"] for r in priced)
-
-        return {
-            "count":    len(kept),
-            "avg":      round(sum(kept) / len(kept), 2),
-            "min":      round(kept[0], 2),
-            "max":      round(kept[-1], 2),
-            "median":   round(_quantile(kept, 0.5), 2),
-            "excluded": len(priced) - len(kept),
-        }
+    summarise = ebay_api.summarise_sold   # shared with the cloud API (tags outliers in place)
 
     result = {"ok": True, "item": item, "query": query, "marketplace": mkt, "environment": env}
 
