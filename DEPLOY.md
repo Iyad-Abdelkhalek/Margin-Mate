@@ -26,7 +26,9 @@ fly secrets set \
   WHOP_API_KEY="…" \
   WHOP_ACCESS_PASS_ID="prod_…" \
   EBAY_CONFIG='…json…' \
-  IMAP_ACCOUNTS='…json…'
+  IMAP_ACCOUNTS='…json…' \
+  ANTHROPIC_API_KEY="sk-ant-…" \
+  MM_AI_DAILY_LIMIT=25
 fly deploy
 ```
 Note the API URL (e.g. `https://margin-mate-api.fly.dev`).
