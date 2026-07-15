@@ -13,12 +13,13 @@ export function pkce() {
   return { verifier, challenge };
 }
 
-export function authorizeUrl({ clientId, redirectUri, state, challenge,
+export function authorizeUrl({ clientId, redirectUri, state, challenge, nonce,
                               scope = "openid profile email" }) {
   const p = new URLSearchParams({
     response_type: "code", client_id: clientId, redirect_uri: redirectUri,
     scope, state, code_challenge: challenge, code_challenge_method: "S256",
   });
+  if (nonce) p.set("nonce", nonce);   // required by Whop's OIDC for the openid scope
   return `${BASE}/oauth/authorize?${p}`;
 }
 
@@ -33,7 +34,10 @@ export async function exchangeCode({ code, clientId, clientSecret, redirectUri, 
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body, cache: "no-store",
   });
-  if (!r.ok) throw new Error(`Whop token exchange failed (${r.status})`);
+  if (!r.ok) {
+    const detail = await r.text().catch(() => "");
+    throw new Error(`token ${r.status}: ${detail.slice(0, 300)}`);
+  }
   return r.json();
 }
 
@@ -41,7 +45,10 @@ export async function userinfo(accessToken) {
   const r = await fetch(`${BASE}/oauth/userinfo`, {
     headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store",
   });
-  if (!r.ok) throw new Error(`Whop userinfo failed (${r.status})`);
+  if (!r.ok) {
+    const detail = await r.text().catch(() => "");
+    throw new Error(`userinfo ${r.status}: ${detail.slice(0, 300)}`);
+  }
   return r.json(); // { sub, username, email, ... }
 }
 

@@ -4,13 +4,16 @@ export const metadata = { title: "Sign in" };
 
 const ERRORS = {
   state: "Your sign-in session expired. Please try again.",
+  nocode: "Whop didn't return an authorization code — usually a redirect-URI mismatch. Please try again.",
   oauth: "We couldn't complete sign-in with Whop. Please try again.",
+  whop: "Whop reported an error during sign-in.",
   not_configured: "Sign-in isn't switched on yet — the Whop connection is being finalised.",
   dev_disabled: "Developer login is disabled.",
 };
 
 export default function Login({ searchParams }) {
-  const err = ERRORS[searchParams?.error];
+  const base = ERRORS[searchParams?.error];
+  const err = base && searchParams?.detail ? `${base} (${searchParams.detail})` : base;
   const devLogin = process.env.ALLOW_DEV_LOGIN === "1";
 
   return (

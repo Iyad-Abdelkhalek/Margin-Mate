@@ -11,11 +11,28 @@ export async function GET(request) {
   const origin = process.env.APP_BASE_URL || url.origin;
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
+  const whopError = url.searchParams.get("error");
+  const whopErrorDesc = url.searchParams.get("error_description");
 
   const jar = cookies();
   const savedState = jar.get("mm_oauth_state")?.value;
   const verifier = jar.get("mm_oauth_verifier")?.value;
-  if (!code || !state || !savedState || state !== savedState) {
+
+  // Diagnostic: surfaced to the dev server log so we can see exactly what Whop sent.
+  console.log("[whop callback]", JSON.stringify({
+    hasCode: !!code, hasState: !!state, hasSavedState: !!savedState,
+    stateMatches: !!state && state === savedState,
+    whopError, whopErrorDesc,
+  }));
+
+  if (whopError) {
+    return NextResponse.redirect(
+      `${origin}/login?error=whop&detail=${encodeURIComponent(whopErrorDesc || whopError)}`);
+  }
+  if (!code) {
+    return NextResponse.redirect(`${origin}/login?error=nocode`);
+  }
+  if (!state || !savedState || state !== savedState) {
     return NextResponse.redirect(`${origin}/login?error=state`);
   }
 
@@ -62,6 +79,8 @@ export async function GET(request) {
     res.cookies.delete("mm_oauth_verifier");
     return res;
   } catch (e) {
-    return NextResponse.redirect(`${origin}/login?error=oauth`);
+    console.error("[whop callback error]", e?.message || e);
+    return NextResponse.redirect(
+      `${origin}/login?error=oauth&detail=${encodeURIComponent((e?.message || "").slice(0, 200))}`);
   }
 }
