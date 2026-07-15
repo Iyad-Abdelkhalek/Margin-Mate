@@ -1,11 +1,19 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import Nav from "../../components/Nav";
+import { currentSession } from "../../lib/session";
 
+export const dynamic = "force-dynamic";
 export const metadata = {
   title: { default: "Desk", template: "%s — Margin Mate" },
 };
 
 export default function AppLayout({ children }) {
+  // Auth gate: no valid session → sign in. In production only a verified Whop
+  // membership mints a session, so this is the paywall.
+  const session = currentSession();
+  if (!session) redirect("/login");
+
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -15,7 +23,10 @@ export default function AppLayout({ children }) {
         </Link>
         <Nav />
         <div className="sidebar-foot">
-          Every sale, every cent,<br />every margin.
+          <div className="whoami">
+            <span className="whoami-name">{session.username || "Signed in"}</span>
+            <a href="/api/auth/logout" className="whoami-out">Sign out</a>
+          </div>
         </div>
       </aside>
       <main className="main">{children}</main>

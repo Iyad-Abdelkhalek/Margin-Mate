@@ -1,6 +1,10 @@
 import Link from "next/link";
+import { currentSession } from "../../lib/session";
+
+export const dynamic = "force-dynamic";
 
 export default function MarketingLayout({ children }) {
+  const signedIn = !!currentSession();
   return (
     <div className="mk">
       <header className="mk-top">
@@ -12,7 +16,11 @@ export default function MarketingLayout({ children }) {
           <a href="#how">How it works</a>
           <a href="#pricing">Pricing</a>
         </nav>
-        <Link href="/dashboard" className="btn btn-primary mk-cta">Open your desk</Link>
+        {signedIn ? (
+          <Link href="/dashboard" className="btn btn-primary mk-cta">Open your desk</Link>
+        ) : (
+          <Link href="/login" className="btn btn-primary mk-cta">Sign in</Link>
+        )}
       </header>
 
       {children}

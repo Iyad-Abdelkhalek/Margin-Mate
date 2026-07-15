@@ -1,15 +1,24 @@
 // Server-side API client for the Margin Mate cloud API.
 // The API key stays on the server (never shipped to the browser) — components that
 // use these run as React Server Components, mutations via server actions.
+import { currentSession } from "./session";
+
 const API_URL = process.env.API_URL || "http://127.0.0.1:8098";
 const API_KEY = process.env.API_KEY || "dev-key";
 
+// Every request carries the master key AND the acting user's id, read from the
+// verified session cookie. The browser never sees the key and can't forge the
+// user id (it can't reach this API directly), so the cloud trusts X-User-Id.
+function authHeaders(extra = {}) {
+  const h = { "X-API-Key": API_KEY, ...extra };
+  const s = currentSession();
+  if (s?.uid != null) h["X-User-Id"] = String(s.uid);
+  return h;
+}
+
 async function api(path) {
   try {
-    const res = await fetch(`${API_URL}${path}`, {
-      headers: { "X-API-Key": API_KEY },
-      cache: "no-store",
-    });
+    const res = await fetch(`${API_URL}${path}`, { headers: authHeaders(), cache: "no-store" });
     if (!res.ok) return { error: `API ${res.status}` };
     return { data: await res.json() };
   } catch (e) {
@@ -21,7 +30,7 @@ async function api(path) {
 export async function apiSend(path, method, body) {
   const res = await fetch(`${API_URL}${path}`, {
     method,
-    headers: { "X-API-Key": API_KEY, "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   });
@@ -38,7 +47,20 @@ export async function apiSend(path, method, body) {
 
 /** Raw fetch for pass-through responses (e.g. CSV downloads). */
 export function apiRaw(path) {
-  return fetch(`${API_URL}${path}`, { headers: { "X-API-Key": API_KEY }, cache: "no-store" });
+  return fetch(`${API_URL}${path}`, { headers: authHeaders(), cache: "no-store" });
+}
+
+/** Upsert the Whop user in the cloud after login (uses the master key only, no
+    session yet). Returns { user_id, is_admin, adopted }. */
+export async function syncUser(payload) {
+  const res = await fetch(`${API_URL}/auth/sync`, {
+    method: "POST",
+    headers: { "X-API-Key": API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`auth/sync failed (${res.status})`);
+  return res.json();
 }
 
 export const getOrders = (qs = "") => api(`/orders${qs}`);
