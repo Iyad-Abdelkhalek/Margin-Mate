@@ -299,8 +299,16 @@ def _ebay_scrape_prime(domain):
     return sess
 
 
+# eBay periodically renames its result-card classes (2026: s-card/s-item →
+# su-card-container/su-item-card). Selectors list new first, old as fallback.
+_CARD_SELECTORS = ".su-card-container, .s-card, li.s-item"
+_TITLE_SELECTORS = ".su-item-card__title, .s-card__title, .s-item__title"
+_PRICE_SELECTORS = (".su-card-container__attributes__primary, [class*='price'], "
+                    ".s-card__price, .s-item__price")
+
+
 def _card_title(card):
-    el = card.select_one(".s-card__title") or card.select_one(".s-item__title")
+    el = card.select_one(_TITLE_SELECTORS)
     return el.get_text(strip=True) if el else ""
 
 
@@ -341,7 +349,7 @@ def scrape_sold(query, marketplace="EBAY_AU", limit=10):
         if resp.status_code != 200:
             continue
         soup = BeautifulSoup(resp.text, "lxml")
-        cards = soup.select(".s-card") or soup.select("li.s-item")
+        cards = soup.select(_CARD_SELECTORS)
         if _has_real_cards(cards):
             break
     if soup is None:
@@ -353,7 +361,7 @@ def scrape_sold(query, marketplace="EBAY_AU", limit=10):
         title = _card_title(c)
         if not title or title.lower().startswith("shop on ebay"):
             continue
-        price_el = c.select_one(".s-card__price") or c.select_one(".s-item__price")
+        price_el = c.select_one(_PRICE_SELECTORS)
         price_txt = price_el.get_text(strip=True) if price_el else ""
         m = _re.search(r"[\d,]+\.\d{2}", price_txt) or _re.search(r"[\d,]+", price_txt)
         price = float(m.group().replace(",", "")) if m else 0
