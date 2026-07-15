@@ -120,11 +120,14 @@ def test_owner_adopts_legacy_null_data(env):
     assert again["adopted"] == 0 and again["user_id"] == owner["user_id"]
 
 
-def test_email_and_ebay_gated_to_owner(env, monkeypatch):
+def test_email_ebay_and_catalog_scope_per_owner(env, monkeypatch):
     client, _ = env
     cust = client.post("/auth/sync", json={"whop_user_id": "whop_cust"}, headers=KEY).json()
-    # customer can't trigger inbox ingestion or catalog sync
-    assert client.post("/jobs/email", headers=_hdr(cust["user_id"])).status_code == 403
+    # a customer runs email ingestion on their OWN inbox — with none connected they
+    # get a clear 400 (never a 403, and never the owner's mailbox)
+    r = client.post("/jobs/email", headers=_hdr(cust["user_id"]))
+    assert r.status_code == 400 and "inbox" in r.json()["detail"].lower()
+    # catalog sync stays owner-only (shared cache the team manages)
     assert client.post("/jobs/catalog-sync", headers=_hdr(cust["user_id"])).status_code == 403
     # customer publishing a listing hits "not connected", never the owner's eBay
     lid = client.post("/listings", json={"sku": "X", "title": "X", "price": 5},

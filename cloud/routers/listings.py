@@ -71,6 +71,28 @@ def delete_listing(listing_id: int, db: Session = Depends(get_db),
     return {"deleted": True, "id": listing_id}
 
 
+@router.post("/{listing_id}/generate-description", response_model=EbayListingOut)
+def generate_description(listing_id: int, db: Session = Depends(get_db),
+                        uid: Optional[int] = Depends(current_user_id)):
+    """Write an eBay description for this record with the shared AI key + the
+    listing's own photos, and save it. Subject to a per-user daily quota."""
+    import listing_ai
+
+    from .. import ai_desc
+    row = get_owned(db, EbayListing, listing_id, uid)
+    if not row:
+        raise HTTPException(404, "Listing not found")
+    if not (row.title or "").strip():
+        raise HTTPException(400, "Add a title first so the description has something to describe.")
+    try:
+        row.description = ai_desc.generate_for_listing(db, uid, row)
+    except listing_ai.ListingAiError as e:
+        raise HTTPException(502, str(e))
+    db.commit()
+    db.refresh(row)
+    return row
+
+
 @router.post("/{listing_id}/publish", response_model=EbayListingOut)
 def publish_listing(listing_id: int, db: Session = Depends(get_db),
                     uid: Optional[int] = Depends(current_user_id)):

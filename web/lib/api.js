@@ -83,3 +83,4 @@ export const getTaxReport = (qs = "") => api(`/reports/tax${qs}`);
 export const getFinancialYears = () => api(`/reports/financial-years`);
 export const getProfitAnalytics = (qs = "") => api(`/analytics/profit${qs}`);
 export const getInventoryIntel = (qs = "") => api(`/analytics/inventory${qs}`);
+export const getSettings = () => api(`/settings`);

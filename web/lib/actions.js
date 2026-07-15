@@ -19,6 +19,27 @@ const _int = (fd, k) => {
   const v = _num(fd, k);
   return v === undefined ? undefined : Math.trunc(v);
 };
+// Textarea of one URL per line -> array (undefined when the field wasn't sent).
+const _lines = (fd, k) => {
+  const v = fd.get(k);
+  if (v == null) return undefined;
+  return String(v).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+};
+// Textarea of "Key: Value" lines -> item-specifics object (undefined when blank).
+const _aspects = (fd, k) => {
+  const v = fd.get(k);
+  if (v == null) return undefined;
+  const out = {};
+  for (const line of String(v).split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i > 0) {
+      const key = line.slice(0, i).trim();
+      const val = line.slice(i + 1).trim();
+      if (key && val) out[key] = val;
+    }
+  }
+  return Object.keys(out).length ? out : {};
+};
 
 function _refresh(...paths) {
   for (const p of paths) revalidatePath(p);
@@ -227,16 +248,21 @@ export async function deleteExpense(id) {
 /* ── eBay listings ──────────────────────────────────── */
 
 export async function createListing(fd) {
-  await apiSend("/listings", "POST", {
+  const { id } = await apiSend("/listings", "POST", {
     sku: _s(fd, "sku"),
     title: _s(fd, "title"),
     price: _num(fd, "price"),
     quantity: _int(fd, "quantity"),
     condition: _s(fd, "condition"),
+    marketplace: _s(fd, "marketplace") || "EBAY_AU",
+    category_id: _s(fd, "category_id"),
+    description: _s(fd, "description"),
+    image_urls: _lines(fd, "image_urls"),
+    aspects: _aspects(fd, "aspects"),
     status: _s(fd, "status") || "draft",
   });
   _refresh("/listings");
-  redirect("/listings");
+  redirect(`/listings/${id}`);
 }
 
 export async function updateListing(id, fd) {
@@ -246,6 +272,11 @@ export async function updateListing(id, fd) {
     price: _num(fd, "price"),
     quantity: _int(fd, "quantity"),
     condition: _s(fd, "condition"),
+    marketplace: _s(fd, "marketplace"),
+    category_id: _s(fd, "category_id"),
+    description: _s(fd, "description"),
+    image_urls: _lines(fd, "image_urls"),
+    aspects: _aspects(fd, "aspects"),
     status: _s(fd, "status"),
   });
   _refresh("/listings", `/listings/${id}`);
@@ -258,6 +289,11 @@ export async function deleteListing(id) {
   redirect("/listings");
 }
 
+export async function generateDescription(id) {
+  await apiSend(`/listings/${id}/generate-description`, "POST");
+  _refresh(`/listings/${id}`);
+}
+
 export async function publishListing(id) {
   await apiSend(`/listings/${id}/publish`, "POST");
   _refresh("/listings", `/listings/${id}`);
@@ -266,4 +302,43 @@ export async function publishListing(id) {
 export async function endListing(id) {
   await apiSend(`/listings/${id}/end`, "POST");
   _refresh("/listings", `/listings/${id}`);
+}
+
+/* ── Settings ───────────────────────────────────────── */
+
+export async function saveEmailSettings(fd) {
+  await apiSend("/settings", "PUT", {
+    email: {
+      host: _s(fd, "host") || "imap.gmail.com",
+      port: _int(fd, "port") || 993,
+      username: _s(fd, "username") || "",
+      password: fd.get("password") ?? "",   // "" or the mask => server keeps existing
+      scan_days_back: _int(fd, "scan_days_back") || 30,
+    },
+  });
+  _refresh("/settings");
+  redirect("/settings?saved=email");
+}
+
+export async function disconnectEmail() {
+  await apiSend("/settings/email", "DELETE");
+  _refresh("/settings");
+  redirect("/settings");
+}
+
+export async function saveKmartSettings(fd) {
+  await apiSend("/settings", "PUT", {
+    kmart: {
+      email: _s(fd, "email") || "",
+      password: fd.get("password") ?? "",
+    },
+  });
+  _refresh("/settings");
+  redirect("/settings?saved=kmart");
+}
+
+export async function checkInboxNow() {
+  await apiSend("/jobs/email", "POST");
+  _refresh("/orders", "/settings");
+  redirect("/orders");
 }

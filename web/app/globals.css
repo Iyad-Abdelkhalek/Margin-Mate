@@ -108,6 +108,9 @@ a { color: inherit; text-decoration: none; }
 .nav-ico svg { width: 100%; height: 100%; }
 .nav a.active .nav-ico { color: var(--accent); }
 .sidebar-foot { margin-top: auto; font-size: 0.7rem; color: #6f8577; line-height: 1.6; padding: 0 8px; }
+.whoami-settings { display: inline-flex; align-items: center; gap: 7px; color: #9db4a3; font-size: 0.8rem; font-weight: 600; padding: 7px 8px; margin-bottom: 10px; border-radius: 8px; }
+.whoami-settings svg { width: 16px; height: 16px; }
+.whoami-settings:hover { color: var(--accent); background: rgba(231, 181, 60, 0.1); }
 .whoami { display: flex; flex-direction: column; gap: 4px; }
 .whoami-name { color: #b9c8bd; font-size: 0.82rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .whoami-out { color: #7f9585; font-size: 0.76rem; width: max-content; }
@@ -231,6 +234,8 @@ a { color: inherit; text-decoration: none; }
 .pill.cancelled { color: var(--neg); background: #f6e0da; }
 .pill.published { color: var(--pos); background: #dcefe3; }
 .pill.draft, .pill.ended, .pill.error { color: #8a7d5f; background: #f2ecd9; }
+.pill.connected, .pill.included, .pill.set { color: var(--pos); background: #dcefe3; }
+.pill.off, .pill.optional, .pill.unavailable { color: #8a7d5f; background: #f2ecd9; }
 
 .empty { padding: 40px; text-align: center; color: var(--muted); }
 .empty strong { display: block; font-family: var(--font-display), serif; font-size: 1.1rem; color: var(--text); margin-bottom: 6px; }
@@ -265,6 +270,8 @@ a { color: inherit; text-decoration: none; }
 .search-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(31, 122, 77, 0.12); }
 .search-form .chip { cursor: pointer; padding: 12px 18px; }
 .banner { background: #f6e0da; color: #8a3b28; border: 1px solid #e6b8ab; border-radius: var(--radius); padding: 14px 18px; margin-bottom: 20px; font-size: 0.9rem; }
+.banner.ok { background: #dcefe3; color: #1f7a4d; border-color: #b6ddc6; }
+.card-title .pill { margin-left: 10px; vertical-align: middle; }
 
 /* Skeletons */
 .sk {
@@ -342,6 +349,10 @@ a { color: inherit; text-decoration: none; }
 .pl-neg b { color: var(--neg); }
 .pl-pos b { color: var(--pos); }
 .note { font-size: 0.76rem; color: var(--muted); margin-top: 14px; line-height: 1.5; }
+.desc-preview { margin-top: 16px; padding: 16px 18px; background: var(--paper); border: 1px solid var(--border); border-radius: var(--radius); font-size: 0.9rem; line-height: 1.6; color: var(--text); }
+.desc-preview p { margin: 0 0 10px; }
+.desc-preview ul { margin: 0 0 10px; padding-left: 20px; }
+.desc-preview li { margin: 2px 0; }
 
 /* Simple data table */
 .tbl { width: 100%; border-collapse: collapse; font-size: 0.88rem; }

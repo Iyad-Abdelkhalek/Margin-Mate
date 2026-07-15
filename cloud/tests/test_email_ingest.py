@@ -114,13 +114,13 @@ def test_job_requires_imap_config(client, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     r = client.post("/jobs/email", headers=H)
     assert r.status_code == 400
-    assert "IMAP" in r.json()["detail"]
+    assert "inbox" in r.json()["detail"].lower()
 
 
 def test_job_runs_checker(client, monkeypatch):
     import cloud.email_ingest as ei
 
-    def fake_run(session, days=None, uid=None):
+    def fake_run(session, days=None, uid=None, allow_env_fallback=False):
         return {"processed": 7}
 
     monkeypatch.setattr(ei, "run_email_check", fake_run)

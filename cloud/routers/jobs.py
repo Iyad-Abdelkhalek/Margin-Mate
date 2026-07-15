@@ -30,16 +30,13 @@ def run_catalog_sync(db: Session = Depends(get_db), uid: Optional[int] = Depends
 def run_email_check(db: Session = Depends(get_db),
                     uid: Optional[int] = Depends(current_user_id),
                     days: Optional[int] = Query(None, ge=1, le=365)):
-    """Poll the configured IMAP inbox(es) and ingest new order emails.
+    """Poll the acting user's connected inbox and ingest new order emails.
 
-    v1: the server's IMAP_ACCOUNTS is the owner's inbox, so ingestion is limited
-    to the owner. Per-customer email (unique forwarding address) is a follow-up.
-    """
-    if not is_admin(db, uid):
-        raise HTTPException(403, "Email ingestion isn't enabled for your account yet")
+    Each customer connects their own inbox in Settings (stored encrypted as
+    `imap:<uid>`); the server's IMAP_* env inbox is only used for the owner."""
     from ..email_ingest import run_email_check as _run
     try:
-        return _run(db, days=days, uid=uid)
+        return _run(db, days=days, uid=uid, allow_env_fallback=is_admin(db, uid))
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:

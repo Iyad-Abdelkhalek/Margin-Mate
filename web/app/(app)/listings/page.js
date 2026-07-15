@@ -36,10 +36,28 @@ export default async function Listings({ searchParams }) {
                     <option key={c} value={c}>{c.replace("_", " ").toLowerCase()}</option>
                   ))}
                 </select></label>
+              <label className="field"><span>Marketplace</span>
+                <select className="select" name="marketplace" defaultValue="EBAY_AU">
+                  {["EBAY_AU", "EBAY_US", "EBAY_UK"].map((m) => (
+                    <option key={m} value={m}>{m.replace("_", " ")}</option>
+                  ))}
+                </select></label>
               <label className="field"><span>Price (AUD)</span>
                 <input className="input" name="price" type="number" step="0.01" min="0" required /></label>
               <label className="field"><span>Quantity</span>
                 <input className="input" name="quantity" type="number" min="1" defaultValue="1" /></label>
+              <label className="field wide"><span>eBay category ID (optional)</span>
+                <input className="input mono" name="category_id"
+                       placeholder="e.g. 183454" /></label>
+              <label className="field wide"><span>Photo URLs — one per line (optional)</span>
+                <textarea className="input" name="image_urls" rows={2}
+                          placeholder="https://…/front.jpg&#10;https://…/back.jpg" /></label>
+              <label className="field wide"><span>Item specifics — “Key: Value” per line (optional)</span>
+                <textarea className="input" name="aspects" rows={3}
+                          placeholder="Brand: Pokémon&#10;Set: Prismatic Evolutions" /></label>
+              <p className="note wide" style={{ margin: "0" }}>
+                Add photos and a title, then generate the description with AI on the next screen.
+              </p>
               <div className="form-foot">
                 <button className="btn btn-primary" type="submit">Save draft</button>
               </div>

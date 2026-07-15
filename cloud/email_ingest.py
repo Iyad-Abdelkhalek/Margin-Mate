@@ -217,6 +217,8 @@ def _config_from_env():
             "username": os.environ["IMAP_USERNAME"],
             "password": os.environ.get("IMAP_PASSWORD", ""),
         }]
+    if not accounts:
+        return None
     return {
         "imap": {
             "accounts": accounts,
@@ -226,15 +228,48 @@ def _config_from_env():
     }
 
 
-def run_email_check(session, days=None, uid=None):
-    """Poll the configured inboxes and ingest orders into the cloud DB for `uid`.
-    Returns {"processed": n}. Raises ValueError when no account is configured."""
+def _config_for_user(session, uid):
+    """The user's own inbox from the encrypted settings store (`imap:<uid>`), or
+    None if they haven't connected one. Never falls back to anyone else's inbox."""
+    if uid is None:
+        return None
+    from .secrets import _fernet, get_secret
+    if _fernet() is None:
+        return None
+    try:
+        imap = get_secret(session, f"imap:{uid}")
+    except Exception:
+        imap = None
+    if not imap or not imap.get("username"):
+        return None
+    return {
+        "imap": {
+            "accounts": [{
+                "host": imap.get("host", "imap.gmail.com"),
+                "port": int(imap.get("port", 993)),
+                "username": imap["username"],
+                "password": imap.get("password", ""),
+            }],
+            "scan_days_back": int(imap.get("scan_days_back", 30)),
+        },
+        "merchants": DEFAULT_MERCHANTS,
+    }
+
+
+def run_email_check(session, days=None, uid=None, allow_env_fallback=False):
+    """Poll `uid`'s connected inbox and ingest orders into the cloud DB.
+    Returns {"processed": n}. Raises ValueError when no inbox is connected.
+
+    The server's IMAP_* env inbox is only used when `allow_env_fallback` is set
+    (owner/admin) — a customer without their own connection is told to add one,
+    and never has someone else's mailbox polled into their account."""
     import email_parser  # local module; reused like tracking_providers/kmart_catalog
 
-    config = _config_from_env()
-    if not config["imap"]["accounts"]:
-        raise ValueError("No IMAP account configured — set IMAP_USERNAME/IMAP_PASSWORD "
-                         "(or IMAP_ACCOUNTS) in the environment")
+    config = _config_for_user(session, uid)
+    if config is None and allow_env_fallback:
+        config = _config_from_env()
+    if config is None or not config["imap"]["accounts"]:
+        raise ValueError("No inbox connected — add your email in Settings → Email.")
 
     adapter = _CloudDB(session, uid=uid)
     original = email_parser.database

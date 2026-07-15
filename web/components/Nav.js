@@ -23,6 +23,8 @@ const I = {
   reports: _p(<><rect x="4" y="2.5" width="12" height="15" rx="1.5" /><path d="M7 6.5h6M7 9.5h6M7 12.5h3.5" /></>),
   analytics: _p(<><path d="M3 17V3" /><path d="M3 17h14" /><rect x="6" y="10" width="2.6" height="4.5" rx="0.8" />
     <rect x="10.2" y="7" width="2.6" height="7.5" rx="0.8" /><rect x="14.4" y="4.5" width="2.6" height="10" rx="0.8" /></>),
+  settings: _p(<><circle cx="10" cy="10" r="2.6" />
+    <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" /></>),
 };
 
 const GROUPS = [
@@ -58,9 +60,13 @@ function NavLink({ l, path }) {
 export default function Nav({ variant = "sidebar" }) {
   const path = usePathname();
   if (variant === "tabbar") {
+    // The desktop sidebar reaches Settings from its footer; on mobile that footer
+    // is hidden, so append Settings here to keep it one tap away.
+    const links = [...GROUPS.flatMap((g) => g.links),
+                   { href: "/settings", label: "Settings", icon: I.settings }];
     return (
       <nav className="tabbar">
-        {GROUPS.flatMap((g) => g.links).map((l) => <NavLink key={l.href} l={l} path={path} />)}
+        {links.map((l) => <NavLink key={l.href} l={l} path={path} />)}
       </nav>
     );
   }
