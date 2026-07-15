@@ -31,7 +31,13 @@ export async function GET(request) {
     const whopUserId = info.sub;
 
     const membership = await hasActiveMembership(whopUserId);
-    if (!membership.active) {
+    // The owner always has access (so you can never lock yourself out). During
+    // pre-launch testing, SKIP_MEMBERSHIP_CHECK=1 lets any Whop login in — never
+    // set that in production.
+    const isOwner = process.env.MM_ADMIN_WHOP_USER_ID &&
+                    whopUserId === process.env.MM_ADMIN_WHOP_USER_ID;
+    const bypass = process.env.SKIP_MEMBERSHIP_CHECK === "1";
+    if (!membership.active && !isOwner && !bypass) {
       return NextResponse.redirect(`${origin}/no-access`);
     }
 
