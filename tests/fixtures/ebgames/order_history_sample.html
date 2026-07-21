@@ -1,47 +1,78 @@
 <!DOCTYPE html>
-<html><head><title>Online Order History - EB World - EB Games Australia</title></head>
+<!-- Mirrors the real EB World /order-history markup (captured 2026-07-21).
+     Product names and order ids are fabricated; the STRUCTURE and the status
+     vocabulary are exactly what the live site serves.
+     Status lives on each .product, not on the order. "Pending Release" is an
+     OPEN preorder; "Preorder cancelled" is NOT. -->
+<html><head><title>EB World - Order History - EB Games Australia</title></head>
 <body>
   <div class="order-history">
 
-    <div class="order" data-order-number="EB123456789">
-      <div class="order-number">Order #EB123456789</div>
-      <div class="order-date">12 Jul 2026</div>
-      <div class="order-status">Preorder</div>
-      <div class="order-line">
-        <span class="product-name">Pokemon TCG Prismatic Evolutions Elite Trainer Box</span>
-        <span class="qty">Qty: 2</span>
-        <span class="unit-price">$59.95</span>
-        <span class="release-date">Release date: 15 Sep 2026</span>
+    <div class="order">
+      <div class="date">Fri, 17th July 2026</div>
+      <div>
+        <!-- single-line invoice: unit cost is derivable from the total -->
+        <a class="shipment" href="/ebworld/invoice/AAAA1111BBBB2222-A">
+          <div class="shipment-details">
+            <div class="total">$240.00</div>
+            <div class="location">EB Games - Example Store</div>
+          </div>
+          <div class="order-product-list">
+            <div class="product">
+              <div class="description">Example TCG - Booster Box</div>
+              <div class="status">Pending Release</div>
+            </div>
+          </div>
+        </a>
+
+        <!-- completed + cancelled lines: neither is an open preorder -->
+        <a class="shipment" href="/ebworld/transaction/355493161">
+          <div class="shipment-details">
+            <div class="total">$49.00</div>
+            <div class="location">EB Games - Example Store</div>
+          </div>
+          <div class="order-product-list">
+            <div class="product">
+              <div class="description">EB World PLUS - 12-Month Membership</div>
+              <div class="status">Purchase</div>
+            </div>
+            <div class="product">
+              <div class="description">Example TCG - Cancelled Preorder Item</div>
+              <div class="status">Preorder cancelled</div>
+            </div>
+          </div>
+        </a>
       </div>
-      <div class="order-total">Total: $119.90</div>
-      <div class="amount-paid">Paid: $20.00</div>
     </div>
 
-    <div class="order" data-order-number="EB987654321">
-      <div class="order-number">Order #EB987654321</div>
-      <div class="order-date">01 Jul 2026</div>
-      <div class="order-status">Preorder</div>
-      <div class="order-line">
-        <span class="product-name">Nintendo Switch 2 Pro Controller</span>
-        <span class="qty">Qty: 1</span>
-        <span class="unit-price">$109.00</span>
-        <span class="release-date">Release date: 03 Aug 2026</span>
+    <div class="order">
+      <div class="date">Mon, 20th July 2026</div>
+      <div>
+        <a class="shipment" href="/ebworld/invoice/CCCC3333DDDD4444-A">
+          <div class="shipment-details">
+            <div class="total">$310.80</div>
+            <div class="location">EB Games - Example Store</div>
+          </div>
+          <div class="order-product-list">
+            <div class="product">
+              <div class="description">Example TCG - [OP18] Booster</div>
+              <div class="status">Pending Release</div>
+            </div>
+          </div>
+        </a>
+        <a class="shipment" href="/ebworld/transaction/354056233">
+          <div class="shipment-details">
+            <div class="total">$79.00</div>
+            <div class="location">EB Games - Example Store</div>
+          </div>
+          <div class="order-product-list">
+            <div class="product">
+              <div class="description">Example Shipped Item</div>
+              <div class="status">Shipped</div>
+            </div>
+          </div>
+        </a>
       </div>
-      <div class="order-total">Total: $109.00</div>
-      <div class="amount-paid">Paid: $109.00</div>
-    </div>
-
-    <div class="order" data-order-number="EB555000111">
-      <div class="order-number">Order #EB555000111</div>
-      <div class="order-date">20 Jun 2026</div>
-      <div class="order-status">Shipped</div>
-      <div class="order-line">
-        <span class="product-name">Elden Ring Nightreign PS5</span>
-        <span class="qty">Qty: 1</span>
-        <span class="unit-price">$79.00</span>
-      </div>
-      <div class="order-total">Total: $79.00</div>
-      <div class="amount-paid">Paid: $79.00</div>
     </div>
 
   </div>

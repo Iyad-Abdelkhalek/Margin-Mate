@@ -25,3 +25,9 @@ Thumbs.db
 .env.cloud
 .env
 .env.*
+
+# EB Games sync — managed Chrome profile holds live EB World session cookies,
+# and captured order-history pages contain real personal order data.
+chrome_ebgames/
+_eb_real.html
+_api_local.log

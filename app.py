@@ -482,8 +482,34 @@ def api_sync_ebgames_preorders():
 
 @app.route("/api/ebgames/status", methods=["GET"])
 def api_ebgames_status():
-    creds = load_config().get("ebgames", {})
-    return jsonify({"configured": bool(creds.get("email") and creds.get("password"))})
+    """Whether the managed Chrome profile exists and is currently running.
+
+    There are no stored credentials — the EB World session lives in Chrome's own
+    profile, created when the user signs in once via /api/ebgames/connect.
+    """
+    import os
+
+    import ebgames_account as ebg
+    cfg = load_config()
+    profile = ebg._profile_dir(cfg)
+    return jsonify({
+        "connected": os.path.isdir(profile),
+        "chrome_running": ebg._port_open(ebg._cdp_port(cfg)),
+        "profile": profile,
+    })
+
+
+@app.route("/api/ebgames/connect", methods=["POST"])
+def api_ebgames_connect():
+    """Open EB Games sign-in in the managed Chrome so the user can log in once.
+    We never receive or store the password."""
+    import ebgames_account as ebg
+    try:
+        return jsonify({"message": ebg.open_signin(load_config())})
+    except ebg.EbGamesError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Could not open Chrome: {e}"}), 502
 
 
 @app.route("/api/preorders/<int:item_id>/duplicate", methods=["POST"])
@@ -674,8 +700,6 @@ def api_get_config():
         masked["anthropic"]["api_key"] = "••••••••"
     if masked.get("kmart", {}).get("password"):
         masked["kmart"]["password"] = "••••••••"
-    if masked.get("ebgames", {}).get("password"):
-        masked["ebgames"]["password"] = "••••••••"
     return jsonify(masked)
 
 
@@ -745,13 +769,15 @@ def api_update_config():
             except (TypeError, ValueError):
                 pass
     if "ebgames" in data:
+        # No credentials here by design: the EB World session lives in the
+        # managed Chrome profile, so the app never handles the password.
         incoming = data["ebgames"] or {}
         ebg = cfg.setdefault("ebgames", {})
-        if "email" in incoming:
-            ebg["email"] = incoming["email"] or ""
-        # The masked placeholder from GET must never clobber the stored password
-        if "password" in incoming and incoming["password"] != "••••••••":
-            ebg["password"] = incoming["password"] or ""
+        if "cdp_port" in incoming:
+            try:
+                ebg["cdp_port"] = int(incoming["cdp_port"])
+            except (TypeError, ValueError):
+                pass
     if "tracking" in data:
         incoming = data["tracking"] or {}
         tracking = cfg.setdefault("tracking", {})

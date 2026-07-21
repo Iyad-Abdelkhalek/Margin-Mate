@@ -210,7 +210,7 @@ const App = (() => {
     if (name === "analytics") { loadAnalytics(); }
     if (name === "listings")  { loadListings(); }
     if (name === "tracking")  { loadTracking(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
   }
@@ -3221,18 +3221,25 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
-  async function saveEbGamesSettings() {
-    const email = document.getElementById("ebg-email").value.trim();
-    const password = document.getElementById("ebg-password").value;
-    const ebgames = {};
-    if (email) ebgames.email = email;
-    if (password) ebgames.password = password;
-    if (!Object.keys(ebgames).length) { toast("Nothing to save", "info"); return; }
+  async function connectEbGames() {
+    // Opens the managed Chrome at the EB World login. The user signs in there;
+    // we never see the password — only the browser profile keeps the session.
     try {
-      await api.put("/api/config", { ebgames });
-      toast("EB Games login saved", "success");
-      document.getElementById("ebg-password").value = "";
+      const r = await api.post("/api/ebgames/connect", {});
+      toast(r.message || "Chrome opened — sign in, then Sync", "success");
+      refreshEbGamesStatus();
     } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function refreshEbGamesStatus() {
+    const el = document.getElementById("ebg-status");
+    if (!el) return;
+    try {
+      const s = await api.get("/api/ebgames/status");
+      el.textContent = s.connected
+        ? (s.chrome_running ? "Connected — Chrome is running." : "Connected — Chrome will start on next sync.")
+        : "Not connected yet — click Connect EB Games and sign in once.";
+    } catch { el.textContent = ""; }
   }
 
   async function syncEbGames() {
@@ -3803,7 +3810,7 @@ const App = (() => {
     loadListings, setListingFilter, openListingModal, saveListingDraft, publishListing, bulkPublishDrafts,
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
-    saveEbGamesSettings, syncEbGames,
+    connectEbGames, refreshEbGamesStatus, syncEbGames,
     listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
     loadTracking, setTrackingFilter, checkTracking, _toggleTrackingEvents,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,

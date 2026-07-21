@@ -18,21 +18,44 @@ created and kept up to date without manual entry.
 | Data source | **Both**: email capture (instant, per-preorder) + account sync (live state, backfill) |
 | Audience | **Me now, customers later** — desktop app first; port to website once proven |
 | Automation level | **Add + update only** — never marks Arrived, never touches inventory/cost basis |
-| Credential handling | **Option A** — EB Games email+password in local `config.json` (same as Kmart), behind a `get_session()`-style interface so Phase 2 can swap to pasted-cookie for customers |
+| Credential handling | ~~Option A — email+password in `config.json`~~ **superseded 2026-07-21**: Cloudflare forces a real browser, and the browser holds the session itself. **No credentials are stored at all.** The user signs in once in a dedicated Chrome profile (`chrome_ebgames`, CDP port 9223 — deliberately separate from fb-auction-watcher's 9222) and the cookies persist there. Strictly better than the original plan. |
+| Phase 2 (cloud) | **Now impossible for account sync.** You cannot attach to a customer's Chrome from a server, so account sync is desktop-only permanently. The *email* half remains fully portable to the cloud. |
 
-## Site reconnaissance (verified 2026-07-21)
+## Site reconnaissance
 
-- ebgames.com.au is a classic ASP.NET site. **No Cloudflare/DataDome bot wall**
-  (unlike AusPost). Renders fully over plain HTTP.
-- Login: `POST /account/sign-in` with fields `Username`, `Password`,
-  `PersistentLogin`, `__RequestVerificationToken` (anti-forgery token present in
-  the sign-in page HTML).
-- Order history: `GET /order-history` ("Online Order History — EB World").
-  Serves the sign-in form when unauthenticated — useful as a session-validity
-  signal.
-- Preorder is a first-class site concept (`/search?condition=preorder`).
-- Conclusion: the **plain-HTTP session technique from `kmart_order.py`** works.
-  No Playwright, no Chrome attach.
+### ⚠ Initial finding was WRONG — corrected 2026-07-21 after live testing
+
+The first pass concluded "no bot wall, plain HTTP works". That was **wrong**: it
+was based on loading the site in a *browser*, which silently executes the
+challenge. Against a real HTTP client, **every** ebgames.com.au path — including
+the homepage — returns `403 "Just a moment..."` from **Cloudflare**. curl_cffi
+with Chrome impersonation does not get through.
+
+**Lesson: verify scrapeability with the actual HTTP client, never with a browser.**
+
+### Verified behaviour (live, 2026-07-21)
+
+- Transport must be a **real Chrome driven over CDP** (the fb-auction-watcher
+  technique), not the `kmart_order.py` plain-session technique.
+- Order history: `GET /order-history` ("EB World - Order History"). Serves the
+  sign-in form when unauthenticated — our session-validity signal.
+- **Status lives on each `.product`, not on the order.** Vocabulary observed:
+  `Purchase`, `Processed`, `Shipped`, `Preorder cancelled`, `Pending Release`.
+  An **open preorder is `Pending Release`**. The literal word "preorder" appears
+  *only* in `Preorder cancelled`, so matching on it selects exactly the cancelled
+  ones and misses every live preorder.
+- Listing structure: `.order > .date`, then `a.shipment[href]` →
+  `.shipment-details > .total|.location` and `.order-product-list > .product >
+  .description|.status`. Order number comes from the shipment href
+  (`/ebworld/transaction/<id>` or `/ebworld/invoice/<id>`).
+- **The listing page has no quantity, unit price or release date.** Those live
+  only on the invoice/transaction detail page, as a table:
+  `Estimated release: <date> | SKU | Qty | Deposit`, plus a
+  `Total (inc.GST): $X` summary line. Note the SKU cell is also bare digits, so
+  a naive "first numeric cell" read returns the SKU as the quantity.
+- Consequence: syncing does two passes — listing to find `Pending Release` lines,
+  then each invoice for qty / unit cost / deposit / release date. Without the
+  second pass a 12-unit order records as qty 1 at 12× the true unit cost.
 
 ## Components
 

@@ -1,15 +1,30 @@
 """EB Games (ebgames.com.au / EB World) account access — open preorders.
 
-ebgames.com.au is a server-rendered ASP.NET site with a plain form login and no
-bot wall, so a curl_cffi Chrome-impersonation session is enough — no browser.
-Flow: GET /account/sign-in to collect cookies + the __RequestVerificationToken,
-POST credentials to the same URL with PersistentLogin, then GET /order-history.
+Transport: we drive the user's REAL Chrome over CDP. ebgames.com.au sits behind
+a Cloudflare JS challenge — every plain HTTP client (curl_cffi included) gets a
+403 "Just a moment..." on every path, including the homepage. Only a real
+browser that executes the challenge gets through, so this mirrors the technique
+in fb-auction-watcher rather than the plain-session approach in kmart_order.py.
 
-The signed-out /order-history page renders the sign-in form, which is our
-session-validity signal: it must NEVER be parsed as "zero preorders".
+We never handle the user's password. Chrome runs with its own persistent profile
+(separate port + profile from the FB watcher so the two never clash); the user
+signs in to EB World by hand ONCE via `open_signin()`, and the session cookies
+live in that profile from then on. Syncing just navigates to /order-history and
+reads the DOM.
+
+Because this needs a real browser on the user's machine, it is desktop-only and
+cannot be ported to the cloud/server build.
+
+The signed-out /order-history page renders the sign-in form; that is our
+session-validity signal and must NEVER be parsed as "zero preorders".
 """
 import logging
+import os
 import re
+import shutil
+import socket
+import subprocess
+import time
 
 logger = logging.getLogger("margin_mate.ebgames")
 
@@ -56,8 +71,32 @@ def _text(node, selector):
 
 
 def is_signed_out(html: str) -> bool:
-    """True when the page served is the sign-in form rather than real content."""
-    return 'action="/account/sign-in"' in (html or "") or "__RequestVerificationToken" in (html or "")
+    """True when the page served is the sign-in form rather than real content.
+
+    The authenticated /order-history carries no sign-in form at all, so
+    "a password field and no orders" is an unambiguous signal.
+    """
+    h = html or ""
+    if not h.strip():
+        return True
+    has_signin = ('action="/account/sign-in"' in h or 'name="Password"' in h
+                  or 'type="password"' in h)
+    has_orders = 'class="order-history"' in h or 'class="order"' in h
+    return has_signin and not has_orders
+
+
+# Verified against a real EB World order history (2026-07-21). Status lives on
+# each .product, not on the order. An OPEN preorder is "Pending Release" — note
+# the literal word "preorder" appears only in "Preorder cancelled", so matching
+# on it would import exactly the cancelled ones and miss every live preorder.
+_OPEN_PREORDER_STATUSES = {"pending release"}
+
+_TRANSACTION_RE = re.compile(r"/ebworld/(?:transaction|invoice)/([A-Za-z0-9-]+)")
+
+
+def _transaction_id(href: str):
+    m = _TRANSACTION_RE.search(href or "")
+    return m.group(1) if m else None
 
 
 def parse_preorders(html: str) -> list:
@@ -65,6 +104,12 @@ def parse_preorders(html: str) -> list:
 
     Raises EbGamesAuthError if handed a signed-out page — reporting an empty
     list there would look like the user's preorders had vanished.
+
+    The listing page exposes only the product name and status; there is no
+    quantity, unit price or release date on it. Unit cost is inferred only when
+    a shipment holds exactly one line (so the shipment total unambiguously IS
+    that line's price); everything else is left None so the merge won't
+    overwrite better values supplied by the email parser.
     """
     from bs4 import BeautifulSoup
 
@@ -74,110 +119,267 @@ def parse_preorders(html: str) -> list:
     soup = BeautifulSoup(html, "html.parser")
     out = []
     for order in soup.select(".order"):
-        status = _text(order, ".order-status").lower()
-        if "preorder" not in status and "pre-order" not in status:
-            continue
+        for shipment in order.select("a.shipment"):
+            products = shipment.select(".product")
+            open_pre = [p for p in products
+                        if _text(p, ".status").strip().lower() in _OPEN_PREORDER_STATUSES]
+            if not open_pre:
+                continue
 
-        number = order.get("data-order-number") or None
-        if not number:
-            m = re.search(r"#\s*([A-Za-z0-9-]+)", _text(order, ".order-number"))
-            number = m.group(1) if m else None
+            number = _transaction_id(shipment.get("href"))
+            total = _money(_text(shipment, ".total"))
+            single = total if len(products) == 1 else None
 
-        line = order.select_one(".order-line")
-        if line is None:
-            continue
-
-        qty_m = _QTY_RE.search(_text(line, ".qty"))
-        out.append({
-            "order_number": number,
-            "supplier": "EB Games",
-            "product_name": _text(line, ".product-name") or None,
-            "quantity": int(qty_m.group(1)) if qty_m else 1,
-            "unit_cost": _money(_text(line, ".unit-price")),
-            "amount_paid": _money(_text(order, ".amount-paid")) or 0.0,
-            "expected_date": _iso_date(_text(line, ".release-date")),
-            "status": "pending",
-        })
+            for product in open_pre:
+                name = _text(product, ".description") or None
+                if not name:
+                    continue
+                out.append({
+                    "order_number": number,
+                    "supplier": "EB Games",
+                    "product_name": name,
+                    "quantity": 1,            # refined from the detail page
+                    "unit_cost": single,      # refined from the detail page
+                    "amount_paid": None,
+                    "expected_date": None,    # release date lives on the detail page
+                    "status": "pending",
+                    "_href": shipment.get("href"),
+                })
     return out
 
 
-_TOKEN_RE = re.compile(
-    r'name="__RequestVerificationToken"[^>]*value="([^"]+)"'
-)
-
-_cached_session = None
+_QTY_CELL_RE = re.compile(r"^\d+$")
+_EACH_RE = re.compile(r"\$\s*([\d,]+\.\d{2})\s*ea", re.I)
+_TOTAL_LINE_RE = re.compile(r"total\s*\(inc[^)]*\)\s*:?\s*\$\s*([\d,]+\.\d{2})", re.I)
 
 
-def _new_session():
-    """curl_cffi Chrome-impersonation session (EB Games is plain HTTPS, no bot wall)."""
-    from curl_cffi import requests as creq
-    return creq.Session(impersonate="chrome")
+def parse_order_detail(html: str, product_name: str) -> dict:
+    """Quantity, unit cost, deposit paid and release date for one line of an
+    EB World invoice/transaction page.
+
+    The listing page carries none of these. Unit cost is only derived when the
+    invoice has a single line — otherwise the order total spans several products
+    and cannot be split, so it is left None rather than guessed.
+    """
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    for tag in soup(["script", "style", "svg", "noscript"]):
+        tag.decompose()
+
+    rows, header = [], ""
+    for tr in soup.find_all("tr"):
+        cells = [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
+        if not cells:
+            continue
+        if any("estimated release" in c.lower() for c in cells):
+            header = " ".join(cells)
+            continue
+        rows.append(cells)
+
+    wanted = (product_name or "").strip().lower()
+    line = next((r for r in rows if wanted and wanted in (r[0] or "").lower()), None)
+    if line is None:
+        line = rows[0] if len(rows) == 1 else None
+
+    out = {"quantity": None, "unit_cost": None, "amount_paid": None,
+           "expected_date": _iso_date(header)}
+    if line is None:
+        return out
+
+    qty = next((int(c) for c in line if _QTY_CELL_RE.match(c or "")
+                and c != _sku_of(line)), None)
+    if qty:
+        out["quantity"] = qty
+
+    each = next((_EACH_RE.search(c) for c in line if _EACH_RE.search(c or "")), None)
+    if each and qty:
+        out["amount_paid"] = round(float(each.group(1).replace(",", "")) * qty, 2)
+
+    if len(rows) == 1 and qty:
+        m = _TOTAL_LINE_RE.search(soup.get_text(" ", strip=True))
+        if m:
+            out["unit_cost"] = round(float(m.group(1).replace(",", "")) / qty, 2)
+    return out
 
 
-def clear_cached_session():
-    """Drop the module-level session (used by tests and after an auth failure)."""
-    global _cached_session
-    _cached_session = None
-
-
-def _extract_token(html: str):
-    m = _TOKEN_RE.search(html or "")
+def _sku_of(cells):
+    """The SKU cell is also bare digits — identify it so it isn't read as qty."""
+    m = re.search(r"sku:\s*(\d+)", " ".join(cells), re.I)
     return m.group(1) if m else None
 
 
-def login(email: str, password: str):
-    """Authenticate and return a session. Raises EbGamesAuthError if rejected."""
-    if not email or not password:
-        raise EbGamesError("EB Games email and password are required — add them in Settings.")
-
-    session = _new_session()
-    page = session.get(SIGN_IN_URL, timeout=30)
-    token = _extract_token(page.text)
-    if not token:
-        raise EbGamesError("Could not read the EB Games sign-in form (site may have changed).")
-
-    resp = session.post(
-        SIGN_IN_URL,
-        data={
-            "Username": email,
-            "Password": password,
-            "PersistentLogin": "true",
-            "__RequestVerificationToken": token,
-        },
-        timeout=30,
-    )
-    # A successful login redirects away from the form; a failure re-renders it.
-    if is_signed_out(resp.text):
-        raise EbGamesAuthError("EB Games rejected those credentials.")
-    return session
+# ── Chrome transport ─────────────────────────────────────────────────────────
+# Deliberately NOT port 9222 / the FB watcher's profile: both apps drive their
+# own Chrome and must never fight over a debug port or a user-data-dir.
+DEFAULT_CDP_PORT = 9223
 
 
-def fetch_order_history(session) -> str:
-    return session.get(ORDER_HISTORY_URL, timeout=30).text
+def _opts(cfg: dict) -> dict:
+    return ((cfg or {}).get("ebgames", {}) or {})
+
+
+def _cdp_port(cfg) -> int:
+    try:
+        return int(_opts(cfg).get("cdp_port") or DEFAULT_CDP_PORT)
+    except (TypeError, ValueError):
+        return DEFAULT_CDP_PORT
+
+
+def _profile_dir(cfg) -> str:
+    configured = _opts(cfg).get("chrome_profile")
+    if configured:
+        return configured
+    import paths
+    return os.path.join(paths.get_data_dir(), "chrome_ebgames")
+
+
+def _port_open(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _find_chrome():
+    for c in (
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        os.path.join(os.environ.get("LOCALAPPDATA", ""),
+                     r"Google\Chrome\Application\chrome.exe"),
+    ):
+        if c and os.path.exists(c):
+            return c
+    return shutil.which("chrome") or shutil.which("chrome.exe")
+
+
+def _launch_chrome(cfg, url=ORDER_HISTORY_URL):
+    """Start our own Chrome with the debug port + persistent profile, detached so
+    it outlives the app process."""
+    exe = _find_chrome()
+    if not exe:
+        raise EbGamesError("Google Chrome not found — EB Games sync needs Chrome installed.")
+    port = _cdp_port(cfg)
+    profile = _profile_dir(cfg)
+    os.makedirs(profile, exist_ok=True)
+    args = [exe, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
+            "--window-size=1280,900", url]
+    logger.info("Launching Chrome for EB Games on port %s", port)
+    if os.name == "nt":
+        subprocess.Popen(args, creationflags=0x00000008 | 0x00000200)  # DETACHED | NEW_GROUP
+    else:
+        subprocess.Popen(args)
+    for _ in range(30):
+        if _port_open(port):
+            time.sleep(1)
+            return
+        time.sleep(1)
+    raise EbGamesError("Chrome did not open its debug port within 30s.")
+
+
+def _attach(pw, cfg):
+    """Attach Playwright to the running Chrome over CDP."""
+    port = _cdp_port(cfg)
+    last = None
+    for _ in range(4):
+        try:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+            ctx = browser.contexts[0] if browser.contexts else browser.new_context()
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            return browser, page
+        except Exception as e:
+            last = e
+            time.sleep(2)
+    raise EbGamesError(f"Could not connect to Chrome on port {port}. ({last})")
+
+
+def open_signin(cfg: dict) -> str:
+    """Open EB Games sign-in in the managed Chrome so the user can log in ONCE.
+
+    Their session then persists in the profile; we never see the password.
+    """
+    port = _cdp_port(cfg)
+    if not _port_open(port):
+        _launch_chrome(cfg, url=SIGN_IN_URL)
+        return "Chrome opened — sign in to EB Games, then press Sync."
+
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser, page = _attach(pw, cfg)
+        try:
+            page.goto(SIGN_IN_URL, wait_until="domcontentloaded", timeout=60000)
+        finally:
+            browser.close()
+    return "Chrome opened — sign in to EB Games, then press Sync."
+
+
+def _goto(page, url: str) -> str:
+    """Navigate and return the settled HTML, riding out Cloudflare's interstitial."""
+    page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    for _ in range(20):
+        if "just a moment" not in (page.title() or "").lower():
+            break
+        time.sleep(1)
+    page.wait_for_timeout(1200)
+    return page.content()
+
+
+def fetch_order_history(cfg: dict) -> str:
+    """HTML of /order-history from the managed Chrome (launching it if needed)."""
+    from playwright.sync_api import sync_playwright
+
+    if not _port_open(_cdp_port(cfg)):
+        _launch_chrome(cfg)
+
+    with sync_playwright() as pw:
+        browser, page = _attach(pw, cfg)
+        try:
+            return _goto(page, ORDER_HISTORY_URL)
+        finally:
+            browser.close()
 
 
 def get_open_preorders(cfg: dict) -> list:
-    """Open preorders for the configured account.
+    """Open preorders for the signed-in EB World account.
 
-    Reuses a cached session; on a lapsed session logs in again ONCE and retries.
+    Two passes over one browser session: the order-history listing identifies
+    which lines are awaiting release, then each of those invoices is opened for
+    the quantity, unit cost, deposit paid and release date (none of which the
+    listing exposes). A detail page that fails to load degrades to the listing
+    values rather than failing the whole sync.
+
+    Raises EbGamesAuthError (never an empty list) when Chrome isn't signed in.
     """
-    global _cached_session
+    from playwright.sync_api import sync_playwright
 
-    creds = (cfg or {}).get("ebgames", {}) or {}
-    email = (creds.get("email") or "").strip()
-    password = creds.get("password") or ""
+    if not _port_open(_cdp_port(cfg)):
+        _launch_chrome(cfg)
 
-    if _cached_session is not None:
+    with sync_playwright() as pw:
+        browser, page = _attach(pw, cfg)
         try:
-            html = fetch_order_history(_cached_session)
-            if not is_signed_out(html):
-                return parse_preorders(html)
-        except Exception:
-            pass
-        _cached_session = None
+            listing = _goto(page, ORDER_HISTORY_URL)
+            if is_signed_out(listing):
+                raise EbGamesAuthError(
+                    "Not signed in to EB Games — click 'Connect EB Games' and sign in once."
+                )
+            rows = parse_preorders(listing)
 
-    session = login(email, password)      # raises if creds missing/rejected
-    html = fetch_order_history(session)
-    rows = parse_preorders(html)          # raises EbGamesAuthError if still signed out
-    _cached_session = session
+            for row in rows:
+                href = row.pop("_href", None)
+                if not href:
+                    continue
+                try:
+                    detail = _goto(page, BASE + href if href.startswith("/") else href)
+                    extra = parse_order_detail(detail, row["product_name"])
+                except Exception as e:                     # one bad invoice ≠ failed sync
+                    logger.warning("EB Games detail fetch failed for %s: %s", href, e)
+                    continue
+                for key, value in extra.items():
+                    if value is not None:
+                        row[key] = value
+        finally:
+            browser.close()
+
+    for row in rows:
+        row.pop("_href", None)
     return rows
