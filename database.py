@@ -1306,6 +1306,82 @@ def get_preorder_stats():
     }
 
 
+# Fields the EB Games sync is allowed to refresh on an existing preorder.
+_EBGAMES_SYNC_FIELDS = ("product_name", "quantity", "unit_cost", "amount_paid", "expected_date")
+
+
+def sync_ebgames_preorders(records: list):
+    """Merge EB Games account preorders into the preorders table.
+
+    Add-and-update only, by design (see the spec): this never marks a preorder
+    arrived, never writes inventory or cost basis, and never deletes a local row
+    that has disappeared upstream — a broken parse must not destroy data. Rows
+    seen locally but missing from `records` are returned in `flagged`.
+    """
+    conn = get_conn()
+    existing = [dict(r) for r in conn.execute(
+        "SELECT * FROM preorders WHERE supplier = 'EB Games'"
+    ).fetchall()]
+
+    by_number = {r["order_number"]: r for r in existing if r.get("order_number")}
+    by_name = {(r.get("product_name") or "").strip().lower(): r for r in existing}
+
+    created = updated = unchanged = 0
+    seen_numbers = set()
+
+    for rec in records:
+        number = rec.get("order_number")
+        if number:
+            seen_numbers.add(number)
+        match = by_number.get(number) if number else None
+        if match is None:
+            match = by_name.get((rec.get("product_name") or "").strip().lower())
+
+        if match is None:
+            c = conn.cursor()
+            cols = ["product_name", "supplier", "order_number", "quantity",
+                    "unit_cost", "amount_paid", "expected_date", "status", "notes"]
+            vals = [rec.get("product_name"), "EB Games", number,
+                    rec.get("quantity") or 1, rec.get("unit_cost") or 0,
+                    rec.get("amount_paid") or 0, rec.get("expected_date"),
+                    "pending", "Added by EB Games sync"]
+            c.execute(
+                f"INSERT INTO preorders ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                vals,
+            )
+            created += 1
+            continue
+
+        changes = {}
+        for field in _EBGAMES_SYNC_FIELDS:
+            new = rec.get(field)
+            if new in (None, ""):
+                continue
+            if match.get(field) != new:
+                changes[field] = new
+        # Backfill the order number if the local row was created without one.
+        if number and not match.get("order_number"):
+            changes["order_number"] = number
+
+        if changes:
+            changes["updated_at"] = _now()
+            sets = ", ".join(f"{k} = ?" for k in changes)
+            conn.execute(
+                f"UPDATE preorders SET {sets} WHERE id = ?",
+                list(changes.values()) + [match["id"]],
+            )
+            updated += 1
+        else:
+            unchanged += 1
+
+    flagged = [n for n in by_number if n not in seen_numbers]
+
+    conn.commit()
+    conn.close()
+    return {"created": created, "updated": updated,
+            "unchanged": unchanged, "flagged": flagged}
+
+
 
 def get_stats():
     conn = get_conn()
