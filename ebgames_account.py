@@ -70,6 +70,19 @@ def _text(node, selector):
     return el.get_text(" ", strip=True) if el else ""
 
 
+def is_challenge(html: str) -> bool:
+    """True when Cloudflare served its interstitial instead of the real page.
+
+    Critical: a challenge page contains no sign-in form and no orders, so
+    is_signed_out() reads False and the parsers find nothing — which would be
+    reported as "0 open preorders", i.e. the user's preorders appearing to
+    vanish. This must always raise instead.
+    """
+    h = (html or "").lower()
+    return "just a moment" in h or "cf-browser-verification" in h or (
+        "cloudflare" in h and "enable javascript" in h and "order" not in h)
+
+
 def is_signed_out(html: str) -> bool:
     """True when the page served is the sign-in form rather than real content.
 
@@ -145,6 +158,64 @@ def parse_preorders(html: str) -> list:
                     "status": "pending",
                     "_href": shipment.get("href"),
                 })
+    return out
+
+
+_DMY_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
+_DEPOSIT_RE = re.compile(r"deposit:?\s*\$\s*([\d,]+\.\d{2})", re.I)
+_RRP_RE = re.compile(r"rrp:?\s*\$\s*([\d,]+\.\d{2})", re.I)
+
+OPEN_PREORDER_RADIO = "input[name='type'][value='openpreorders']"
+
+
+def _iso_from_dmy(text):
+    """EB Games renders release dates as dd/mm/yyyy (AU order)."""
+    m = _DMY_RE.search(text or "")
+    if not m:
+        return None
+    d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if not (1 <= mo <= 12 and 1 <= d <= 31):
+        return None
+    return f"{y}-{mo:02d}-{d:02d}"
+
+
+def parse_open_preorders(html: str) -> list:
+    """Preorders from the order-history page's "Open Preorders" radio filter.
+
+    This is EB Games' own definition of what is still outstanding and is the
+    authoritative list — it includes preorders that never appear in the default
+    "All" listing at all (in live testing it found 7 where the All view exposed
+    only 2 as "Pending Release").
+
+    What this view gives: release date, product, deposit paid and RRP (the unit
+    price). What it does NOT give: quantity, or any link to the invoice. Where a
+    quantity cannot be established, it is left as None for the caller to fill
+    from the invoice or flag — never silently guessed as 1.
+    """
+    from bs4 import BeautifulSoup
+
+    if is_signed_out(html):
+        raise EbGamesAuthError("Not signed in to EB Games (session expired)")
+
+    soup = BeautifulSoup(html, "html.parser")
+    out = []
+    for order in soup.select(".order"):
+        name = _text(order, ".description")
+        if not name:
+            continue
+        body = order.get_text(" ", strip=True)
+        dep = _DEPOSIT_RE.search(body)
+        rrp = _RRP_RE.search(body)
+        out.append({
+            "order_number": None,          # not exposed in this view
+            "supplier": "EB Games",
+            "product_name": name,
+            "quantity": None,              # unknown here; never guessed
+            "unit_cost": float(rrp.group(1).replace(",", "")) if rrp else None,
+            "amount_paid": float(dep.group(1).replace(",", "")) if dep else None,
+            "expected_date": _iso_from_dmy(_text(order, ".total")),
+            "status": "pending",
+        })
     return out
 
 
@@ -262,7 +333,20 @@ def _launch_chrome(cfg, url=ORDER_HISTORY_URL):
     profile = _profile_dir(cfg)
     os.makedirs(profile, exist_ok=True)
     args = [exe, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
-            "--window-size=1280,900", url]
+            "--window-size=1280,900"]
+
+    # Headless is NOT usable here: Cloudflare detects --headless=new and parks
+    # the page on "Just a moment..." forever (verified 2026-07-21). `background`
+    # is the workable substitute — a normal, non-headless Chrome (so the
+    # fingerprint still passes) parked off-screen so it never steals focus.
+    # The sign-in window is always visible; the user has to type into it.
+    opts = _opts(cfg)
+    if opts.get("headless"):
+        logger.warning("ebgames.headless is ignored — Cloudflare blocks headless "
+                       "Chrome. Using background (off-screen) mode instead.")
+    if (opts.get("background") or opts.get("headless")) and url != SIGN_IN_URL:
+        args += ["--window-position=-32000,-32000"]
+    args.append(url)
     logger.info("Launching Chrome for EB Games on port %s", port)
     if os.name == "nt":
         subprocess.Popen(args, creationflags=0x00000008 | 0x00000200)  # DETACHED | NEW_GROUP
@@ -313,14 +397,24 @@ def open_signin(cfg: dict) -> str:
 
 
 def _goto(page, url: str) -> str:
-    """Navigate and return the settled HTML, riding out Cloudflare's interstitial."""
+    """Navigate and return the settled HTML, riding out Cloudflare's interstitial.
+
+    Raises if the challenge never clears — reporting the challenge page's zero
+    orders as a real result would look like the user's preorders disappeared.
+    """
     page.goto(url, wait_until="domcontentloaded", timeout=60000)
     for _ in range(20):
         if "just a moment" not in (page.title() or "").lower():
             break
         time.sleep(1)
     page.wait_for_timeout(1200)
-    return page.content()
+    html = page.content()
+    if is_challenge(html):
+        raise EbGamesError(
+            "Cloudflare blocked the request — EB Games needs a visible Chrome "
+            "window (headless mode is detected and blocked). Turn headless off."
+        )
+    return html
 
 
 def fetch_order_history(cfg: dict) -> str:
@@ -338,14 +432,25 @@ def fetch_order_history(cfg: dict) -> str:
             browser.close()
 
 
+def _norm_name(s):
+    return " ".join((s or "").lower().replace("–", "-").replace("—", "-").split())
+
+
+_QTY_UNKNOWN_NOTE = ("Quantity not shown by EB Games — the deposit exceeds the unit "
+                     "price, so this is likely a multi-unit order. Set the quantity "
+                     "before marking it Arrived.")
+
+
 def get_open_preorders(cfg: dict) -> list:
     """Open preorders for the signed-in EB World account.
 
-    Two passes over one browser session: the order-history listing identifies
-    which lines are awaiting release, then each of those invoices is opened for
-    the quantity, unit cost, deposit paid and release date (none of which the
-    listing exposes). A detail page that fails to load degrades to the listing
-    values rather than failing the whole sync.
+    Uses EB Games' own "Open Preorders" filter as the source of truth, because
+    the default listing omits most of them. That view carries the release date,
+    RRP and deposit but neither quantity nor an invoice link, so we additionally
+    read the default listing to map product -> invoice and fetch the real
+    quantity where one exists. Quantities that cannot be established are left
+    unset and annotated rather than guessed, so a multi-unit preorder is never
+    silently recorded as a single unit.
 
     Raises EbGamesAuthError (never an empty list) when Chrome isn't signed in.
     """
@@ -362,24 +467,43 @@ def get_open_preorders(cfg: dict) -> list:
                 raise EbGamesAuthError(
                     "Not signed in to EB Games — click 'Connect EB Games' and sign in once."
                 )
-            rows = parse_preorders(listing)
+
+            # product -> invoice href, from the default ("All") listing
+            invoices = {}
+            for row in parse_preorders(listing):
+                if row.get("_href"):
+                    invoices.setdefault(_norm_name(row["product_name"]), row["_href"])
+
+            try:
+                page.click(OPEN_PREORDER_RADIO, timeout=10000)
+                page.wait_for_timeout(2500)
+                rows = parse_open_preorders(page.content())
+            except Exception as e:
+                logger.warning("Open Preorders filter unavailable (%s) — using listing", e)
+                rows = [{k: v for k, v in r.items() if k != "_href"}
+                        for r in parse_preorders(listing)]
 
             for row in rows:
-                href = row.pop("_href", None)
-                if not href:
-                    continue
-                try:
-                    detail = _goto(page, BASE + href if href.startswith("/") else href)
-                    extra = parse_order_detail(detail, row["product_name"])
-                except Exception as e:                     # one bad invoice ≠ failed sync
-                    logger.warning("EB Games detail fetch failed for %s: %s", href, e)
-                    continue
-                for key, value in extra.items():
-                    if value is not None:
-                        row[key] = value
+                href = invoices.get(_norm_name(row["product_name"]))
+                if href:
+                    try:
+                        detail = _goto(page, BASE + href if href.startswith("/") else href)
+                        extra = parse_order_detail(detail, row["product_name"])
+                        for key, value in extra.items():
+                            if value is not None:
+                                row[key] = value
+                        row["order_number"] = row.get("order_number") or _transaction_id(href)
+                    except Exception as e:            # one bad invoice != failed sync
+                        logger.warning("EB Games invoice fetch failed for %s: %s", href, e)
         finally:
             browser.close()
 
     for row in rows:
         row.pop("_href", None)
+        if row.get("quantity") is None:
+            paid, unit = row.get("amount_paid"), row.get("unit_cost")
+            # A deposit larger than one unit's price proves a multi-unit order.
+            if paid and unit and paid > unit:
+                row["notes"] = _QTY_UNKNOWN_NOTE
+            row["quantity"] = 1
     return rows

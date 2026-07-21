@@ -1341,10 +1341,13 @@ def sync_ebgames_preorders(records: list):
             c = conn.cursor()
             cols = ["product_name", "supplier", "order_number", "quantity",
                     "unit_cost", "amount_paid", "expected_date", "status", "notes"]
+            # A caller-supplied note (e.g. "quantity unknown") carries a warning
+            # the user needs; only fall back to the generic one. Notes are never
+            # touched on update, so the user's own edits are never clobbered.
             vals = [rec.get("product_name"), "EB Games", number,
                     rec.get("quantity") or 1, rec.get("unit_cost") or 0,
                     rec.get("amount_paid") or 0, rec.get("expected_date"),
-                    "pending", "Added by EB Games sync"]
+                    "pending", rec.get("notes") or "Added by EB Games sync"]
             c.execute(
                 f"INSERT INTO preorders ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
                 vals,

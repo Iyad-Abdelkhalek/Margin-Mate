@@ -3239,7 +3239,17 @@ const App = (() => {
       el.textContent = s.connected
         ? (s.chrome_running ? "Connected — Chrome is running." : "Connected — Chrome will start on next sync.")
         : "Not connected yet — click Connect EB Games and sign in once.";
+      const bg = document.getElementById("ebg-background");
+      if (bg) bg.checked = !!s.background;
     } catch { el.textContent = ""; }
+  }
+
+  async function saveEbGamesBackground() {
+    const background = document.getElementById("ebg-background").checked;
+    try {
+      await api.put("/api/config", { ebgames: { background } });
+      toast(background ? "EB Games will sync off-screen" : "EB Games window will be visible", "success");
+    } catch (e) { toast(e.message, "error"); }
   }
 
   async function syncEbGames() {
@@ -3810,7 +3820,7 @@ const App = (() => {
     loadListings, setListingFilter, openListingModal, saveListingDraft, publishListing, bulkPublishDrafts,
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
-    connectEbGames, refreshEbGamesStatus, syncEbGames,
+    connectEbGames, refreshEbGamesStatus, saveEbGamesBackground, syncEbGames,
     listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
     loadTracking, setTrackingFilter, checkTracking, _toggleTrackingEvents,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,

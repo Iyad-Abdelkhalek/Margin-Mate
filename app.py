@@ -495,6 +495,7 @@ def api_ebgames_status():
     return jsonify({
         "connected": os.path.isdir(profile),
         "chrome_running": ebg._port_open(ebg._cdp_port(cfg)),
+        "background": bool(cfg.get("ebgames", {}).get("background")),
         "profile": profile,
     })
 
@@ -773,6 +774,8 @@ def api_update_config():
         # managed Chrome profile, so the app never handles the password.
         incoming = data["ebgames"] or {}
         ebg = cfg.setdefault("ebgames", {})
+        if "background" in incoming:
+            ebg["background"] = bool(incoming["background"])
         if "cdp_port" in incoming:
             try:
                 ebg["cdp_port"] = int(incoming["cdp_port"])

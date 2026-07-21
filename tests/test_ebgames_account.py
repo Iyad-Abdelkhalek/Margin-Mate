@@ -81,3 +81,45 @@ def test_authenticated_page_is_not_flagged_signed_out():
 
 def test_empty_response_is_treated_as_signed_out():
     assert eb.is_signed_out("") is True
+
+
+# ── "Open Preorders" filter — the authoritative list ─────────────────────────
+
+def test_open_preorders_view_yields_release_date_rrp_and_deposit():
+    rows = eb.parse_open_preorders(_fixture("open_preorders.html"))
+    assert len(rows) == 2
+    first = rows[0]
+    assert first["product_name"] == "Example TCG - Illustration Box [IB-08]"
+    assert first["expected_date"] == "2026-07-31"      # dd/mm/yyyy -> ISO
+    assert first["unit_cost"] == 50.00                 # RRP
+    assert first["amount_paid"] == 10.00               # deposit
+    assert first["supplier"] == "EB Games"
+
+
+def test_open_preorders_view_never_guesses_quantity():
+    """This view has no quantity column; it must stay None so the caller can
+    fill it from the invoice or flag it, rather than silently recording 1."""
+    rows = eb.parse_open_preorders(_fixture("open_preorders.html"))
+    assert all(r["quantity"] is None for r in rows)
+
+
+def test_dd_mm_yyyy_is_read_as_australian_order():
+    # 03/09/2026 is 3 September, not 9 March
+    assert eb._iso_from_dmy("03/09/2026") == "2026-09-03"
+    assert eb._iso_from_dmy("31/07/2026") == "2026-07-31"
+    assert eb._iso_from_dmy("nonsense") is None
+
+
+# ── Cloudflare challenge must never read as "no preorders" ──────────────────
+
+def test_cloudflare_challenge_is_detected():
+    html = _fixture("cloudflare_challenge.html")
+    assert eb.is_challenge(html) is True
+    # the trap: it is NOT a sign-in page, so this alone would not catch it
+    assert eb.is_signed_out(html) is False
+
+
+def test_real_pages_are_not_mistaken_for_a_challenge():
+    assert eb.is_challenge(_fixture("order_history_sample.html")) is False
+    assert eb.is_challenge(_fixture("open_preorders.html")) is False
+    assert eb.is_challenge(_fixture("signed_out.html")) is False
