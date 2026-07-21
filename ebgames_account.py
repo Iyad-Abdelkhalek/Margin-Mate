@@ -99,3 +99,85 @@ def parse_preorders(html: str) -> list:
             "status": "pending",
         })
     return out
+
+
+_TOKEN_RE = re.compile(
+    r'name="__RequestVerificationToken"[^>]*value="([^"]+)"'
+)
+
+_cached_session = None
+
+
+def _new_session():
+    """curl_cffi Chrome-impersonation session (EB Games is plain HTTPS, no bot wall)."""
+    from curl_cffi import requests as creq
+    return creq.Session(impersonate="chrome")
+
+
+def clear_cached_session():
+    """Drop the module-level session (used by tests and after an auth failure)."""
+    global _cached_session
+    _cached_session = None
+
+
+def _extract_token(html: str):
+    m = _TOKEN_RE.search(html or "")
+    return m.group(1) if m else None
+
+
+def login(email: str, password: str):
+    """Authenticate and return a session. Raises EbGamesAuthError if rejected."""
+    if not email or not password:
+        raise EbGamesError("EB Games email and password are required — add them in Settings.")
+
+    session = _new_session()
+    page = session.get(SIGN_IN_URL, timeout=30)
+    token = _extract_token(page.text)
+    if not token:
+        raise EbGamesError("Could not read the EB Games sign-in form (site may have changed).")
+
+    resp = session.post(
+        SIGN_IN_URL,
+        data={
+            "Username": email,
+            "Password": password,
+            "PersistentLogin": "true",
+            "__RequestVerificationToken": token,
+        },
+        timeout=30,
+    )
+    # A successful login redirects away from the form; a failure re-renders it.
+    if is_signed_out(resp.text):
+        raise EbGamesAuthError("EB Games rejected those credentials.")
+    return session
+
+
+def fetch_order_history(session) -> str:
+    return session.get(ORDER_HISTORY_URL, timeout=30).text
+
+
+def get_open_preorders(cfg: dict) -> list:
+    """Open preorders for the configured account.
+
+    Reuses a cached session; on a lapsed session logs in again ONCE and retries.
+    """
+    global _cached_session
+
+    creds = (cfg or {}).get("ebgames", {}) or {}
+    email = (creds.get("email") or "").strip()
+    password = creds.get("password") or ""
+
+    if _cached_session is not None:
+        try:
+            html = fetch_order_history(_cached_session)
+            if not is_signed_out(html):
+                return parse_preorders(html)
+        except Exception:
+            pass
+        _cached_session = None
+
+    session = login(email, password)      # raises if creds missing/rejected
+    html = fetch_order_history(session)
+    rows = parse_preorders(html)          # raises EbGamesAuthError if still signed out
+    _cached_session = session
+    return rows
