@@ -189,6 +189,31 @@ def reschedule_courier_tracker(cfg):
         )
 
 
+def run_daily_reminders():
+    """Discord alerts for presell lead time and upcoming subscription charges."""
+    try:
+        import discord_notify
+        import reminders
+        result = reminders.run_daily_reminders(load_config(), database, discord_notify)
+        logging.getLogger("margin_mate").info("daily reminders: %s", result)
+    except Exception as e:
+        logging.getLogger("margin_mate").error("daily reminders failed: %s", e)
+
+
+def reschedule_reminders(cfg):
+    """Daily reminder sweep. Uses a cron trigger rather than an interval so it
+    lands at a predictable local hour instead of drifting from process start."""
+    discord = cfg.get("discord", {})
+    if scheduler.get_job("daily_reminders"):
+        scheduler.remove_job("daily_reminders")
+    if discord.get("enabled", True):
+        hour = max(0, min(23, int(discord.get("hour", 9))))
+        scheduler.add_job(
+            run_daily_reminders, "cron", hour=hour, minute=0,
+            id="daily_reminders", misfire_grace_time=6 * 3600,
+        )
+
+
 def run_kmart_catalog_sync():
     try:
         import kmart_catalog
@@ -513,6 +538,108 @@ def api_ebgames_connect():
         return jsonify({"error": f"Could not open Chrome: {e}"}), 502
 
 
+# ── Preorder payments (incremental pay-off) ──────────────────────────────────
+
+@app.route("/api/preorders/<int:item_id>/payments", methods=["GET"])
+def api_get_preorder_payments(item_id):
+    return jsonify(database.get_preorder_payments(item_id))
+
+
+@app.route("/api/preorders/<int:item_id>/payments", methods=["POST"])
+def api_add_preorder_payment(item_id):
+    data = request.json or {}
+    try:
+        result = database.add_preorder_payment(
+            item_id,
+            data.get("amount"),
+            paid_date=data.get("paid_date"),
+            notes=data.get("notes"),
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if result is None:
+        return jsonify({"error": "Pre-order not found"}), 404
+    return jsonify({"success": True, **result}), 201
+
+
+@app.route("/api/preorder-payments/<int:payment_id>", methods=["DELETE"])
+def api_delete_preorder_payment(payment_id):
+    if not database.delete_preorder_payment(payment_id):
+        return jsonify({"error": "Payment not found"}), 404
+    return jsonify({"success": True})
+
+
+# ── Subscriptions ────────────────────────────────────────────────────────────
+
+@app.route("/api/subscriptions", methods=["GET"])
+def api_get_subscriptions():
+    return jsonify(database.get_subscriptions())
+
+
+@app.route("/api/subscriptions", methods=["POST"])
+def api_add_subscription():
+    data = request.json or {}
+    if not (data.get("name") or "").strip():
+        return jsonify({"error": "name is required"}), 400
+    return jsonify({"success": True, "id": database.add_subscription(data)}), 201
+
+
+@app.route("/api/subscriptions/<int:sub_id>", methods=["PUT"])
+def api_update_subscription(sub_id):
+    if not database.update_subscription(sub_id, request.json or {}):
+        return jsonify({"error": "Subscription not found or nothing to update"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/subscriptions/<int:sub_id>", methods=["DELETE"])
+def api_delete_subscription(sub_id):
+    if not database.delete_subscription(sub_id):
+        return jsonify({"error": "Subscription not found"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/subscriptions/<int:sub_id>/advance", methods=["POST"])
+def api_advance_subscription(sub_id):
+    nxt = database.advance_subscription(sub_id)
+    if nxt is None:
+        return jsonify({"error": "Subscription not found or has no charge date"}), 404
+    return jsonify({"success": True, "next_charge_date": nxt})
+
+
+# ── Discord reminders ────────────────────────────────────────────────────────
+
+@app.route("/api/discord/status", methods=["GET"])
+def api_discord_status():
+    import discord_notify
+    cfg = load_config()
+    return jsonify({
+        "configured": bool(discord_notify.webhook_url(cfg)),
+        "expenses_configured": bool(discord_notify.webhook_url(cfg, "expenses")),
+        "enabled": bool(cfg.get("discord", {}).get("enabled", True)),
+        "hour": int(cfg.get("discord", {}).get("hour", 9)),
+    })
+
+
+@app.route("/api/discord/test", methods=["POST"])
+def api_discord_test():
+    import discord_notify
+    kind = (request.json or {}).get("kind", "default")
+    if not discord_notify.send_test(load_config(), kind):
+        return jsonify({"error": "Could not post to Discord — check the webhook URL."}), 400
+    return jsonify({"success": True})
+
+
+@app.route("/api/reminders/run", methods=["POST"])
+def api_run_reminders():
+    """Run the daily sweep now (the scheduled job calls the same code)."""
+    import discord_notify
+    import reminders
+    try:
+        return jsonify(reminders.run_daily_reminders(load_config(), database, discord_notify))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/api/preorders/<int:item_id>/duplicate", methods=["POST"])
 def api_duplicate_preorder(item_id):
     new_id = database.duplicate_preorder(item_id)
@@ -701,6 +828,9 @@ def api_get_config():
         masked["anthropic"]["api_key"] = "••••••••"
     if masked.get("kmart", {}).get("password"):
         masked["kmart"]["password"] = "••••••••"
+    for _k in ("webhook_url", "expenses_webhook_url"):
+        if masked.get("discord", {}).get(_k):
+            masked["discord"][_k] = "••••••••"
     return jsonify(masked)
 
 
@@ -776,6 +906,20 @@ def api_update_config():
         ebg = cfg.setdefault("ebgames", {})
         if "background" in incoming:
             ebg["background"] = bool(incoming["background"])
+    if "discord" in data:
+        incoming = data["discord"] or {}
+        dis = cfg.setdefault("discord", {})
+        # The masked placeholder from GET must never clobber a stored URL
+        for key in ("webhook_url", "expenses_webhook_url"):
+            if key in incoming and incoming[key] != "••••••••":
+                dis[key] = (incoming[key] or "").strip()
+        if "enabled" in incoming:
+            dis["enabled"] = bool(incoming["enabled"])
+        if "hour" in incoming:
+            try:
+                dis["hour"] = max(0, min(23, int(incoming["hour"])))
+            except (TypeError, ValueError):
+                pass
         if "cdp_port" in incoming:
             try:
                 ebg["cdp_port"] = int(incoming["cdp_port"])
@@ -795,6 +939,7 @@ def api_update_config():
     reschedule_checker(cfg)
     reschedule_kmart_tracker(cfg)
     reschedule_courier_tracker(cfg)
+    reschedule_reminders(cfg)
     reschedule_kmart_catalog_sync(cfg)
     return jsonify({"success": True})
 
@@ -1369,6 +1514,10 @@ def _start():
         reschedule_courier_tracker(load_config())
     except Exception as e:
         logging.getLogger("margin_mate").warning("courier tracker not scheduled at boot: %s", e)
+    try:
+        reschedule_reminders(load_config())
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("reminders not scheduled at boot: %s", e)
 scheduler.start()
 
 

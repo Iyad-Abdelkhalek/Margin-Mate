@@ -204,13 +204,13 @@ const App = (() => {
     if (name === "inventory") { loadStats(); loadInventory(); }
     if (name === "sales")     { loadStats(); loadSalesTab(); }
     if (name === "preorders") { loadPreorders(); }
-    if (name === "expenses")  { loadExpenses(); }
+    if (name === "expenses")  { loadExpenses(); loadSubscriptions(); }
     if (name === "summary")   { loadSummary(); }
     if (name === "reports")   { loadTaxReport(); }
     if (name === "analytics") { loadAnalytics(); }
     if (name === "listings")  { loadListings(); }
     if (name === "tracking")  { loadTracking(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); refreshDiscordStatus(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
   }
@@ -1375,7 +1375,8 @@ const App = (() => {
         </div>
         <div class="ic-actions">
           ${p.status === "pending"
-            ? `<button class="btn btn-success btn-sm" onclick="App.markPreorderArrived(${p.id})" title="Mark as arrived and add to inventory">✓ Arrived</button>`
+            ? `<button class="btn btn-ghost btn-sm" onclick="App.openPreorderPaymentModal(${p.id})" title="Record a payment against this pre-order">$ Pay</button>
+               <button class="btn btn-success btn-sm" onclick="App.markPreorderArrived(${p.id})" title="Mark as arrived and add to inventory">✓ Arrived</button>`
             : ""}
           <button class="btn-icon" title="Duplicate" onclick="App.duplicatePreorder(${p.id})">⧉</button>
           <button class="btn-icon" title="Edit"      onclick="App.openPreorderModal(${p.id})">✏</button>
@@ -1536,6 +1537,272 @@ const App = (() => {
     _hideModal();
     toast(`Created ${created} pre-order${created !== 1 ? "s" : ""}`, "success");
     loadPreorders();
+  }
+
+  // ── Discord reminders ───────────────────────────────────────────
+  async function refreshDiscordStatus() {
+    const el = document.getElementById("discord-status");
+    if (!el) return;
+    try {
+      const s = await api.get("/api/discord/status");
+      el.textContent = s.configured
+        ? `Webhook set${s.expenses_configured ? " (separate expenses channel)" : ""} — daily check at ${String(s.hour).padStart(2, "0")}:00${s.enabled ? "" : " (disabled)"}.`
+        : "No webhook yet — paste one below to start getting reminders.";
+      const hour = document.getElementById("dc-hour");
+      const en = document.getElementById("dc-enabled");
+      if (hour) hour.value = s.hour;
+      if (en) en.value = s.enabled ? "1" : "0";
+    } catch { el.textContent = ""; }
+  }
+
+  async function saveDiscordSettings() {
+    const discord = {
+      enabled: document.getElementById("dc-enabled").value === "1",
+      hour: parseInt(document.getElementById("dc-hour").value) || 9,
+    };
+    // Blank means "leave the stored URL alone" — same rule as the other secrets
+    const url = document.getElementById("dc-webhook").value.trim();
+    const exp = document.getElementById("dc-webhook-exp").value.trim();
+    if (url) discord.webhook_url = url;
+    if (exp) discord.expenses_webhook_url = exp;
+    try {
+      await api.put("/api/config", { discord });
+      document.getElementById("dc-webhook").value = "";
+      document.getElementById("dc-webhook-exp").value = "";
+      toast("Discord settings saved", "success");
+      refreshDiscordStatus();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function testDiscord() {
+    try {
+      await api.post("/api/discord/test", {});
+      toast("Test message sent — check your channel", "success");
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function runRemindersNow() {
+    toast("Checking reminders…", "info");
+    try {
+      const r = await api.post("/api/reminders/run", {});
+      const total = (r.presell || 0) + (r.subscription || 0);
+      toast(total
+        ? `Sent ${r.presell} presell + ${r.subscription} subscription alert(s)`
+        : "Nothing due right now", total ? "success" : "info");
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Subscriptions ───────────────────────────────────────────────
+  let _subscriptions = [];
+
+  async function loadSubscriptions() {
+    const el = document.getElementById("subscription-list");
+    if (!el) return;
+    try { _subscriptions = await api.get("/api/subscriptions"); }
+    catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+
+    if (!_subscriptions.length) {
+      el.innerHTML = `<div class="empty"><strong>No subscriptions yet</strong>
+        Add your recurring costs to get a Discord nudge before each charge.</div>`;
+      return;
+    }
+    el.innerHTML = `<div class="ic-grid">${_subscriptions.map((s, i) => {
+      const due = s.next_charge_date ? _daysUntil(s.next_charge_date) : null;
+      const soon = due !== null && due <= 7;
+      return `<div class="ic" style="animation-delay:${i * 0.04}s">
+        <div class="ic-head">
+          <div class="ic-head-left">
+            <span class="ic-badge ic-badge-src">${esc(s.cycle || "monthly")}</span>
+          </div>
+          ${s.active ? "" : `<span class="badge">Paused</span>`}
+        </div>
+        <p class="ic-title">${esc(s.name)}</p>
+        <p class="ic-sub-meta">
+          ${s.next_charge_date
+            ? `Charges ${fmtDate(s.next_charge_date)}${due !== null
+                ? ` · <span class="${soon ? "red" : ""}">${due === 0 ? "today" : due === 1 ? "tomorrow" : `in ${due} days`}</span>` : ""}`
+            : "No charge date set"}
+        </p>
+        <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
+          <div class="ic-stat">
+            <span class="ic-stat-label">Amount</span>
+            <span class="ic-stat-value">${fmtMoney(s.amount)}</span>
+          </div>
+          <div class="ic-actions">
+            ${s.next_charge_date
+              ? `<button class="btn btn-ghost btn-sm" onclick="App.advanceSubscription(${s.id})" title="Charge has gone through — roll to the next cycle">↻ Next cycle</button>`
+              : ""}
+            <button class="btn-icon" title="Edit"   onclick="App.openSubscriptionModal(${s.id})">✏</button>
+            <button class="btn-icon" title="Delete" onclick="App.deleteSubscription(${s.id})">🗑</button>
+          </div>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  }
+
+  function _daysUntil(iso) {
+    const d = new Date(iso + "T00:00:00");
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    return Math.round((d - today) / 86400000);
+  }
+
+  function openSubscriptionModal(id = null) {
+    const isEdit = id !== null;
+    const s = isEdit ? (_subscriptions.find(x => x.id === id) || {}) : {};
+    showModal(isEdit ? "Edit Subscription" : "Add Subscription", `<form id="sub-form">
+      <div class="form-group">
+        <label class="label">Name *</label>
+        <input id="s-name" class="input input-full" required placeholder="e.g. Adobe Creative Cloud" value="${esc(s.name)}" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Amount (AUD)</label>
+          <input id="s-amount" class="input input-full" type="number" step="0.01" min="0" value="${s.amount ?? ""}" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="label">Cycle</label>
+          <select id="s-cycle" class="select input-full">
+            ${["monthly","yearly","weekly"].map(c =>
+              `<option value="${c}" ${(s.cycle||"monthly")===c?"selected":""}>${c[0].toUpperCase()+c.slice(1)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Next charge date</label>
+          <input id="s-date" class="input input-full" type="date" value="${esc(s.next_charge_date)}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Active</label>
+          <select id="s-active" class="select input-full">
+            <option value="1" ${(s.active ?? 1) ? "selected" : ""}>Active</option>
+            <option value="0" ${(s.active ?? 1) ? "" : "selected"}>Paused</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="s-notes" class="input input-full" value="${esc(s.notes)}" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Add Subscription"}</button>
+      </div>
+    </form>`);
+
+    document.getElementById("sub-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const body = {
+        name: document.getElementById("s-name").value.trim(),
+        amount: parseFloat(document.getElementById("s-amount").value) || 0,
+        cycle: document.getElementById("s-cycle").value,
+        next_charge_date: document.getElementById("s-date").value || null,
+        active: parseInt(document.getElementById("s-active").value),
+        notes: document.getElementById("s-notes").value.trim() || null,
+        category: "Subscriptions",
+      };
+      try {
+        if (isEdit) await api.put(`/api/subscriptions/${id}`, body);
+        else await api.post("/api/subscriptions", body);
+        _hideModal();
+        toast(isEdit ? "Subscription updated" : "Subscription added", "success");
+        loadSubscriptions();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  async function advanceSubscription(id) {
+    try {
+      const r = await api.post(`/api/subscriptions/${id}/advance`, {});
+      toast(`Next charge ${fmtDate(r.next_charge_date)}`, "success");
+      loadSubscriptions();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function deleteSubscription(id) {
+    if (!confirm("Delete this subscription?")) return;
+    try {
+      await api.del(`/api/subscriptions/${id}`);
+      toast("Subscription deleted", "success");
+      loadSubscriptions();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Pre-order pay-off ledger ────────────────────────────────────
+  async function openPreorderPaymentModal(id) {
+    const p = _preorders.find(x => x.id === id);
+    if (!p) return;
+    let payments = [];
+    try { payments = await api.get(`/api/preorders/${id}/payments`); }
+    catch (e) { toast(e.message, "error"); return; }
+
+    const rows = payments.length
+      ? payments.map(pay => `<tr>
+          <td>${fmtDate(pay.paid_date)}</td>
+          <td>${fmtMoney(pay.amount)}</td>
+          <td>${esc(pay.notes || "")}</td>
+          <td><button class="btn-icon" title="Remove"
+              onclick="App.deletePreorderPayment(${pay.id}, ${id})">🗑</button></td>
+        </tr>`).join("")
+      : `<tr><td colspan="4" class="muted" style="padding:14px 0">No payments recorded yet.</td></tr>`;
+
+    showModal(`Payments — ${p.product_name}`, `
+      <div class="ic-stats" style="margin-bottom:16px">
+        <div class="ic-stat"><span class="ic-stat-label">Total</span>
+          <span class="ic-stat-value">${fmtMoney(p.total_cost)}</span></div>
+        <div class="ic-stat"><span class="ic-stat-label">Paid</span>
+          <span class="ic-stat-value green">${fmtMoney(p.amount_paid)}</span></div>
+        <div class="ic-stat"><span class="ic-stat-label">Owed</span>
+          <span class="ic-stat-value ${(p.amount_owed || 0) > 0 ? "red" : "green"}">${fmtMoney(p.amount_owed)}</span></div>
+      </div>
+      <table class="data-table" style="margin-bottom:18px"><thead><tr>
+        <th>Date</th><th>Amount</th><th>Note</th><th></th>
+      </tr></thead><tbody>${rows}</tbody></table>
+      <form id="payment-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label">Amount (AUD) *</label>
+            <input id="pay-amount" class="input input-full" type="number" step="0.01" min="0.01" required placeholder="0.00" />
+          </div>
+          <div class="form-group">
+            <label class="label">Date</label>
+            <input id="pay-date" class="input input-full" type="date" value="${new Date().toISOString().slice(0,10)}" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="label">Note</label>
+          <input id="pay-notes" class="input input-full" placeholder="e.g. instalment 2 of 4" />
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Record payment</button>
+        </div>
+      </form>`);
+
+    document.getElementById("payment-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const amount = parseFloat(document.getElementById("pay-amount").value);
+      try {
+        await api.post(`/api/preorders/${id}/payments`, {
+          amount,
+          paid_date: document.getElementById("pay-date").value || null,
+          notes: document.getElementById("pay-notes").value.trim() || null,
+        });
+        _hideModal();
+        toast(`Recorded ${fmtMoney(amount)}`, "success");
+        loadPreorders();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  async function deletePreorderPayment(paymentId, preorderId) {
+    if (!confirm("Remove this payment?")) return;
+    try {
+      await api.del(`/api/preorder-payments/${paymentId}`);
+      toast("Payment removed", "success");
+      openPreorderPaymentModal(preorderId);
+      loadPreorders();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   function openPreorderModal(id = null, prefill = null) {
@@ -3821,6 +4088,9 @@ const App = (() => {
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
     connectEbGames, refreshEbGamesStatus, saveEbGamesBackground, syncEbGames,
+    openPreorderPaymentModal, deletePreorderPayment,
+    loadSubscriptions, openSubscriptionModal, advanceSubscription, deleteSubscription,
+    saveDiscordSettings, testDiscord, runRemindersNow, refreshDiscordStatus,
     listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
     loadTracking, setTrackingFilter, checkTracking, _toggleTrackingEvents,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,

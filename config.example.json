@@ -17,8 +17,18 @@
     "catalog_sync": {
       "enabled": false,
       "interval_hours": 24,
-      "keywords": ["pokemon", "trading-card", "tcg", "mega-evolution", "booster",
-                   "elite-trainer", "one-piece", "yu-gi-oh", "yugioh", "lorcana"],
+      "keywords": [
+        "pokemon",
+        "trading-card",
+        "tcg",
+        "mega-evolution",
+        "booster",
+        "elite-trainer",
+        "one-piece",
+        "yu-gi-oh",
+        "yugioh",
+        "lorcana"
+      ],
       "max_items": 8000
     }
   },
@@ -52,7 +62,10 @@
   },
   "merchants": {
     "Amazon": {
-      "sender_patterns": ["amazon.com", "amazon.com.au"],
+      "sender_patterns": [
+        "amazon.com",
+        "amazon.com.au"
+      ],
       "enabled": true
     },
     "Target": {
@@ -66,20 +79,36 @@
       "enabled": true
     },
     "Kmart": {
-      "sender_patterns": ["kmart.com.au"],
+      "sender_patterns": [
+        "kmart.com.au"
+      ],
       "enabled": true
     },
     "Shopify": {
-      "sender_patterns": ["myshopify.com", "shopify.com"],
+      "sender_patterns": [
+        "myshopify.com",
+        "shopify.com"
+      ],
       "enabled": true
     },
     "BigW": {
-      "sender_patterns": ["bigw.com.au"],
+      "sender_patterns": [
+        "bigw.com.au"
+      ],
       "enabled": true
     },
     "JBHiFi": {
-      "sender_patterns": ["order.jbhifi.com.au", "jbhifi.com.au"],
+      "sender_patterns": [
+        "order.jbhifi.com.au",
+        "jbhifi.com.au"
+      ],
       "enabled": true
     }
+  },
+  "discord": {
+    "webhook_url": "",
+    "expenses_webhook_url": "",
+    "enabled": true,
+    "hour": 9
   }
 }

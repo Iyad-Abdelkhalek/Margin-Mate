@@ -9,6 +9,10 @@ import paths
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
+
+def _today():
+    return datetime.now(timezone.utc).date().isoformat()
+
 DB_PATH = os.path.join(paths.get_data_dir(), "orders.db")
 
 
@@ -260,6 +264,47 @@ def init_db():
         FROM inventory
         WHERE quantity > 0
           AND id NOT IN (SELECT DISTINCT inventory_id FROM inventory_batches)
+    """)
+
+    # Reminders + subscriptions + the preorder payment ledger
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            amount REAL DEFAULT 0,
+            category TEXT DEFAULT 'Subscription',
+            cycle TEXT DEFAULT 'monthly',      -- monthly | yearly | weekly
+            next_charge_date TEXT,
+            active INTEGER DEFAULT 1,
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        -- Individual payments against a preorder: a paper trail, not just a
+        -- running total. preorders.amount_paid stays the denormalised sum.
+        CREATE TABLE IF NOT EXISTS preorder_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            preorder_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            paid_date TEXT,
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (preorder_id) REFERENCES preorders(id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_preorder_payments_preorder
+            ON preorder_payments(preorder_id);
+
+        -- One row per alert actually delivered. The UNIQUE key is what stops the
+        -- daily job re-sending the same reminder on every subsequent run.
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,               -- preorder_presell | subscription_due
+            ref_id INTEGER NOT NULL,
+            dedupe_key TEXT NOT NULL,         -- release date, or charge_date:days
+            sent_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (kind, ref_id, dedupe_key)
+        );
     """)
 
     conn.commit()
@@ -1306,6 +1351,225 @@ def get_preorder_stats():
     }
 
 
+# ── Preorder payments (incremental pay-off ledger) ───────────────────────────
+
+def get_preorder_payments(preorder_id):
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM preorder_payments WHERE preorder_id = ? ORDER BY paid_date, id",
+        (preorder_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def _sync_preorder_paid_total(conn, preorder_id):
+    """Keep preorders.amount_paid equal to the sum of its logged payments."""
+    total = conn.execute(
+        "SELECT COALESCE(SUM(amount), 0) FROM preorder_payments WHERE preorder_id = ?",
+        (preorder_id,),
+    ).fetchone()[0]
+    conn.execute("UPDATE preorders SET amount_paid = ?, updated_at = ? WHERE id = ?",
+                 (round(total, 2), _now(), preorder_id))
+    return round(total, 2)
+
+
+def add_preorder_payment(preorder_id, amount, paid_date=None, notes=None):
+    """Record a payment against a preorder and refresh its paid total.
+
+    Returns {"id", "amount_paid", "amount_owed"} or None when the preorder does
+    not exist. Once any payment is logged the ledger becomes the source of truth
+    for amount_paid (see _EBGAMES_SYNC_FIELDS handling in sync_ebgames_preorders).
+    """
+    try:
+        amount = round(float(amount), 2)
+    except (TypeError, ValueError):
+        raise ValueError("amount must be a number")
+    if amount <= 0:
+        raise ValueError("amount must be greater than zero")
+
+    conn = get_conn()
+    pre = conn.execute("SELECT * FROM preorders WHERE id = ?", (preorder_id,)).fetchone()
+    if not pre:
+        conn.close()
+        return None
+
+    c = conn.cursor()
+    # First manual payment on a preorder that already shows money paid (an EB
+    # Games deposit, say): open the ledger with that balance so taking over as
+    # source of truth doesn't silently erase what was already paid.
+    existing = conn.execute(
+        "SELECT COUNT(*) FROM preorder_payments WHERE preorder_id = ?", (preorder_id,)
+    ).fetchone()[0]
+    prior = round(float(pre["amount_paid"] or 0), 2)
+    if existing == 0 and prior > 0:
+        c.execute(
+            "INSERT INTO preorder_payments (preorder_id, amount, paid_date, notes) "
+            "VALUES (?, ?, ?, ?)",
+            (preorder_id, prior, pre["created_at"][:10] if pre["created_at"] else _today(),
+             "Opening balance (already paid before the ledger started)"),
+        )
+
+    c.execute(
+        "INSERT INTO preorder_payments (preorder_id, amount, paid_date, notes) VALUES (?, ?, ?, ?)",
+        (preorder_id, amount, paid_date or _today(), notes),
+    )
+    payment_id = c.lastrowid
+    paid = _sync_preorder_paid_total(conn, preorder_id)
+    conn.commit()
+
+    total_cost = (pre["quantity"] or 0) * (pre["unit_cost"] or 0)
+    conn.close()
+    return {"id": payment_id, "amount_paid": paid,
+            "amount_owed": round(max(total_cost - paid, 0), 2)}
+
+
+def delete_preorder_payment(payment_id):
+    """Remove a mistaken payment and refresh the preorder's paid total."""
+    conn = get_conn()
+    row = conn.execute("SELECT preorder_id FROM preorder_payments WHERE id = ?",
+                       (payment_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False
+    conn.execute("DELETE FROM preorder_payments WHERE id = ?", (payment_id,))
+    _sync_preorder_paid_total(conn, row["preorder_id"])
+    conn.commit()
+    conn.close()
+    return True
+
+
+def preorder_has_payments(preorder_id) -> bool:
+    conn = get_conn()
+    n = conn.execute("SELECT COUNT(*) FROM preorder_payments WHERE preorder_id = ?",
+                     (preorder_id,)).fetchone()[0]
+    conn.close()
+    return n > 0
+
+
+# ── Subscriptions (recurring expenses) ───────────────────────────────────────
+
+_SUBSCRIPTION_COLS = ("name", "amount", "category", "cycle", "next_charge_date",
+                      "active", "notes")
+
+
+def get_subscriptions(active_only=False):
+    conn = get_conn()
+    sql = "SELECT * FROM subscriptions"
+    if active_only:
+        sql += " WHERE active = 1"
+    sql += " ORDER BY next_charge_date IS NULL, next_charge_date, name"
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def add_subscription(data: dict):
+    conn = get_conn()
+    c = conn.cursor()
+    vals = [data.get(col) for col in _SUBSCRIPTION_COLS]
+    c.execute(
+        f"INSERT INTO subscriptions ({', '.join(_SUBSCRIPTION_COLS)}) "
+        f"VALUES ({', '.join('?' for _ in _SUBSCRIPTION_COLS)})",
+        vals,
+    )
+    sub_id = c.lastrowid
+    conn.commit()
+    conn.close()
+    return sub_id
+
+
+def update_subscription(sub_id, data: dict):
+    fields = {k: v for k, v in data.items() if k in _SUBSCRIPTION_COLS}
+    if not fields:
+        return False
+    fields["updated_at"] = _now()
+    conn = get_conn()
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    cur = conn.execute(f"UPDATE subscriptions SET {sets} WHERE id = ?",
+                       list(fields.values()) + [sub_id])
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
+def delete_subscription(sub_id):
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
+    conn.execute("DELETE FROM notifications WHERE kind = 'subscription_due' AND ref_id = ?",
+                 (sub_id,))
+    conn.commit()
+    deleted = cur.rowcount > 0
+    conn.close()
+    return deleted
+
+
+def advance_subscription(sub_id):
+    """Roll next_charge_date forward one cycle (used once a charge has passed)."""
+    import datetime as _dt
+
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM subscriptions WHERE id = ?", (sub_id,)).fetchone()
+    if not row or not row["next_charge_date"]:
+        conn.close()
+        return None
+    try:
+        d = _dt.date.fromisoformat(row["next_charge_date"])
+    except ValueError:
+        conn.close()
+        return None
+
+    cycle = (row["cycle"] or "monthly").lower()
+    if cycle == "weekly":
+        d = d + _dt.timedelta(days=7)
+    elif cycle == "yearly":
+        d = d.replace(year=d.year + 1)
+    else:                                   # monthly
+        month = d.month + 1
+        year = d.year + (1 if month > 12 else 0)
+        month = 1 if month > 12 else month
+        # clamp for short months (31 Jan -> 28/29 Feb)
+        import calendar
+        day = min(d.day, calendar.monthrange(year, month)[1])
+        d = _dt.date(year, month, day)
+
+    conn.execute("UPDATE subscriptions SET next_charge_date = ?, updated_at = ? WHERE id = ?",
+                 (d.isoformat(), _now(), sub_id))
+    conn.commit()
+    conn.close()
+    return d.isoformat()
+
+
+# ── Notification dedupe log ──────────────────────────────────────────────────
+
+def notification_sent(kind, ref_id, dedupe_key) -> bool:
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT 1 FROM notifications WHERE kind = ? AND ref_id = ? AND dedupe_key = ?",
+        (kind, ref_id, str(dedupe_key)),
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
+def record_notification(kind, ref_id, dedupe_key) -> bool:
+    """Log a delivered alert. False when it was already logged (the UNIQUE key
+    is what makes the daily job idempotent)."""
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO notifications (kind, ref_id, dedupe_key) VALUES (?, ?, ?)",
+            (kind, ref_id, str(dedupe_key)),
+        )
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        return False
+    finally:
+        conn.close()
+
+
 # Fields the EB Games sync is allowed to refresh on an existing preorder.
 _EBGAMES_SYNC_FIELDS = ("product_name", "quantity", "unit_cost", "amount_paid", "expected_date")
 
@@ -1355,8 +1619,17 @@ def sync_ebgames_preorders(records: list):
             created += 1
             continue
 
+        # Once the user has logged payments, that ledger owns amount_paid — the
+        # site's deposit figure must not overwrite their paper trail.
+        has_ledger = conn.execute(
+            "SELECT 1 FROM preorder_payments WHERE preorder_id = ? LIMIT 1",
+            (match["id"],),
+        ).fetchone() is not None
+
         changes = {}
         for field in _EBGAMES_SYNC_FIELDS:
+            if field == "amount_paid" and has_ledger:
+                continue
             new = rec.get(field)
             if new in (None, ""):
                 continue
