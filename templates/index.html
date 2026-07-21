@@ -277,6 +277,7 @@
         <h1 class="page-title">Pre-orders</h1>
         <div class="page-head-right">
           <button class="btn btn-ghost" onclick="App.openPasteEmailModal()">📋 Parse Email</button>
+          <button class="btn btn-ghost" onclick="App.syncEbGames()">🎮 Sync EB Games</button>
           <button class="btn btn-ghost" onclick="App.openScanEmailsModal()">📬 Scan Emails</button>
           <button class="btn btn-primary" onclick="App.openPreorderModal()">+ Add Pre-order</button>
         </div>
@@ -422,6 +423,16 @@
           <label class="label" for="anth-model" style="margin-top:12px;display:block">Model</label>
           <input id="anth-model" class="input input-full" placeholder="claude-opus-4-8" />
           <button class="btn btn-primary" onclick="App.saveAnthropicSettings()" style="margin-top:14px">Save AI Settings</button>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">EB Games Account</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Syncs your open EB Games pre-orders into the Pre-orders tab. Stored locally in config.json and only ever sent to ebgames.com.au. Sync never marks anything arrived and never changes inventory.</p>
+          <label class="label" for="ebg-email">EB Games email</label>
+          <input id="ebg-email" class="input input-full" placeholder="you@example.com" autocomplete="off" />
+          <label class="label" for="ebg-password" style="margin-top:12px;display:block">Password</label>
+          <input id="ebg-password" class="input input-full" type="password" placeholder="••••••••" autocomplete="new-password" />
+          <button class="btn btn-primary" onclick="App.saveEbGamesSettings()" style="margin-top:14px">Save EB Games Login</button>
         </div>
 
         <div class="card">

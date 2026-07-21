@@ -3221,6 +3221,34 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
+  async function saveEbGamesSettings() {
+    const email = document.getElementById("ebg-email").value.trim();
+    const password = document.getElementById("ebg-password").value;
+    const ebgames = {};
+    if (email) ebgames.email = email;
+    if (password) ebgames.password = password;
+    if (!Object.keys(ebgames).length) { toast("Nothing to save", "info"); return; }
+    try {
+      await api.put("/api/config", { ebgames });
+      toast("EB Games login saved", "success");
+      document.getElementById("ebg-password").value = "";
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function syncEbGames() {
+    toast("Syncing EB Games pre-orders…", "info");
+    try {
+      const r = await api.post("/api/preorders/sync-ebgames", {});
+      const bits = [];
+      if (r.created) bits.push(`${r.created} added`);
+      if (r.updated) bits.push(`${r.updated} updated`);
+      if (!bits.length) bits.push("already up to date");
+      if (r.flagged && r.flagged.length) bits.push(`${r.flagged.length} no longer listed`);
+      toast(`EB Games: ${bits.join(", ")}`, "success");
+      loadPreorders();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
   // ── Tracking timeline ──────────────────────────────────────────
   let _tracking = [];
   let _trackFilter = "all";
@@ -3775,6 +3803,7 @@ const App = (() => {
     loadListings, setListingFilter, openListingModal, saveListingDraft, publishListing, bulkPublishDrafts,
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
+    saveEbGamesSettings, syncEbGames,
     listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
     loadTracking, setTrackingFilter, checkTracking, _toggleTrackingEvents,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
