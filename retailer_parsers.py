@@ -126,6 +126,7 @@ class OrderRecord:
     delivery_method: str | None = None   # delivery | pickup
     estimated_delivery: str | None = None
     pickup_location: str | None = None
+    is_preorder: bool = False
     tracking_number: str | None = None
     carrier: str | None = None
     tracking_url: str | None = None
@@ -638,6 +639,74 @@ class JBHifiParser(BaseRetailerParser):
             if tm:
                 rec.tracking_number = tm.group(1)
                 rec.carrier, rec.tracking_url = _carrier_for(tm.group(1))
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        return rec
+
+
+# ── EB Games AU ───────────────────────────────────────────────────────────────
+
+
+@register
+class EbGamesParser(BaseRetailerParser):
+    merchant = "EB Games"
+    sender_domains = ("ebgames.com.au", "ebworld.com.au")
+
+    _ORDER_RE   = re.compile(r"\b(EB\d{6,})\b", re.IGNORECASE)
+    _PLACED_RE  = re.compile(r"placed on\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})", re.IGNORECASE)
+    _RELEASE_RE = re.compile(r"release date:?\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})", re.IGNORECASE)
+    _TOTAL_RE   = re.compile(r"Order total \(inc GST\)\s*\$([\d,]+\.\d{2})", re.IGNORECASE)
+    _ITEM_RE    = re.compile(r"\n([^\n$]{6,160}?)\s*\n\s*x\s*(\d+)\b")
+    _EACH_RE    = re.compile(r"\$([\d,]+\.\d{2})\s*each", re.IGNORECASE)
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        text, html = _get_bodies(msg)
+        if not text and html:
+            text = _clean(_html_to_text(html))
+
+        sl = subject.lower()
+        if "cancel" in sl:
+            rec.status = "cancelled"
+        elif "shipped" in sl or "dispatched" in sl or "on its way" in sl:
+            rec.status = "shipped"
+        else:
+            rec.status = "confirmed"
+
+        # Pre-order emails carry a release date; that's what makes it a preorder.
+        rec.is_preorder = bool(self._RELEASE_RE.search(text)) or "pre-order" in sl or "preorder" in sl
+
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._PLACED_RE.search(text)
+        if m:
+            mo = _MONTHS.get(m.group(2).lower())
+            if mo:
+                rec.order_date = f"{m.group(3)}-{mo:02d}-{int(m.group(1)):02d}"
+
+        m = self._RELEASE_RE.search(text)
+        if m:
+            mo = _MONTHS.get(m.group(2).lower())
+            if mo:
+                rec.estimated_delivery = f"{m.group(3)}-{mo:02d}-{int(m.group(1)):02d}"
+
+        m = self._TOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
+
+        im = self._ITEM_RE.search(text)
+        if im and rec.status != "cancelled":
+            name = re.sub(r"\s+", " ", im.group(1)).strip()
+            each = self._EACH_RE.search(text[im.end():])
+            rec.items = [OrderItem(
+                name=name,
+                quantity=int(im.group(2)),
+                unit_price=float(each.group(1).replace(",", "")) if each else None,
+            )]
 
         if not rec.order_number:
             rec.flag("no order number found")

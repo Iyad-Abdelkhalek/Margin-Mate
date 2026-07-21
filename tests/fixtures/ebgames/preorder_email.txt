@@ -1,0 +1,16 @@
+From: EB Games <noreply@ebgames.com.au>
+Subject: Your EB Games pre-order confirmation EB123456789
+Content-Type: text/plain
+
+Thanks for your pre-order!
+
+Order number: EB123456789
+Placed on 12 Jul 2026
+
+Pokemon TCG Prismatic Evolutions Elite Trainer Box
+x 2
+$59.95 each
+
+Release date: 15 Sep 2026
+
+Order total (inc GST) $119.90
