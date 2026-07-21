@@ -466,6 +466,26 @@ def api_scan_emails_for_preorders():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/api/preorders/sync-ebgames", methods=["POST"])
+def api_sync_ebgames_preorders():
+    import ebgames_account as ebg
+    try:
+        records = ebg.get_open_preorders(load_config())
+    except ebg.EbGamesError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"EB Games sync failed: {e}"}), 502
+    result = database.sync_ebgames_preorders(records)
+    result["fetched"] = len(records)
+    return jsonify(result)
+
+
+@app.route("/api/ebgames/status", methods=["GET"])
+def api_ebgames_status():
+    creds = load_config().get("ebgames", {})
+    return jsonify({"configured": bool(creds.get("email") and creds.get("password"))})
+
+
 @app.route("/api/preorders/<int:item_id>/duplicate", methods=["POST"])
 def api_duplicate_preorder(item_id):
     new_id = database.duplicate_preorder(item_id)
@@ -654,6 +674,8 @@ def api_get_config():
         masked["anthropic"]["api_key"] = "••••••••"
     if masked.get("kmart", {}).get("password"):
         masked["kmart"]["password"] = "••••••••"
+    if masked.get("ebgames", {}).get("password"):
+        masked["ebgames"]["password"] = "••••••••"
     return jsonify(masked)
 
 
@@ -722,6 +744,14 @@ def api_update_config():
                 kmart["check_interval_hours"] = max(1, int(incoming["check_interval_hours"]))
             except (TypeError, ValueError):
                 pass
+    if "ebgames" in data:
+        incoming = data["ebgames"] or {}
+        ebg = cfg.setdefault("ebgames", {})
+        if "email" in incoming:
+            ebg["email"] = incoming["email"] or ""
+        # The masked placeholder from GET must never clobber the stored password
+        if "password" in incoming and incoming["password"] != "••••••••":
+            ebg["password"] = incoming["password"] or ""
     if "tracking" in data:
         incoming = data["tracking"] or {}
         tracking = cfg.setdefault("tracking", {})
