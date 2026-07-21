@@ -30,3 +30,14 @@ def test_parse_preorders_fields():
     assert row["amount_paid"] == 20.00
     assert row["expected_date"] == "2026-09-15"
     assert row["supplier"] == "EB Games"
+
+
+def test_signed_out_page_raises_not_empty_list():
+    html = _fixture("signed_out.html")
+    assert eb.is_signed_out(html) is True
+    with pytest.raises(eb.EbGamesAuthError):
+        eb.parse_preorders(html)
+
+
+def test_authenticated_page_is_not_flagged_signed_out():
+    assert eb.is_signed_out(_fixture("order_history_sample.html")) is False
