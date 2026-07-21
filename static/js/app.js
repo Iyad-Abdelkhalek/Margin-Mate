@@ -1761,8 +1761,15 @@ const App = (() => {
       <form id="payment-form">
         <div class="form-row">
           <div class="form-group">
-            <label class="label">Amount (AUD) *</label>
-            <input id="pay-amount" class="input input-full" type="number" step="0.01" min="0.01" required placeholder="0.00" />
+            <label class="label">Amount (AUD) * <span class="muted">— pay any part of the balance</span></label>
+            <input id="pay-amount" class="input input-full" type="number" step="0.01" min="0.01" required
+                   placeholder="0.00" oninput="App._payCalc(${id})" />
+            <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="App._payFill(${id}, 0.25)">25%</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="App._payFill(${id}, 0.5)">50%</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="App._payFill(${id}, 1)">Remaining</button>
+            </div>
+            <div id="pay-preview" class="muted" style="margin-top:8px;font-size:12px"></div>
           </div>
           <div class="form-group">
             <label class="label">Date</label>
@@ -1779,6 +1786,8 @@ const App = (() => {
         </div>
       </form>`);
 
+    _payCalc(id);
+
     document.getElementById("payment-form").onsubmit = async (ev) => {
       ev.preventDefault();
       const amount = parseFloat(document.getElementById("pay-amount").value);
@@ -1793,6 +1802,35 @@ const App = (() => {
         loadPreorders();
       } catch (e) { toast(e.message, "error"); }
     };
+  }
+
+  function _payOwed(id) {
+    const p = _preorders.find(x => x.id === id);
+    return p ? (p.amount_owed || 0) : 0;
+  }
+
+  function _payFill(id, fraction) {
+    const amount = Math.round(_payOwed(id) * fraction * 100) / 100;
+    document.getElementById("pay-amount").value = amount > 0 ? amount.toFixed(2) : "";
+    _payCalc(id);
+  }
+
+  function _payCalc(id) {
+    const el = document.getElementById("pay-preview");
+    if (!el) return;
+    const owed = _payOwed(id);
+    const amount = parseFloat(document.getElementById("pay-amount").value);
+    if (!amount || amount <= 0) { el.textContent = `${fmtMoney(owed)} still owed.`; el.classList.remove("red"); return; }
+    const left = Math.round((owed - amount) * 100) / 100;
+    if (left < 0) {
+      el.textContent = `That's ${fmtMoney(-left)} more than the ${fmtMoney(owed)} owed — allowed, but check it's right.`;
+      el.classList.add("red");
+    } else {
+      el.classList.remove("red");
+      el.textContent = left === 0
+        ? "This clears the balance."
+        : `${fmtMoney(left)} would still be owed after this payment.`;
+    }
   }
 
   async function deletePreorderPayment(paymentId, preorderId) {
@@ -4088,7 +4126,7 @@ const App = (() => {
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
     connectEbGames, refreshEbGamesStatus, saveEbGamesBackground, syncEbGames,
-    openPreorderPaymentModal, deletePreorderPayment,
+    openPreorderPaymentModal, deletePreorderPayment, _payFill, _payCalc,
     loadSubscriptions, openSubscriptionModal, advanceSubscription, deleteSubscription,
     saveDiscordSettings, testDiscord, runRemindersNow, refreshDiscordStatus,
     listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
