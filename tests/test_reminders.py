@@ -6,15 +6,25 @@ import pytest
 import reminders as rm
 
 
+import discord_notify
+
+
 class _Notifier:
-    """Stand-in for discord_notify: records sends, can simulate an outage."""
+    """Stand-in for discord_notify: records sends, can simulate an outage.
+
+    Formatting helpers delegate to the real module so the embeds under test are
+    the ones that would actually be posted.
+    """
+
+    COLOURS = discord_notify.COLOURS
+    timestamp = staticmethod(discord_notify.timestamp)
 
     def __init__(self, ok=True):
         self.ok = ok
         self.sent = []
 
-    def send(self, cfg, content, kind="default"):
-        self.sent.append((kind, content))
+    def send(self, cfg, content=None, kind="default", embed=None):
+        self.sent.append({"kind": kind, "content": content, "embed": embed})
         return self.ok
 
 
@@ -156,4 +166,65 @@ def test_runner_sends_subscription_alerts_to_the_expenses_webhook(db):
     result = rm.run_daily_reminders({}, db, (n := _Notifier()),
                                     today=datetime.date(2026, 7, 25))
     assert result["subscription"] == 1
-    assert n.sent[0][0] == "expenses"
+    assert n.sent[0]["kind"] == "expenses"
+
+
+# ── embed formatting ─────────────────────────────────────────────────────────
+
+def test_presell_embed_is_structured_not_a_wall_of_text():
+    p = {"product_name": "Yu-Gi-Oh Magnificent Monsters", "supplier": "EB Games",
+         "expected_date": "2026-09-03", "quantity": 12, "unit_cost": 95.0,
+         "amount_paid": 120.0, "amount_owed": 1020.0, "order_number": "INV-1"}
+    e = rm.presell_embed(p, 40, 56, _Notifier())
+
+    assert e["title"] == "Time to start preselling"
+    assert "Yu-Gi-Oh" in e["description"]
+    assert e["color"] == discord_notify.COLOURS["gold"]
+
+    fields = {f["name"]: f["value"] for f in e["fields"]}
+    assert "40" in fields["Lead time"] and "56" in fields["Lead time"]
+    assert "12 × $95.00" in fields["Position"]
+    assert "$1,140.00" in fields["Position"]          # 12 x 95, formatted
+    assert fields["Still owed"] == "$1,020.00"
+    assert "INV-1" in fields["Order"]
+    assert "EB Games" in e["footer"]["text"]
+
+
+def test_presell_embed_uses_dynamic_timestamps():
+    """Discord renders <t:...> in the viewer's own timezone and keeps the
+    relative form counting down after the message is posted."""
+    e = rm.presell_embed({"product_name": "X", "expected_date": "2026-09-03"},
+                         40, 56, _Notifier())
+    releases = next(f["value"] for f in e["fields"] if f["name"] == "Releases")
+    assert "<t:" in releases and ":D>" in releases and ":R>" in releases
+
+
+def test_presell_embed_omits_money_fields_when_unknown():
+    e = rm.presell_embed({"product_name": "X", "expected_date": "2026-09-03"},
+                         40, 56, _Notifier())
+    names = [f["name"] for f in e["fields"]]
+    assert "Position" not in names and "Order" not in names
+
+
+def test_subscription_embed_colour_escalates_as_the_date_nears():
+    s = {"name": "Adobe CC", "amount": 29.99, "next_charge_date": "2026-08-01",
+         "cycle": "monthly"}
+    assert rm.subscription_embed(s, 7, _Notifier())["color"] == discord_notify.COLOURS["info"]
+    assert rm.subscription_embed(s, 3, _Notifier())["color"] == discord_notify.COLOURS["warn"]
+    assert rm.subscription_embed(s, 1, _Notifier())["color"] == discord_notify.COLOURS["urgent"]
+
+
+def test_subscription_embed_fields():
+    s = {"name": "Adobe CC", "amount": 29.99, "next_charge_date": "2026-08-01",
+         "cycle": "monthly"}
+    e = rm.subscription_embed(s, 7, _Notifier())
+    assert e["title"] == "Subscription charges in 7 days"
+    assert "Adobe CC" in e["description"]
+    fields = {f["name"]: f["value"] for f in e["fields"]}
+    assert "$29.99" in fields["Amount"]
+    assert fields["Cycle"] == "Monthly"
+
+
+def test_send_requires_content_or_embed(monkeypatch):
+    cfg = {"discord": {"webhook_url": "https://discord.com/api/webhooks/x/y"}}
+    assert discord_notify.send(cfg) is False        # nothing to post

@@ -54,13 +54,46 @@ def _money(v):
 
 # ── Preorder presell reminders ───────────────────────────────────────────────
 
+def presell_embed(preorder, business_days, calendar_days, notifier):
+    """Rich embed for a presell nudge. Fields are inline so Discord lays them
+    out three-up rather than as a stack."""
+    fields = [
+        {"name": "Releases", "inline": True,
+         "value": f"{notifier.timestamp(preorder.get('expected_date'))}\n"
+                  f"{notifier.timestamp(preorder.get('expected_date'), 'R')}"},
+        {"name": "Lead time", "inline": True,
+         "value": f"**{business_days}** business days\n{calendar_days} calendar days"},
+    ]
+
+    qty = preorder.get("quantity") or 1
+    unit = preorder.get("unit_cost")
+    if unit:
+        fields.append({"name": "Position", "inline": True,
+                       "value": f"{qty} × {_money(unit)}\n**{_money(qty * unit)}** total"})
+
+    owed = preorder.get("amount_owed")
+    if owed is not None:
+        paid = preorder.get("amount_paid") or 0
+        fields.append({"name": "Paid so far", "inline": True, "value": _money(paid)})
+        fields.append({"name": "Still owed", "inline": True, "value": _money(owed)})
+
+    if preorder.get("order_number"):
+        fields.append({"name": "Order", "inline": True,
+                       "value": f"`{preorder['order_number']}`"})
+
+    return {
+        "title": "Time to start preselling",
+        "description": f"**{preorder.get('product_name') or 'Pre-order'}**",
+        "color": notifier.COLOURS["gold"],
+        "fields": fields,
+        "footer": {"text": f"Margin Mate · {preorder.get('supplier') or 'Pre-order'}"},
+    }
+
+
 def presell_message(product_name, release_date, business_days, calendar_days):
-    return (
-        "🟡 **Time to start preselling**\n"
-        f"**{product_name}**\n"
-        f"Releases **{release_date}** — {business_days} business days away "
-        f"({calendar_days} calendar days)."
-    )
+    """Plain-text fallback (also the notification preview line on mobile)."""
+    return (f"🟡 Time to start preselling — **{product_name}** releases "
+            f"{release_date}, {business_days} business days away.")
 
 
 def due_presell_reminders(preorders, today=None):
@@ -89,13 +122,43 @@ def due_presell_reminders(preorders, today=None):
 
 # ── Subscription charge reminders ────────────────────────────────────────────
 
+def subscription_embed(subscription, days_out, notifier):
+    """Rich embed for an upcoming charge. Colour escalates as the date nears so
+    the 3-day notice is visually distinct from the 7-day one."""
+    colour = ("urgent" if days_out <= 1 else "warn" if days_out <= 3 else "info")
+    charge = subscription.get("next_charge_date")
+    fields = [
+        {"name": "Amount", "inline": True,
+         "value": f"**{_money(subscription.get('amount'))}**"},
+        {"name": "Charges", "inline": True,
+         "value": f"{notifier.timestamp(charge)}\n{notifier.timestamp(charge, 'R')}"},
+        {"name": "Cycle", "inline": True,
+         "value": (subscription.get("cycle") or "monthly").capitalize()},
+    ]
+    if subscription.get("notes"):
+        fields.append({"name": "Notes", "inline": False, "value": subscription["notes"][:1000]})
+
+    return {
+        "title": f"Subscription charges {_when(days_out)}",
+        "description": f"**{subscription.get('name') or 'Subscription'}**",
+        "color": notifier.COLOURS[colour],
+        "fields": fields,
+        "footer": {"text": "Margin Mate · subscription"},
+    }
+
+
+def _when(days_out):
+    if days_out <= 0:
+        return "today"
+    if days_out == 1:
+        return "tomorrow"
+    return f"in {days_out} days"
+
+
 def subscription_message(name, amount, charge_date, days_out):
-    when = "tomorrow" if days_out == 1 else ("today" if days_out == 0 else f"in {days_out} days")
-    return (
-        "💳 **Subscription charge coming up**\n"
-        f"**{name}** — {_money(amount)}\n"
-        f"Charges **{charge_date}** ({when})."
-    )
+    """Plain-text fallback (also the notification preview line on mobile)."""
+    return (f"💳 {name} — {_money(amount)} charges {charge_date} "
+            f"({_when(days_out)}).")
 
 
 def due_subscription_reminders(subscriptions, today=None):
@@ -139,9 +202,8 @@ def run_daily_reminders(cfg, db, notifier, today=None):
         p = item["preorder"]
         if db.notification_sent(KIND_PRESELL, p["id"], item["dedupe_key"]):
             continue
-        msg = presell_message(p.get("product_name"), p.get("expected_date"),
-                              item["business_days"], item["calendar_days"])
-        if notifier.send(cfg, msg):
+        embed = presell_embed(p, item["business_days"], item["calendar_days"], notifier)
+        if notifier.send(cfg, embed=embed):
             db.record_notification(KIND_PRESELL, p["id"], item["dedupe_key"])
             sent["presell"] += 1
         else:
@@ -151,9 +213,8 @@ def run_daily_reminders(cfg, db, notifier, today=None):
         s = item["subscription"]
         if db.notification_sent(KIND_SUBSCRIPTION, s["id"], item["dedupe_key"]):
             continue
-        msg = subscription_message(s.get("name"), s.get("amount"),
-                                   s.get("next_charge_date"), item["days_out"])
-        if notifier.send(cfg, msg, kind="expenses"):
+        embed = subscription_embed(s, item["days_out"], notifier)
+        if notifier.send(cfg, kind="expenses", embed=embed):
             db.record_notification(KIND_SUBSCRIPTION, s["id"], item["dedupe_key"])
             sent["subscription"] += 1
         else:

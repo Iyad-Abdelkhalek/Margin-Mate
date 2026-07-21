@@ -23,6 +23,33 @@ ENV_EXPENSES = "MM_DISCORD_EXPENSES_WEBHOOK_URL"
 # Discord rejects payloads over 2000 chars on `content`.
 _MAX_CONTENT = 1900
 
+# Embed accent colours. Gold matches the app's own accent; urgency escalates
+# blue -> amber -> red so the left edge of the card reads at a glance.
+COLOURS = {
+    "gold":   0xE7B53C,
+    "info":   0x3498DB,
+    "warn":   0xE67E22,
+    "urgent": 0xC0392B,
+    "good":   0x1F7A4D,
+}
+
+
+def timestamp(date_iso: str, style: str = "D") -> str:
+    """Discord dynamic timestamp for a YYYY-MM-DD date.
+
+    Renders in each viewer's own timezone and locale, and `R` keeps counting
+    down on its own — so a message stays accurate after it is posted.
+    Styles: D=3 September 2026, R=relative ("in 2 months").
+    """
+    import datetime
+    try:
+        d = datetime.date.fromisoformat(str(date_iso)[:10])
+    except (TypeError, ValueError):
+        return str(date_iso or "")
+    epoch = int(datetime.datetime(d.year, d.month, d.day, 9, 0,
+                                  tzinfo=datetime.timezone.utc).timestamp())
+    return f"<t:{epoch}:{style}>"
+
 
 def webhook_url(cfg: dict, kind: str = "default") -> str:
     """The webhook for `kind` ("default" | "expenses"), or "" when unconfigured.
@@ -39,14 +66,24 @@ def webhook_url(cfg: dict, kind: str = "default") -> str:
     return (os.environ.get(ENV_DEFAULT) or discord.get("webhook_url") or "").strip()
 
 
-def send(cfg: dict, content: str, kind: str = "default") -> bool:
-    """Post a message. Returns True on success; never raises."""
+def send(cfg: dict, content=None, kind: str = "default", embed: dict = None) -> bool:
+    """Post a message and/or an embed. Returns True on success; never raises.
+
+    `embed` is preferred — Discord renders it as a titled, colour-accented card
+    with laid-out fields, which reads far better than a wall of markdown.
+    """
     url = webhook_url(cfg, kind)
     if not url:
         logger.info("Discord webhook not configured (%s) — skipping alert", kind)
         return False
 
-    payload = {"content": content[:_MAX_CONTENT], "allowed_mentions": {"parse": []}}
+    payload = {"allowed_mentions": {"parse": []}}
+    if content:
+        payload["content"] = str(content)[:_MAX_CONTENT]
+    if embed:
+        payload["embeds"] = [embed]
+    if not (content or embed):
+        return False
     try:
         import urllib.error
         import urllib.request
@@ -69,4 +106,9 @@ def send(cfg: dict, content: str, kind: str = "default") -> bool:
 
 
 def send_test(cfg: dict, kind: str = "default") -> bool:
-    return send(cfg, "✅ Margin Mate is connected to this channel.", kind)
+    return send(cfg, kind=kind, embed={
+        "title": "Margin Mate connected",
+        "description": "Reminders will arrive in this channel.",
+        "color": COLOURS["good"],
+        "footer": {"text": "Margin Mate"},
+    })
