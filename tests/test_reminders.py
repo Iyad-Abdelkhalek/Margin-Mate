@@ -108,12 +108,33 @@ def test_subscription_fires_at_seven_and_three_days():
     seven = rm.due_subscription_reminders([_sub()], today=charge - datetime.timedelta(days=7))
     assert [d["threshold"] for d in seven] == [7]
 
-    three = rm.due_subscription_reminders([_sub()], today=charge - datetime.timedelta(days=3))
-    # inside both windows: 7-day would already have been sent and deduped
-    assert sorted(d["threshold"] for d in three) == [3, 7]
-
     eight = rm.due_subscription_reminders([_sub()], today=charge - datetime.timedelta(days=8))
     assert eight == []
+
+
+def test_only_the_most_urgent_notice_is_sent():
+    """A charge 3 days out must not also send the "7 days" notice — that was a
+    real duplicate: one subscription, two near-identical alerts at once."""
+    charge = datetime.date(2026, 8, 1)
+    due = rm.due_subscription_reminders([_sub()], today=charge - datetime.timedelta(days=3))
+    assert len(due) == 1
+    assert due[0]["threshold"] == 3
+    # the skipped 7-day notice is burned so it can never fire late
+    assert due[0]["superseded"] == [f"{charge.isoformat()}:7"]
+
+
+def test_runner_records_superseded_notices_so_they_never_fire(db):
+    sid = db.add_subscription({"name": "Lowkey", "amount": 63.0,
+                               "next_charge_date": "2026-07-25", "active": 1})
+    n = _Notifier()
+    # first run: 3 days out -> exactly one alert
+    assert rm.run_daily_reminders({}, db, n, today=datetime.date(2026, 7, 22))["subscription"] == 1
+    assert len(n.sent) == 1
+    assert db.notification_sent(rm.KIND_SUBSCRIPTION, sid, "2026-07-25:7") is True
+
+    # a later run must stay silent, not belatedly send the 7-day notice
+    assert rm.run_daily_reminders({}, db, n, today=datetime.date(2026, 7, 23))["subscription"] == 0
+    assert len(n.sent) == 1
 
 
 def test_subscription_skips_inactive_and_past_charges():
@@ -217,12 +238,21 @@ def test_subscription_embed_colour_escalates_as_the_date_nears():
 def test_subscription_embed_fields():
     s = {"name": "Adobe CC", "amount": 29.99, "next_charge_date": "2026-08-01",
          "cycle": "monthly"}
-    e = rm.subscription_embed(s, 7, _Notifier())
-    assert e["title"] == "Subscription charges in 7 days"
+    e = rm.subscription_embed(s, 7, _Notifier(), threshold=7)
     assert "Adobe CC" in e["description"]
     fields = {f["name"]: f["value"] for f in e["fields"]}
     assert "$29.99" in fields["Amount"]
     assert fields["Cycle"] == "Monthly"
+    assert fields["Notice"] == "7-day reminder"
+
+
+def test_subscription_title_carries_no_frozen_day_count():
+    """A count baked in at send time goes stale in the channel and competed
+    with Discord's live relative timestamp."""
+    s = {"name": "Adobe CC", "amount": 29.99, "next_charge_date": "2026-08-01"}
+    title = rm.subscription_embed(s, 3, _Notifier(), threshold=3)["title"]
+    assert title == "Subscription charge coming up"
+    assert "day" not in title.lower()
 
 
 def test_send_requires_content_or_embed(monkeypatch):

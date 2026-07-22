@@ -46,8 +46,10 @@ def timestamp(date_iso: str, style: str = "D") -> str:
         d = datetime.date.fromisoformat(str(date_iso)[:10])
     except (TypeError, ValueError):
         return str(date_iso or "")
-    epoch = int(datetime.datetime(d.year, d.month, d.day, 9, 0,
-                                  tzinfo=datetime.timezone.utc).timestamp())
+    # 9am LOCAL, not UTC. Pinning to 09:00 UTC put the moment at 7pm local for an
+    # AU user, so Discord's relative form rounded to an extra day and disagreed
+    # with the plain calendar-day difference ("in 4 days" for a date 3 days off).
+    epoch = int(datetime.datetime(d.year, d.month, d.day, 9, 0).timestamp())
     return f"<t:{epoch}:{style}>"
 
 

@@ -122,9 +122,15 @@ def due_presell_reminders(preorders, today=None):
 
 # ── Subscription charge reminders ────────────────────────────────────────────
 
-def subscription_embed(subscription, days_out, notifier):
+def subscription_embed(subscription, days_out, notifier, threshold=None):
     """Rich embed for an upcoming charge. Colour escalates as the date nears so
-    the 3-day notice is visually distinct from the 7-day one."""
+    the 3-day notice is visually distinct from the 7-day one.
+
+    The title deliberately carries no day count. A number baked in at send time
+    freezes — it still reads "in 3 days" a week later — and it competed with
+    Discord's own relative timestamp, which is computed live and stays correct.
+    One number, one source of truth.
+    """
     colour = ("urgent" if days_out <= 1 else "warn" if days_out <= 3 else "info")
     charge = subscription.get("next_charge_date")
     fields = [
@@ -135,11 +141,13 @@ def subscription_embed(subscription, days_out, notifier):
         {"name": "Cycle", "inline": True,
          "value": (subscription.get("cycle") or "monthly").capitalize()},
     ]
+    if threshold:
+        fields.append({"name": "Notice", "inline": True, "value": f"{threshold}-day reminder"})
     if subscription.get("notes"):
         fields.append({"name": "Notes", "inline": False, "value": subscription["notes"][:1000]})
 
     return {
-        "title": f"Subscription charges {_when(days_out)}",
+        "title": "Subscription charge coming up",
         "description": f"**{subscription.get('name') or 'Subscription'}**",
         "color": notifier.COLOURS[colour],
         "fields": fields,
@@ -176,14 +184,22 @@ def due_subscription_reminders(subscriptions, today=None):
         if charge is None or charge < today:
             continue
         days_out = (charge - today).days
-        for threshold in sorted(SUBSCRIPTION_LEAD_DAYS, reverse=True):
-            if days_out <= threshold:
-                due.append({
-                    "subscription": s,
-                    "dedupe_key": f"{charge.isoformat()}:{threshold}",
-                    "days_out": days_out,
-                    "threshold": threshold,
-                })
+        applicable = [t for t in SUBSCRIPTION_LEAD_DAYS if days_out <= t]
+        if not applicable:
+            continue
+
+        # Only the most urgent applicable notice is worth sending: if something
+        # is 3 days away, a "7 days out" alert alongside it is noise. The coarser
+        # thresholds are returned as superseded so the runner can mark them sent
+        # and they never fire late.
+        threshold = min(applicable)
+        due.append({
+            "subscription": s,
+            "dedupe_key": f"{charge.isoformat()}:{threshold}",
+            "days_out": days_out,
+            "threshold": threshold,
+            "superseded": [f"{charge.isoformat()}:{t}" for t in applicable if t != threshold],
+        })
     return due
 
 
@@ -213,9 +229,13 @@ def run_daily_reminders(cfg, db, notifier, today=None):
         s = item["subscription"]
         if db.notification_sent(KIND_SUBSCRIPTION, s["id"], item["dedupe_key"]):
             continue
-        embed = subscription_embed(s, item["days_out"], notifier)
+        embed = subscription_embed(s, item["days_out"], notifier, item["threshold"])
         if notifier.send(cfg, kind="expenses", embed=embed):
             db.record_notification(KIND_SUBSCRIPTION, s["id"], item["dedupe_key"])
+            # Burn the coarser notices for this charge so they can't fire later
+            # and duplicate what we just said.
+            for key in item.get("superseded", []):
+                db.record_notification(KIND_SUBSCRIPTION, s["id"], key)
             sent["subscription"] += 1
         else:
             sent["failed"] += 1
