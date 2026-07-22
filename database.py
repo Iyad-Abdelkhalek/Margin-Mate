@@ -266,6 +266,22 @@ def init_db():
           AND id NOT IN (SELECT DISTINCT inventory_id FROM inventory_batches)
     """)
 
+    # Migrate: tie each FIFO lot back to the order that produced it, so editing
+    # a delivered order can correct the stock it created. quantity_received is
+    # the lot's original size — comparing it to quantity_remaining is how we
+    # detect that units have already been sold and must not be rewritten.
+    for col_def in ("order_id INTEGER", "quantity_received INTEGER"):
+        try:
+            conn.execute(f"ALTER TABLE inventory_batches ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_inventory_batches_order "
+                 "ON inventory_batches(order_id)")
+    # Existing lots predate the column: assume nothing has been sold from them.
+    conn.execute("UPDATE inventory_batches SET quantity_received = quantity_remaining "
+                 "WHERE quantity_received IS NULL")
+
     # Reminders + subscriptions + the preorder payment ledger
     c.executescript("""
         CREATE TABLE IF NOT EXISTS subscriptions (
@@ -349,11 +365,69 @@ def _seed_listing_templates(conn):
 
 # ── FIFO helpers ──────────────────────────────────────────────────────────────
 
-def _insert_inventory_batch(conn, inventory_id, qty, cost_per_unit):
+def _insert_inventory_batch(conn, inventory_id, qty, cost_per_unit, order_id=None):
+    """Record a FIFO lot. `order_id` ties the lot back to the order that created
+    it, so editing that order later can correct the stock it produced."""
     conn.execute(
-        "INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, received_at) VALUES (?, ?, ?, ?)",
-        (inventory_id, qty, cost_per_unit, _now()),
+        "INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, "
+        "received_at, quantity_received, order_id) VALUES (?, ?, ?, ?, ?, ?)",
+        (inventory_id, qty, cost_per_unit, _now(), qty, order_id),
     )
+
+
+def _recompute_inventory_from_batches(conn, inv_id):
+    """Reset an inventory row's on-hand quantity and weighted-average cost from
+    its remaining FIFO lots — the lots are the source of truth."""
+    rows = conn.execute(
+        "SELECT quantity_remaining, cost_per_unit FROM inventory_batches "
+        "WHERE inventory_id = ? AND quantity_remaining > 0", (inv_id,)
+    ).fetchall()
+    qty = sum(int(r["quantity_remaining"] or 0) for r in rows)
+    if qty:
+        total = sum(int(r["quantity_remaining"] or 0) * float(r["cost_per_unit"] or 0)
+                    for r in rows)
+        cost = round(total / qty, 4)
+    else:
+        cost = conn.execute("SELECT cost_price FROM inventory WHERE id = ?",
+                            (inv_id,)).fetchone()["cost_price"] or 0
+    conn.execute("UPDATE inventory SET quantity = ?, cost_price = ?, updated_at = ? WHERE id = ?",
+                 (qty, cost, _now(), inv_id))
+
+
+def _revert_order_inventory(conn, order_id):
+    """Undo the stock an order previously added.
+
+    Returns (True, None) when reverted, or (False, reason) when it must not be
+    touched — chiefly when units from that lot have already been sold, since
+    rewriting them would corrupt the cost basis of completed sales.
+    """
+    batches = conn.execute(
+        "SELECT * FROM inventory_batches WHERE order_id = ?", (order_id,)
+    ).fetchall()
+    if not batches:
+        return False, "no linked stock"
+
+    for b in batches:
+        received = b["quantity_received"]
+        if received is not None and int(b["quantity_remaining"] or 0) < int(received):
+            return False, "some of this stock has already been sold"
+
+    for b in batches:
+        inv_id = b["inventory_id"]
+        conn.execute("DELETE FROM inventory_batches WHERE id = ?", (b["id"],))
+        _recompute_inventory_from_batches(conn, inv_id)
+
+        # If that emptied the row completely and nothing else references it,
+        # drop it — otherwise renaming a product leaves an empty ghost behind.
+        left = conn.execute("SELECT COUNT(*) FROM inventory_batches WHERE inventory_id = ?",
+                            (inv_id,)).fetchone()[0]
+        sold = conn.execute("SELECT COUNT(*) FROM sales WHERE inventory_id = ?",
+                            (inv_id,)).fetchone()[0]
+        qty = conn.execute("SELECT quantity FROM inventory WHERE id = ?",
+                           (inv_id,)).fetchone()["quantity"]
+        if not left and not sold and not (qty or 0):
+            conn.execute("DELETE FROM inventory WHERE id = ?", (inv_id,))
+    return True, None
 
 
 def _fifo_cost(conn, inventory_id, qty):
@@ -434,7 +508,7 @@ def _auto_add_inventory(conn, data: dict):
             "UPDATE inventory SET quantity = ?, cost_price = ?, updated_at = ? WHERE id = ?",
             (new_qty, avg_cost, _now(), existing["id"]),
         )
-        _insert_inventory_batch(conn, existing["id"], qty, cost_per_unit)
+        _insert_inventory_batch(conn, existing["id"], qty, cost_per_unit, data.get("id"))
     else:
         conn.execute(
             """INSERT INTO inventory (product_name, retailer, order_number, quantity, cost_price, sale_price)
@@ -442,7 +516,7 @@ def _auto_add_inventory(conn, data: dict):
             (product_name, data.get("merchant"), data.get("order_number"), qty, cost_per_unit),
         )
         inv_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        _insert_inventory_batch(conn, inv_id, qty, cost_per_unit)
+        _insert_inventory_batch(conn, inv_id, qty, cost_per_unit, data.get("id"))
 
 
 def get_orders(status=None, merchant=None, search=None):
@@ -537,7 +611,8 @@ def upsert_order_by_uid(data: dict):
     placeholders = ", ".join("?" for _ in cols)
     c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES ({placeholders})", vals)
     if data.get("status") == "delivered":
-        _auto_add_inventory(conn, data)
+        # Pass the new row id so the FIFO lot is traceable back to this order.
+        _auto_add_inventory(conn, {**data, "id": c.lastrowid})
     conn.commit()
     conn.close()
     return True
@@ -605,7 +680,7 @@ def save_order_record(order: dict, items: list):
                   [order.get(col) for col in cols])
         order_id = c.lastrowid
         if order.get("status") == "delivered":
-            _auto_add_inventory(conn, order)
+            _auto_add_inventory(conn, {**order, "id": order_id})
 
     if items:
         c.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
@@ -657,16 +732,38 @@ def resolve_parse_failure(failure_id):
     conn.close()
 
 
+# Editing any of these on a delivered order changes the stock it produced.
+_STOCK_FIELDS = ("item_description", "amount", "quantity")
+
+
 def update_order(order_id, data: dict):
     conn = get_conn()
+    existing = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
 
     transitioning_to_delivered = False
-    if data.get("status") == "delivered":
-        existing = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-        if existing and existing["status"] != "delivered":
+    resync = False
+    warning = None
+    merged = None
+    if existing:
+        merged = dict(existing)
+        merged.update(data)
+        was_delivered = (existing["status"] or "") == "delivered"
+        will_be_delivered = (merged.get("status") or "") == "delivered"
+
+        if will_be_delivered and not was_delivered:
             transitioning_to_delivered = True
-            merged = dict(existing)
-            merged.update(data)
+        elif was_delivered and will_be_delivered:
+            # Already delivered: if the details behind its stock changed, the
+            # inventory it created is now wrong and has to be rebuilt.
+            if any(f in data and data[f] != existing[f] for f in _STOCK_FIELDS):
+                reverted, reason = _revert_order_inventory(conn, order_id)
+                if reverted:
+                    resync = True
+                else:
+                    warning = (
+                        "Inventory was not updated — " + (reason or "unknown") + "."
+                        if reason != "no linked stock" else None
+                    )
 
     data["updated_at"] = _now()
     allowed = [
@@ -681,11 +778,13 @@ def update_order(order_id, data: dict):
     set_clause = ", ".join(f"{k} = ?" for k in fields)
     vals = list(fields.values()) + [order_id]
     conn.execute(f"UPDATE orders SET {set_clause} WHERE id = ?", vals)
-    if transitioning_to_delivered:
+    if transitioning_to_delivered or resync:
         _auto_add_inventory(conn, merged)
     conn.commit()
     conn.close()
-    return True
+    # Truthy dict on success (False on failure), so `if not update_order(...)`
+    # still reads correctly while callers can surface `warning`.
+    return {"updated": True, "warning": warning}
 
 
 def duplicate_order(order_id):
@@ -708,7 +807,7 @@ def duplicate_order(order_id):
     )
     new_id = c.lastrowid
     if d.get("status") == "delivered":
-        _auto_add_inventory(conn, d)
+        _auto_add_inventory(conn, {**d, "id": new_id})
     conn.commit()
     conn.close()
     return new_id

@@ -512,11 +512,15 @@ const App = (() => {
           notes:            document.getElementById("o-notes").value,
         };
         try {
-          if (isEdit) await api.put(`/api/orders/${id}`, data);
-          else        await api.post("/api/orders", data);
-          toast(isEdit ? "Order updated" : "Order added", "success");
+          let res;
+          if (isEdit) res = await api.put(`/api/orders/${id}`, data);
+          else        res = await api.post("/api/orders", data);
+          // Set when the edit changed stock we couldn't safely rebuild
+          // (e.g. units already sold) — the order saved, inventory didn't move.
+          if (res && res.warning) toast(res.warning, "error");
+          else toast(isEdit ? "Order updated" : "Order added", "success");
           _hideModal();
-          loadOrders(); loadStats();
+          loadOrders(); loadStats(); loadInventory();
         } catch(err) { toast(err.message, "error"); }
       };
     };

@@ -278,8 +278,12 @@ def api_add_order():
 
 @app.route("/api/orders/<int:order_id>", methods=["PUT"])
 def api_update_order(order_id):
-    ok = database.update_order(order_id, request.json or {})
-    return jsonify({"success": ok})
+    result = database.update_order(order_id, request.json or {})
+    if not result:
+        return jsonify({"success": False, "error": "Order not found"}), 404
+    # `warning` is set when the edit changed stock we couldn't safely rebuild
+    # (e.g. units already sold) — the UI surfaces it rather than failing.
+    return jsonify({"success": True, "warning": result.get("warning")})
 
 
 @app.route("/api/orders/<int:order_id>", methods=["DELETE"])
