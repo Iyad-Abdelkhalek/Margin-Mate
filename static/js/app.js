@@ -110,6 +110,14 @@ const App = (() => {
   let _ebaySelling = { selling_plan: "pro", below_standard: false, abn_exempt: false };
   // Set when the user types their own selling fee; stops auto-fill overwriting it.
   let _saleFeesTouched = false;
+  // eBay runs 'no final value fee' / '50% off' promos; percentage off the FVF.
+  let _saleFeeDiscount = 0;
+  const FEE_DISCOUNTS = [
+    { v: 0,   label: "None" },
+    { v: 50,  label: "50% off fees" },
+    { v: 80,  label: "80% off fees" },
+    { v: 100, label: "0% fees (free)" },
+  ];
 
   async function loadEbaySelling() {
     try {
@@ -124,11 +132,16 @@ const App = (() => {
     return _ebaySelling;
   }
 
-  function calcEbayFees({ salePrice = 0, postage = 0, plan, belowStandard, intl, abnExempt }) {
+  function calcEbayFees({ salePrice = 0, postage = 0, plan, belowStandard, intl, abnExempt,
+                          fvfDiscount = 0 }) {
     plan          = plan          ?? _ebaySelling.selling_plan;
     belowStandard = belowStandard ?? _ebaySelling.below_standard;
     abnExempt     = abnExempt     ?? _ebaySelling.abn_exempt;
     intl          = !!intl;
+    // Promotions ("0% final value fees", "50% off FVF") discount the final
+    // value fee only — the below-standard penalty and international surcharge
+    // still apply, and GST is charged on the fee actually payable.
+    fvfDiscount   = Math.min(1, Math.max(0, parseFloat(fvfDiscount) || 0));
 
     const total = (parseFloat(salePrice) || 0) + (parseFloat(postage) || 0);
 
@@ -139,6 +152,10 @@ const App = (() => {
       fvf  = fvf1 + fvf2;
       if (fvf > 440) { fvf = 440; fvfCapped = true; }
     }
+    const fvfBeforeDiscount = fvf;
+    const fvfDiscountAmount = fvf * fvfDiscount;
+    fvf -= fvfDiscountAmount;
+
     const penalty = belowStandard ? total * 0.055 : 0;
     const intlFee = intl          ? total * 0.03  : 0;
     const gst     = abnExempt ? 0 : (fvf + penalty + intlFee) * 0.10;
@@ -147,6 +164,7 @@ const App = (() => {
     return {
       total, plan, belowStandard, intl, abnExempt,
       fvf1, fvf2, fvf, fvfCapped, penalty, intlFee, gst,
+      fvfDiscount, fvfBeforeDiscount, fvfDiscountAmount,
       totalFees, takeHome,
     };
   }
@@ -1136,6 +1154,13 @@ const App = (() => {
     _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice);
   }
 
+  function _onFeeDiscountChange(value) {
+    _saleFeeDiscount = parseFloat(value) || 0;
+    // A promo change must recompute the fee even if it was auto-filled before,
+    // so drop the manual flag unless the user actually typed a figure.
+    _saleTotalProfit();
+  }
+
   function _onFeesEdited() {
     // Once you type your own number we stop overwriting it, so an auto-fill
     // can never silently replace a fee you entered by hand.
@@ -1163,11 +1188,15 @@ const App = (() => {
     }
 
     const intl = !!document.getElementById("s-ebay-intl")?.checked;
-    const fees = calcEbayFees({ salePrice: totalSale, intl });
+    const fees = calcEbayFees({ salePrice: totalSale, intl, fvfDiscount: _saleFeeDiscount / 100 });
 
     if (feesEl && !_saleFeesTouched) {
       feesEl.value = fees.totalFees.toFixed(2);
-      if (hint) hint.textContent = `— auto (${planLabel(_ebaySelling.selling_plan)})`;
+      if (hint) {
+        hint.textContent = _saleFeeDiscount > 0
+          ? `— auto, ${_saleFeeDiscount}% off fees`
+          : `— auto (${planLabel(_ebaySelling.selling_plan)})`;
+      }
     }
 
     // Honour a manual override in the preview, so the numbers shown match what
@@ -1179,18 +1208,31 @@ const App = (() => {
     const profit = netRevenue - totalCost - shipping;
     const pcls = profit >= 0 ? "green" : "red";
 
+    const promo = _saleFeeDiscount > 0;
     box.innerHTML = `
       <label class="sale-intl-toggle">
         <input type="checkbox" id="s-ebay-intl" ${intl ? "checked" : ""} onchange="App._saleTotalProfit()" />
         International sale (+3% fee)
       </label>
+      <label class="sale-intl-toggle" style="margin-top:4px">
+        Fee promo
+        <select id="s-fee-discount" class="select" style="margin-left:8px;padding:2px 6px;font-size:12px"
+                onchange="App._onFeeDiscountChange(this.value)">
+          ${FEE_DISCOUNTS.map(d =>
+            `<option value="${d.v}" ${_saleFeeDiscount === d.v ? "selected" : ""}>${d.label}</option>`).join("")}
+        </select>
+      </label>
       <div class="sale-fee-rows">
         <div class="sfr"><span>Sale Price</span><span>${fmtMoney(totalSale)}</span></div>
+        ${promo ? `
+        <div class="sfr"><span>Final value fee</span><span>-${fmtMoney(fees.fvfBeforeDiscount)}</span></div>
+        <div class="sfr"><span>Promo (${_saleFeeDiscount}% off)</span><span class="green">+${fmtMoney(fees.fvfDiscountAmount)}</span></div>` : ""}
         <div class="sfr"><span>eBay Fees${_saleFeesTouched ? " (manual)" : ""}</span><span class="red">-${fmtMoney(applied)}</span></div>
         <div class="sfr"><span>Net Revenue</span><span class="green">${fmtMoney(netRevenue)}</span></div>
         <div class="sfr sfr-profit"><span>Profit</span><span class="${pcls}">${profit>=0?"+":""}${fmtMoney(profit)}</span></div>
       </div>
-      <p class="sale-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}</p>`;
+      <p class="sale-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}${
+        promo ? ` · promo applies to the final value fee; GST recalculated` : ""}</p>`;
   }
 
   function _saleModeChange() {
@@ -1212,6 +1254,7 @@ const App = (() => {
       _saleNextId      = 1;
       _saleIsPresale   = false;
       _saleFeesTouched = false;
+      _saleFeeDiscount = 0;
       _saleRowFifoCost = {};
 
       const today = new Date().toISOString().slice(0,10);
@@ -4232,7 +4275,7 @@ const App = (() => {
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
     connectEbGames, refreshEbGamesStatus, saveEbGamesBackground, syncEbGames,
-    openPreorderPaymentModal, deletePreorderPayment, _payFill, _payCalc, _onFeesEdited,
+    openPreorderPaymentModal, deletePreorderPayment, _payFill, _payCalc, _onFeesEdited, _onFeeDiscountChange,
     loadSubscriptions, openSubscriptionModal, advanceSubscription, deleteSubscription,
     saveDiscordSettings, testDiscord, runRemindersNow, refreshDiscordStatus,
     listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
