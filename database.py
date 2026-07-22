@@ -115,6 +115,9 @@ def init_db():
         "platform TEXT",
         "preorder_id INTEGER",
         "shipping_cost REAL DEFAULT 0",
+        # Marketplace commission (eBay et al). Recorded per sale and deducted
+        # from profit — without it an eBay sale overstates profit by ~13%.
+        "fees REAL DEFAULT 0",
     ):
         try:
             conn.execute(f"ALTER TABLE sales ADD COLUMN {col_def}")
@@ -1087,8 +1090,8 @@ def record_sale(data: dict):
 
     c.execute(
         """INSERT INTO sales
-           (inventory_id, product_name, quantity_sold, sale_price, cost_price, sale_date, order_ref, notes, status, platform, preorder_id, shipping_cost)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           (inventory_id, product_name, quantity_sold, sale_price, cost_price, sale_date, order_ref, notes, status, platform, preorder_id, shipping_cost, fees)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             inventory_id,
             product_name,
@@ -1102,6 +1105,7 @@ def record_sale(data: dict):
             data.get("platform") or None,
             data.get("preorder_id") or None,
             float(data.get("shipping_cost") or 0),
+            float(data.get("fees") or 0),
         ),
     )
 
@@ -1771,7 +1775,8 @@ def get_stats():
     revenue = c.execute("SELECT COALESCE(SUM(sale_price * quantity_sold), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     cost = c.execute("SELECT COALESCE(SUM(cost_price * quantity_sold), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     shipping = c.execute("SELECT COALESCE(SUM(shipping_cost), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
-    profit = revenue - cost - shipping
+    fees = c.execute("SELECT COALESCE(SUM(fees), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
+    profit = revenue - cost - shipping - fees
     margin = (profit / revenue * 100) if revenue > 0 else 0
 
     inv_value = c.execute(
@@ -1899,6 +1904,11 @@ def get_summary(year: int, month: int):
         WHERE status = 'completed' AND strftime('%Y-%m', sale_date) = ?
     """, (ym,)).fetchone()[0]
 
+    fees_total = c.execute("""
+        SELECT COALESCE(SUM(fees), 0) FROM sales
+        WHERE status = 'completed' AND strftime('%Y-%m', sale_date) = ?
+    """, (ym,)).fetchone()[0]
+
     sales_row = c.execute("""
         SELECT COUNT(*), COALESCE(SUM(quantity_sold), 0) FROM sales
         WHERE status = 'completed' AND strftime('%Y-%m', sale_date) = ?
@@ -1933,7 +1943,7 @@ def get_summary(year: int, month: int):
     pending_count = pending_orders[0]
     pending_value = pending_orders[1]
 
-    gross_profit = revenue - cogs - shipping_out
+    gross_profit = revenue - cogs - shipping_out - fees_total
     net_profit = gross_profit - expenses_total
 
     conn.close()
@@ -1945,6 +1955,7 @@ def get_summary(year: int, month: int):
         "revenue":        round(revenue, 2),
         "cogs":           round(cogs, 2),
         "shipping_out":   round(shipping_out, 2),
+        "fees_total":     round(fees_total, 2),
         "sales_count":    sales_count,
         "gross_profit":   round(gross_profit, 2),
         "expenses_total": round(expenses_total, 2),
@@ -1981,12 +1992,17 @@ def get_fy_summary(year: int, month: int):
         WHERE status = 'completed' AND sale_date BETWEEN ? AND ?
     """, (fy_start, fy_end)).fetchone()[0]
 
+    fees_total = c.execute("""
+        SELECT COALESCE(SUM(fees), 0) FROM sales
+        WHERE status = 'completed' AND sale_date BETWEEN ? AND ?
+    """, (fy_start, fy_end)).fetchone()[0]
+
     expenses_total = c.execute("""
         SELECT COALESCE(SUM(amount), 0) FROM expenses
         WHERE expense_date BETWEEN ? AND ?
     """, (fy_start, fy_end)).fetchone()[0]
 
-    gross_profit = revenue - cogs - shipping_out
+    gross_profit = revenue - cogs - shipping_out - fees_total
     net_profit   = gross_profit - expenses_total
 
     conn.close()
@@ -2046,10 +2062,11 @@ def get_tax_report(start_date: str, end_date: str, gst_rate: float = 0.10):
     conn = get_conn()
     c = conn.cursor()
 
-    revenue, cogs, shipping_out, sales_count, units_sold = c.execute("""
+    revenue, cogs, shipping_out, fees_total, sales_count, units_sold = c.execute("""
         SELECT COALESCE(SUM(sale_price * quantity_sold), 0),
                COALESCE(SUM(cost_price  * quantity_sold), 0),
                COALESCE(SUM(shipping_cost), 0),
+               COALESCE(SUM(fees), 0),
                COUNT(*),
                COALESCE(SUM(quantity_sold), 0)
         FROM sales
@@ -2083,14 +2100,15 @@ def get_tax_report(start_date: str, end_date: str, gst_rate: float = 0.10):
     conn.close()
 
     gross_profit = revenue - cogs
-    total_deductions = shipping_out + expenses_total
+    # Marketplace commission is a deductible selling cost like postage.
+    total_deductions = shipping_out + fees_total + expenses_total
     net_profit = gross_profit - total_deductions
 
     # GST/BAS estimate (10% inclusive): GST collected on sales vs credits on the
-    # GST-inclusive cost of goods sold + postage + expenses.
+    # GST-inclusive cost of goods sold + postage + marketplace fees + expenses.
     frac = gst_rate / (1 + gst_rate) if gst_rate else 0
     gst_on_sales = revenue * frac
-    gst_credits = (cogs + shipping_out + expenses_total) * frac
+    gst_credits = (cogs + shipping_out + fees_total + expenses_total) * frac
     net_gst = gst_on_sales - gst_credits
 
     return {
@@ -2099,6 +2117,7 @@ def get_tax_report(start_date: str, end_date: str, gst_rate: float = 0.10):
         "cogs": round(cogs, 2),
         "gross_profit": round(gross_profit, 2),
         "shipping_out": round(shipping_out, 2),
+        "fees_total": round(fees_total, 2),
         "expenses_total": round(expenses_total, 2),
         "expenses_by_cat": expenses_by_cat,
         "total_deductions": round(total_deductions, 2),
@@ -2132,7 +2151,7 @@ def get_profit_analytics(top_n=5, trend_months=6, today=None):
                SUM(quantity_sold) units,
                SUM(sale_price  * quantity_sold) revenue,
                SUM(cost_price  * quantity_sold) cogs,
-               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0)) profit
+               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit
         FROM sales WHERE status = 'completed'
         GROUP BY name
     """).fetchall()
@@ -2168,7 +2187,7 @@ def get_profit_analytics(top_n=5, trend_months=6, today=None):
     # continuous monthly trend (fill gaps with 0 for a clean chart)
     raw = {r["m"]: r for r in c.execute("""
         SELECT strftime('%Y-%m', sale_date) m,
-               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0)) profit,
+               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit,
                SUM(sale_price * quantity_sold) revenue
         FROM sales WHERE status = 'completed' AND sale_date IS NOT NULL
         GROUP BY m
@@ -2347,7 +2366,7 @@ def get_dashboard(today=None, low_stock_threshold=3):
                    COALESCE(SUM(sale_price * quantity_sold), 0) AS revenue,
                    COALESCE(SUM(sale_price * quantity_sold
                                 - cost_price * quantity_sold
-                                - COALESCE(shipping_cost, 0)), 0) AS profit
+                                - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)), 0) AS profit
             FROM sales
             WHERE status = 'completed'
             GROUP BY product_name
@@ -2363,7 +2382,7 @@ def get_dashboard(today=None, low_stock_threshold=3):
                    COALESCE(SUM(sale_price * quantity_sold), 0) AS revenue,
                    COALESCE(SUM(sale_price * quantity_sold
                                 - cost_price * quantity_sold
-                                - COALESCE(shipping_cost, 0)), 0) AS profit
+                                - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)), 0) AS profit
             FROM sales
             WHERE status = 'completed' AND date(sale_date) BETWEEN ? AND ?
             GROUP BY date(sale_date)

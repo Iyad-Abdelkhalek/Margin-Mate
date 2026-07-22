@@ -108,6 +108,8 @@ const App = (() => {
 
   // ── eBay AU fee engine (shared by fee calculator, sale modal, research) ──────
   let _ebaySelling = { selling_plan: "pro", below_standard: false, abn_exempt: false };
+  // Set when the user types their own selling fee; stops auto-fill overwriting it.
+  let _saleFeesTouched = false;
 
   async function loadEbaySelling() {
     try {
@@ -1134,17 +1136,46 @@ const App = (() => {
     _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice);
   }
 
+  function _onFeesEdited() {
+    // Once you type your own number we stop overwriting it, so an auto-fill
+    // can never silently replace a fee you entered by hand.
+    _saleFeesTouched = true;
+    const hint = document.getElementById("s-fees-auto");
+    if (hint) hint.textContent = "— manual";
+    _saleTotalProfit();
+  }
+
   function _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice) {
     const box = document.getElementById("ebay-fee-preview");
     if (!box) return;
     const platform = (document.getElementById("s-platform")?.value || "").toLowerCase();
     const isEbay = platform.includes("ebay");
+    const feesEl = document.getElementById("s-fees");
+    const hint = document.getElementById("s-fees-auto");
+
     box.style.display = isEbay && anyPrice ? "" : "none";
-    if (!isEbay || !anyPrice) return;
+    if (!isEbay || !anyPrice) {
+      // Leaving eBay (or no price yet): clear an auto-filled figure so a
+      // Facebook sale doesn't silently carry eBay commission.
+      if (feesEl && !_saleFeesTouched) feesEl.value = "";
+      if (hint && !_saleFeesTouched) hint.textContent = "";
+      return;
+    }
 
     const intl = !!document.getElementById("s-ebay-intl")?.checked;
     const fees = calcEbayFees({ salePrice: totalSale, intl });
-    const netRevenue = totalSale - fees.totalFees;
+
+    if (feesEl && !_saleFeesTouched) {
+      feesEl.value = fees.totalFees.toFixed(2);
+      if (hint) hint.textContent = `— auto (${planLabel(_ebaySelling.selling_plan)})`;
+    }
+
+    // Honour a manual override in the preview, so the numbers shown match what
+    // will actually be saved.
+    const applied = _saleFeesTouched
+      ? (parseFloat(feesEl?.value) || 0)
+      : fees.totalFees;
+    const netRevenue = totalSale - applied;
     const profit = netRevenue - totalCost - shipping;
     const pcls = profit >= 0 ? "green" : "red";
 
@@ -1155,7 +1186,7 @@ const App = (() => {
       </label>
       <div class="sale-fee-rows">
         <div class="sfr"><span>Sale Price</span><span>${fmtMoney(totalSale)}</span></div>
-        <div class="sfr"><span>eBay Fees</span><span class="red">-${fmtMoney(fees.totalFees)}</span></div>
+        <div class="sfr"><span>eBay Fees${_saleFeesTouched ? " (manual)" : ""}</span><span class="red">-${fmtMoney(applied)}</span></div>
         <div class="sfr"><span>Net Revenue</span><span class="green">${fmtMoney(netRevenue)}</span></div>
         <div class="sfr sfr-profit"><span>Profit</span><span class="${pcls}">${profit>=0?"+":""}${fmtMoney(profit)}</span></div>
       </div>
@@ -1180,6 +1211,7 @@ const App = (() => {
       _saleRowIds      = [0];
       _saleNextId      = 1;
       _saleIsPresale   = false;
+      _saleFeesTouched = false;
       _saleRowFifoCost = {};
 
       const today = new Date().toISOString().slice(0,10);
@@ -1194,9 +1226,16 @@ const App = (() => {
         </div>
         <div id="s-rows"></div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="App._addSaleRow()" style="margin:4px 0 12px">+ Add Item</button>
-        <div class="form-group">
-          <label class="label">Shipping Cost (AUD) <span style="color:var(--t4);font-weight:400;font-size:11px">— total for this sale</span></label>
-          <input id="s-shipping" class="input input-full" type="number" step="0.01" placeholder="0.00" oninput="App._saleTotalProfit()" />
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label">Shipping Cost (AUD) <span style="color:var(--t4);font-weight:400;font-size:11px">— total for this sale</span></label>
+            <input id="s-shipping" class="input input-full" type="number" step="0.01" placeholder="0.00" oninput="App._saleTotalProfit()" />
+          </div>
+          <div class="form-group">
+            <label class="label">Selling Fees (AUD) <span id="s-fees-auto" style="color:var(--t4);font-weight:400;font-size:11px"></span></label>
+            <input id="s-fees" class="input input-full" type="number" step="0.01" placeholder="0.00"
+                   oninput="App._onFeesEdited()" />
+          </div>
         </div>
         <div id="profit-preview"></div>
         <div class="form-row" style="margin-top:12px">
@@ -1243,6 +1282,11 @@ const App = (() => {
         const totalShipping = parseFloat(document.getElementById("s-shipping").value) || 0;
         const perRowShipping = _saleRowIds.length > 0
           ? Math.round(totalShipping / _saleRowIds.length * 100) / 100 : 0;
+        // Fees are entered once for the whole sale; split per row like shipping
+        // so a multi-item sale doesn't charge the full commission to each line.
+        const totalFees = parseFloat(document.getElementById("s-fees")?.value) || 0;
+        const perRowFees = _saleRowIds.length > 0
+          ? Math.round(totalFees / _saleRowIds.length * 100) / 100 : 0;
 
         const rows = _saleRowIds.map(id => {
           const sel   = document.getElementById(`smr-item-${id}`);
@@ -1271,6 +1315,7 @@ const App = (() => {
               quantity_sold:  row.qty,
               sale_price:     row.price,
               shipping_cost:  perRowShipping,
+              fees:           perRowFees,
               sale_date:     saleDate,
               platform,
               order_ref:     orderRef,
@@ -4187,7 +4232,7 @@ const App = (() => {
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
     connectEbGames, refreshEbGamesStatus, saveEbGamesBackground, syncEbGames,
-    openPreorderPaymentModal, deletePreorderPayment, _payFill, _payCalc,
+    openPreorderPaymentModal, deletePreorderPayment, _payFill, _payCalc, _onFeesEdited,
     loadSubscriptions, openSubscriptionModal, advanceSubscription, deleteSubscription,
     saveDiscordSettings, testDiscord, runRemindersNow, refreshDiscordStatus,
     listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
