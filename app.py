@@ -361,11 +361,24 @@ def api_review_resolve(failure_id):
 
 @app.route("/api/email/check", methods=["POST"])
 def api_email_check():
+    """Scan the inbox. `since` (YYYY-MM-DD) scans from that date to today;
+    `today_only` scans just today; neither uses the configured scan_days_back."""
     data = request.json or {}
-    days = 0 if data.get("today_only") else None
+    days = None
+    if data.get("today_only"):
+        days = 0
+    elif data.get("since"):
+        try:
+            start = datetime.strptime(str(data["since"])[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"error": "since must be YYYY-MM-DD"}), 400
+        today = datetime.now(timezone.utc).date()
+        if start > today:
+            return jsonify({"error": "That date is in the future."}), 400
+        days = (today - start).days
     t = threading.Thread(target=run_email_check, kwargs={"days_override": days}, daemon=True)
     t.start()
-    return jsonify({"success": True})
+    return jsonify({"success": True, "days": days})
 
 
 

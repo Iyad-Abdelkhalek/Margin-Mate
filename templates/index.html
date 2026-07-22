@@ -190,6 +190,8 @@
             <option value="BigW">BigW</option>
           </select>
           <input id="f-search" class="input" placeholder="Search orders…" style="width:220px" oninput="App.debounce(App.loadOrders,300)()" />
+          <button id="select-all-btn" class="btn btn-ghost" onclick="App.toggleSelectAllOrders()"
+                  title="Select every order currently shown">☑ Select all</button>
         </div>
       </div>
 
@@ -514,7 +516,18 @@
           <div class="card" style="margin-bottom:16px">
             <h3 class="card-title">Email Check</h3>
             <div id="email-check-info"></div>
+            <label class="label" for="email-since" style="margin-top:14px;display:block">Scan from a specific date</label>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="email-since" class="input" type="date" style="width:180px" />
+              <button class="btn btn-primary btn-sm" onclick="App.checkEmailsSince()">⟳ Scan from date</button>
+            </div>
+            <p style="font-size:11px;color:var(--t3);margin:8px 0 0">
+              Scans that date through to today. Leave blank and use Check Now to
+              scan the default window from Settings. Already-imported orders are
+              skipped, so re-scanning is safe.
+            </p>
             <div class="form-actions" style="margin-top:16px">
+              <button class="btn btn-ghost" onclick="App.checkEmailsToday()">⟳ Today only</button>
               <button class="btn btn-ghost" onclick="App.checkEmails()">⟳ Check Now</button>
             </div>
           </div>

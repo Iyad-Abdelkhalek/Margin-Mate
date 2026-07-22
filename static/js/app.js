@@ -294,7 +294,12 @@ const App = (() => {
 
     try {
       _orders = await api.get("/api/orders?" + params);
+      // Drop selections for orders the current filter hides, so a bulk delete
+      // can never reach something you can't see.
+      const visible = new Set(_orders.map(o => o.id));
+      [..._selectedOrders].forEach(id => { if (!visible.has(id)) _selectedOrders.delete(id); });
       renderOrders();
+      _updateBulkBar();
     } catch(e) { toast("Failed to load orders", "error"); }
   }
 
@@ -555,6 +560,22 @@ const App = (() => {
     const n = _selectedOrders.size;
     if (bar) bar.style.display = n > 0 ? "flex" : "none";
     if (label) label.textContent = `${n} selected`;
+
+    const btn = document.getElementById("select-all-btn");
+    if (btn) {
+      const all = _orders.length > 0 && _orders.every(o => _selectedOrders.has(o.id));
+      btn.textContent = all ? "☐ Deselect all" : "☑ Select all";
+    }
+  }
+
+  function toggleSelectAllOrders() {
+    // Operates on what's currently shown, so it respects the active filters and
+    // search rather than silently selecting orders you can't see.
+    const all = _orders.length > 0 && _orders.every(o => _selectedOrders.has(o.id));
+    if (all) _selectedOrders.clear();
+    else _orders.forEach(o => _selectedOrders.add(o.id));
+    document.querySelectorAll(".order-cb").forEach(cb => cb.checked = !all);
+    _updateBulkBar();
   }
 
   function clearOrderSelection() {
@@ -1991,6 +2012,18 @@ const App = (() => {
     try {
       await api.post("/api/email/check", {});
       toast("Email check started…", "info");
+      pollEmailStatus();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function checkEmailsSince() {
+    const since = document.getElementById("email-since").value;
+    if (!since) { toast("Pick a date first", "info"); return; }
+    const icon = document.getElementById("sync-icon");
+    if (icon) icon.classList.add("spin");
+    try {
+      const r = await api.post("/api/email/check", { since });
+      toast(`Scanning emails from ${fmtDate(since)} (${r.days} day${r.days === 1 ? "" : "s"})…`, "info");
       pollEmailStatus();
     } catch(e) { toast(e.message, "error"); }
   }
@@ -4117,7 +4150,7 @@ const App = (() => {
     loadAnalytics,
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
-    checkEmails, checkEmailsToday, saveConfig, saveMerchants, saveMoneyPrefs,
+    checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
