@@ -93,7 +93,9 @@ def _wait_for_flask(port: int, timeout: float = 10.0) -> bool:
     return False
 
 
-_DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU", "tax_rate": None, "onboarding_complete": False}
+_VALID_THEMES = ("money-ink", "daylight", "midnight")
+_DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU", "tax_rate": None,
+                        "onboarding_complete": False, "theme": "money-ink"}
 
 
 def load_config():
@@ -894,6 +896,11 @@ def api_update_config():
                     prefs["tax_rate"] = None
         if "onboarding_complete" in incoming:
             prefs["onboarding_complete"] = bool(incoming["onboarding_complete"])
+        # Stored server-side, not just in localStorage: the desktop app binds a
+        # new random port each launch, and localStorage is keyed by origin
+        # (port included), so a browser-only preference is lost every restart.
+        if incoming.get("theme") in _VALID_THEMES:
+            prefs["theme"] = incoming["theme"]
     if "anthropic" in data:
         incoming = data["anthropic"] or {}
         anth = cfg.setdefault("anthropic", {})

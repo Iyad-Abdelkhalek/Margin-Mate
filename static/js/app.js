@@ -72,13 +72,34 @@ const App = (() => {
     catch (e) { return "money-ink"; }
   }
   const THEME_COLORS = { "money-ink": "#14301F", "daylight": "#0E9F6E", "midnight": "#070A10" };
-  function setTheme(name) {
+  function _applyTheme(name) {
     if (!THEMES.includes(name)) name = "money-ink";
     document.documentElement.setAttribute("data-theme", name);
     try { localStorage.setItem("mm-theme", name); } catch (e) {}
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", THEME_COLORS[name] || "#14301F");
     _syncThemePicker(name);
+  }
+
+  function setTheme(name) {
+    if (!THEMES.includes(name)) name = "money-ink";
+    _applyTheme(name);
+    // localStorage alone isn't enough: the desktop app binds a new random port
+    // each launch, and storage is keyed by origin (port included), so the choice
+    // would be lost on every restart. config.json is the durable copy.
+    api.put("/api/config", { preferences: { theme: name } })
+       .catch(e => toast("Theme not saved: " + e.message, "error"));
+  }
+
+  async function loadSavedTheme() {
+    // localStorage has already been applied by the boot script (no flash);
+    // this corrects it from the server copy, which survives a port change.
+    try {
+      const cfg = await api.get("/api/config");
+      const saved = cfg && cfg.preferences && cfg.preferences.theme;
+      if (saved && THEMES.includes(saved) && saved !== getTheme()) _applyTheme(saved);
+      else _syncThemePicker(getTheme());
+    } catch (e) { /* offline: keep whatever the boot script applied */ }
   }
   function _syncThemePicker(name) {
     document.querySelectorAll(".theme-swatch").forEach(el =>
@@ -4119,7 +4140,10 @@ const App = (() => {
 
   async function init() {
     registerServiceWorker();
-    setTheme(getTheme());           // re-asserts attr + syncs picker if rendered
+    _applyTheme(getTheme());        // no flash: whatever this origin last saw
+    loadSavedTheme();               // then correct it from config.json
+    // NB: must NOT be setTheme() here — that would write this origin's default
+    // straight back over the saved choice on every launch.
     await loadMoneyPrefs();         // currency/locale ready before first money render
     loadDashboard();                // Dashboard is the landing tab (added in Task 5/6)
     pollEmailStatus();
@@ -4150,7 +4174,7 @@ const App = (() => {
     loadAnalytics,
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
-    checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, saveConfig, saveMerchants, saveMoneyPrefs,
+    checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
