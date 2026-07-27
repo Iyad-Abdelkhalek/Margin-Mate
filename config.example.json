@@ -103,6 +103,13 @@
         "jbhifi.com.au"
       ],
       "enabled": true
+    },
+    "JBHiFiNZ": {
+      "enabled": true,
+      "sender_patterns": [
+        "order.jbhifi.co.nz",
+        "jbhifi.co.nz"
+      ]
     }
   },
   "discord": {

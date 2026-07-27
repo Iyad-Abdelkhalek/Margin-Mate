@@ -498,3 +498,43 @@ def test_registry_selects_amazon_by_sender_domain():
     parser = rp.find_parser(load("amazon/confirmed.eml"))
     assert parser is not None
     assert parser.merchant == "Amazon"
+
+
+# ── JB Hi-Fi NZ ──────────────────────────────────────────────────────────────
+
+class TestJBHifiNZ:
+    """Same template as AU, but a different domain, order prefix and currency."""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("jbhifi_nz/confirmed.eml"))
+
+    def test_routed_to_the_nz_parser_not_au(self, rec):
+        # jbhifi.co.nz doesn't contain jbhifi.com.au, so AU can't claim it —
+        # but before this parser existed nothing matched and the email was dropped
+        assert rec.merchant == "JBHiFiNZ"
+
+    def test_nz_order_number_prefix(self, rec):
+        assert rec.order_number == "JBNZ-1385609"
+
+    def test_amount_is_recorded_in_nzd(self, rec):
+        assert rec.total == 264.99
+        assert rec.currency == "NZD"
+
+    def test_preorder_release_date(self, rec):
+        assert rec.estimated_delivery == "2026-10-02"
+
+    def test_line_item_price_is_per_unit_not_the_line_total(self, rec):
+        # JB prints the line total beside the item; at qty 10 that recorded
+        # $240 as the unit cost
+        assert len(rec.items) == 1
+        item = rec.items[0]
+        assert item.quantity == 10
+        assert item.unit_price == 24.00
+        assert round(item.unit_price * item.quantity, 2) == 240.00
+
+    def test_au_order_numbers_are_not_claimed_by_nz(self):
+        au = rp.parse_order_email(load("jbhifi/confirmed.eml"))
+        assert au.merchant == "JBHiFi"
+        assert au.currency == "AUD"
+        assert au.order_number.startswith("JB-")

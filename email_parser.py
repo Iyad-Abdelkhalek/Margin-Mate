@@ -17,6 +17,18 @@ import retailer_parsers as rp
 
 logger = logging.getLogger("margin_mate.email_parser")
 
+
+def _to_base_currency(order: dict, cfg=None) -> dict:
+    """Convert a foreign-currency order into the user's base currency using the
+    rate on the order date. Never raises — a failed lookup leaves the order in
+    its own currency rather than losing it or valuing it wrongly."""
+    try:
+        import currency_convert
+        return currency_convert.convert_order(database, order, cfg=cfg)
+    except Exception as e:
+        logger.warning("currency conversion skipped: %s", e)
+        return order
+
 # ── Carrier detection ─────────────────────────────────────────────────────────
 
 CARRIER_KEYWORDS = {
@@ -1001,12 +1013,17 @@ class EmailChecker:
         }
         items = [{"name": i.name, "sku": i.sku, "quantity": i.quantity,
                   "unit_price": i.unit_price} for i in rec.items]
+        order = _to_base_currency(order, self.config)
         return {
             "email_uid":        email_uid,
             "merchant":         rec.merchant,
             "order_number":     rec.order_number,
             "item_description": order["item_description"],
-            "amount":           rec.total,
+            "amount":           order.get("amount"),
+            "currency":         order.get("currency"),
+            "original_amount":  order.get("original_amount"),
+            "original_currency": order.get("original_currency"),
+            "fx_rate":          order.get("fx_rate"),
             "quantity":         order["quantity"],
             "status":           rec.status,
             "order_date":       order["order_date"],
@@ -1077,7 +1094,7 @@ class EmailChecker:
             }
             items = [{"name": i.name, "sku": i.sku, "quantity": i.quantity,
                       "unit_price": i.unit_price} for i in rec.items]
-            return database.save_order_record(order, items) is not None
+            return database.save_order_record(_to_base_currency(order, self.config), items) is not None
 
         # ── Legacy keyword path ──────────────────────────────────────────────
         plain, html = get_email_body(msg)

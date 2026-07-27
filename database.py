@@ -285,6 +285,29 @@ def init_db():
     conn.execute("UPDATE inventory_batches SET quantity_received = quantity_remaining "
                  "WHERE quantity_received IS NULL")
 
+    # Foreign-currency orders: keep the original figure alongside the converted
+    # one so the conversion is auditable and the source amount is never lost.
+    for col_def in ("original_amount REAL", "original_currency TEXT", "fx_rate REAL",
+                "fx_mid_rate REAL", "fx_margin_pct REAL"):
+        try:
+            conn.execute(f"ALTER TABLE orders ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+
+    c.executescript("""
+        -- Historical ECB rates are immutable, so this is a permanent cache:
+        -- one network call per (date, pair), ever.
+        CREATE TABLE IF NOT EXISTS fx_rates (
+            rate_date TEXT NOT NULL,
+            base TEXT NOT NULL,
+            quote TEXT NOT NULL,
+            rate REAL NOT NULL,
+            fetched_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (rate_date, base, quote)
+        );
+    """)
+
     # Reminders + subscriptions + the preorder payment ledger
     c.executescript("""
         CREATE TABLE IF NOT EXISTS subscriptions (
@@ -550,6 +573,26 @@ def get_order(order_id):
     return dict(row) if row else None
 
 
+def get_fx_rate(rate_date, base, quote):
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT rate FROM fx_rates WHERE rate_date = ? AND base = ? AND quote = ?",
+        (rate_date, base, quote),
+    ).fetchone()
+    conn.close()
+    return row["rate"] if row else None
+
+
+def save_fx_rate(rate_date, base, quote, rate):
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR REPLACE INTO fx_rates (rate_date, base, quote, rate) VALUES (?, ?, ?, ?)",
+        (rate_date, base, quote, float(rate)),
+    )
+    conn.commit()
+    conn.close()
+
+
 def order_exists(email_uid, merchant=None, order_number=None) -> bool:
     """True if this email (by uid) or its (merchant, order_number) is already an
     order — used to flag Fetcher candidates that aren't actually new."""
@@ -626,6 +669,7 @@ def upsert_order_by_uid(data: dict):
         "merchant", "order_number", "status", "item_description", "amount", "currency",
         "order_date", "shipped_date", "tracking_number", "tracking_url", "carrier",
         "email_subject", "email_from", "email_received_date", "email_uid", "notes", "quantity",
+        "original_amount", "original_currency", "fx_rate", "fx_mid_rate", "fx_margin_pct",
     ]
     vals = [data.get(col) for col in cols]
     placeholders = ", ".join("?" for _ in cols)
@@ -693,6 +737,7 @@ def save_order_record(order: dict, items: list):
             "merchant", "order_number", "status", "item_description", "amount", "currency",
             "order_date", "shipped_date", "tracking_number", "tracking_url", "carrier",
             "email_subject", "email_from", "email_received_date", "email_uid", "notes", "quantity",
+        "original_amount", "original_currency", "fx_rate", "fx_mid_rate", "fx_margin_pct",
             "delivery_method", "estimated_delivery", "pickup_location",
         ]
         placeholders = ", ".join("?" for _ in cols)

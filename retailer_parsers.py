@@ -588,6 +588,11 @@ class BigWParser(BaseRetailerParser):
 class JBHifiParser(BaseRetailerParser):
     merchant = "JBHiFi"
     sender_domains = ("order.jbhifi.com.au", "jbhifi.com.au")
+    currency = "AUD"
+    # JB AU ships via Australia Post; the consignment format resolves the
+    # carrier. Overridden per-region — an AusPost pattern would mislabel an
+    # NZ consignment rather than simply not matching.
+    _TRACKING_RE = re.compile(r"\b(\d{2}[A-Z]{2,4}\d{6,10})\b")
 
     _ORDER_RE   = re.compile(r"(JB-\d{6,})")
     _PLACED_RE  = re.compile(r"placed on\s*\n\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})", re.IGNORECASE)
@@ -599,6 +604,7 @@ class JBHifiParser(BaseRetailerParser):
 
     def parse(self, msg) -> OrderRecord:
         rec = OrderRecord(merchant=self.merchant)
+        rec.currency = self.currency
         subject = _clean(_decode_header(msg.get("Subject", "")))
         _, html = _get_bodies(msg)          # JB Hi-Fi emails are HTML-only
         text = _clean(_html_to_text(html)) if html else ""
@@ -635,17 +641,20 @@ class JBHifiParser(BaseRetailerParser):
         im = self._ITEM_RE.search(text)
         if im and rec.status != "cancelled":
             name = re.sub(r"\s+", " ", im.group(1)).strip()
+            qty = int(im.group(2))
             price_m = re.search(r"\$([\d,]+\.\d{2})", text[im.end():])
+            # JB prints the LINE total beside each item, not the unit price —
+            # invisible at qty 1, but a 10-pack recorded $240 as the unit cost.
+            line_total = float(price_m.group(1).replace(",", "")) if price_m else None
             rec.items = [OrderItem(
                 name=name,
-                quantity=int(im.group(2)),
-                unit_price=float(price_m.group(1).replace(",", "")) if price_m else None,
+                quantity=qty,
+                unit_price=round(line_total / qty, 2) if line_total and qty else line_total,
             )]
 
-        # Tracking (shipped) — JB ships via Australia Post; the consignment
-        # number's format resolves the carrier + canonical URL.
-        if rec.status == "shipped":
-            tm = self._AUSPOST_RE.search(text)
+        # Tracking (shipped): the consignment format resolves carrier + URL.
+        if rec.status == "shipped" and self._TRACKING_RE is not None:
+            tm = self._TRACKING_RE.search(text)
             if tm:
                 rec.tracking_number = tm.group(1)
                 rec.carrier, rec.tracking_url = _carrier_for(tm.group(1))
@@ -653,6 +662,31 @@ class JBHifiParser(BaseRetailerParser):
         if not rec.order_number:
             rec.flag("no order number found")
         return rec
+
+
+# ── JB Hi-Fi NZ ───────────────────────────────────────────────────────────────
+
+@register
+class JBHifiNZParser(JBHifiParser):
+    """JB Hi-Fi New Zealand.
+
+    Same email template as AU, so all of the parsing is inherited; only the
+    things that genuinely differ are overridden. Kept a separate merchant rather
+    than folded into JBHiFi because the orders are in NZD — merging them would
+    silently add NZ dollars to AUD totals in reports.
+
+    Registered before nothing in particular, but note `jbhifi.co.nz` does not
+    contain `jbhifi.com.au`, so the AU parser can never claim these emails.
+    """
+    merchant = "JBHiFiNZ"
+    sender_domains = ("order.jbhifi.co.nz", "jbhifi.co.nz")
+    currency = "NZD"
+    # NZ ships via NZ Post/CourierPost, whose consignments don't follow the
+    # AusPost format — matching on it would attach a wrong carrier and a
+    # tracking URL pointing at the wrong country's site.
+    _TRACKING_RE = None
+
+    _ORDER_RE = re.compile(r"(JBNZ-\d{6,})")
 
 
 # ── EB Games AU ───────────────────────────────────────────────────────────────

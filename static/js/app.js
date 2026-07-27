@@ -2407,6 +2407,12 @@ const App = (() => {
       };
       document.getElementById("cfg-interval").value = imap.check_interval_seconds || 300;
       document.getElementById("cfg-days").value      = imap.scan_days_back || 30;
+      const fxEl = document.getElementById("cfg-fx-margin");
+      if (fxEl) {
+        const pct = (_config.preferences || {}).fx_margin_pct;
+        fxEl.value = pct == null ? 3 : pct;
+        _renderFxHint();
+      }
       const container = document.getElementById("merchant-toggles");
       container.innerHTML = Object.entries(_config.merchants || {}).map(([name, cfg]) => `
         <div class="merchant-row">
@@ -2441,11 +2447,23 @@ const App = (() => {
     catch(e) { toast(e.message, "error"); }
   }
 
+  function _renderFxHint() {
+    const el = document.getElementById("fx-margin-hint");
+    const pct = parseFloat(document.getElementById("cfg-fx-margin")?.value);
+    if (!el) return;
+    if (!pct) { el.textContent = "0% uses the raw mid-market rate — usually under-states what your card charges."; return; }
+    // A worked example makes an abstract percentage checkable against a statement.
+    el.textContent = `Example: NZ$100 at a 0.823 mid-market rate becomes ${fmtMoney(100 * 0.823 * (1 + pct / 100))}.`;
+  }
+
   async function saveMoneyPrefs() {
     const currency = document.getElementById("cfg-currency")?.value || "AUD";
     const locale   = document.getElementById("cfg-locale")?.value   || "en-AU";
+    const fxRaw    = document.getElementById("cfg-fx-margin")?.value;
+    const fx_margin_pct = fxRaw === "" || fxRaw == null ? undefined : parseFloat(fxRaw);
     try {
-      await api.put("/api/config", { preferences: { currency, locale } });
+      await api.put("/api/config", { preferences: { currency, locale, fx_margin_pct } });
+      _renderFxHint();
       _money = { currency, locale };
       toast("Currency updated", "success");
       loadStats();   // re-render the money on cards immediately

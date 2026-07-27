@@ -95,7 +95,8 @@ def _wait_for_flask(port: int, timeout: float = 10.0) -> bool:
 
 _VALID_THEMES = ("money-ink", "daylight", "midnight")
 _DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU", "tax_rate": None,
-                        "onboarding_complete": False, "theme": "money-ink"}
+                        "onboarding_complete": False, "theme": "money-ink",
+                        "fx_margin_pct": 3.0}
 
 
 def load_config():
@@ -972,6 +973,12 @@ def api_update_config():
         # (port included), so a browser-only preference is lost every restart.
         if incoming.get("theme") in _VALID_THEMES:
             prefs["theme"] = incoming["theme"]
+        # Card/PayPal international margin on top of the mid-market FX rate.
+        if "fx_margin_pct" in incoming:
+            try:
+                prefs["fx_margin_pct"] = max(0.0, min(15.0, float(incoming["fx_margin_pct"])))
+            except (TypeError, ValueError):
+                pass
     if "anthropic" in data:
         incoming = data["anthropic"] or {}
         anth = cfg.setdefault("anthropic", {})
