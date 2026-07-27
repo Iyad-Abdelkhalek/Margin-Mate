@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import json
+import logging
 from datetime import datetime, timezone, timedelta, date
 
 import paths
@@ -308,6 +309,33 @@ def init_db():
         );
     """)
 
+    # Product-name matching: a permanent decision cache plus a review queue for
+    # anything the matcher wasn't confident enough to link on its own.
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS product_matches (
+            source_name TEXT NOT NULL,      -- normalised retailer name
+            retailer TEXT NOT NULL DEFAULT '',
+            inventory_id INTEGER,           -- NULL = confirmed "no match"
+            confidence REAL,
+            decided_by TEXT,                -- exact | claude | user | no-candidates
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (source_name, retailer)
+        );
+
+        CREATE TABLE IF NOT EXISTS match_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_name TEXT NOT NULL,
+            retailer TEXT,
+            order_id INTEGER,
+            candidates TEXT,                -- JSON shortlist shown to the user
+            suggested_inventory_id INTEGER,
+            confidence REAL,
+            status TEXT DEFAULT 'pending',  -- pending | resolved | dismissed
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS ix_match_queue_status ON match_queue(status);
+    """)
+
     # Reminders + subscriptions + the preorder payment ledger
     c.executescript("""
         CREATE TABLE IF NOT EXISTS subscriptions (
@@ -512,6 +540,106 @@ def get_fifo_cost(inventory_id, qty):
 
 # ── Orders ────────────────────────────────────────────────────────────────────
 
+def _matched_inventory_id(conn, product_name, order):
+    """Inventory id this product name refers to, or None.
+
+    Uses the cached decision when there is one; otherwise asks the matcher and,
+    when it isn't confident, queues the name for review and returns None — an
+    uncertain auto-link would silently merge two products' stock.
+    Never raises: matching must not be able to break order ingestion.
+    """
+    try:
+        import product_matcher
+        key = product_matcher.normalise(product_name)
+        retailer = order.get("merchant")
+
+        mdb = _MatchDB(conn)
+        cached = mdb.get_product_match(key, retailer)
+        if cached is not None:
+            return cached["inventory_id"]
+
+        inventory = mdb.get_inventory()
+        if not inventory:
+            return None
+
+        result = product_matcher.match_product(
+            mdb, product_name, retailer=retailer,
+            cfg=_load_app_config(), inventory=inventory)
+        if result["auto"]:
+            return result["inventory_id"]
+
+        # Uncertain: queue it on this same connection and leave it unlinked.
+        _queue_match_review(conn, key, retailer, order.get("id"),
+                            result["candidates"], result["inventory_id"],
+                            result["confidence"])
+        return None
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("product matching skipped: %s", e)
+        return None
+
+
+class _MatchDB:
+    """product_matcher's DB surface, bound to the caller's LIVE connection.
+
+    Opening a second connection here deadlocks: ingestion already holds a write
+    transaction, so the matcher's cache write hits "database is locked". Sharing
+    the connection keeps the cache write inside the same transaction, which is
+    also what we want — the decision commits atomically with the order.
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def get_product_match(self, source_name, retailer=None):
+        row = self._conn.execute(
+            "SELECT * FROM product_matches WHERE source_name = ? AND retailer = ?",
+            (source_name, retailer or ""),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def save_product_match(self, source_name, retailer, inventory_id, confidence, decided_by):
+        self._conn.execute(
+            "INSERT OR REPLACE INTO product_matches "
+            "(source_name, retailer, inventory_id, confidence, decided_by) VALUES (?, ?, ?, ?, ?)",
+            (source_name, retailer or "", inventory_id, confidence, decided_by),
+        )
+
+    def get_inventory(self):
+        return [dict(r) for r in self._conn.execute(
+            "SELECT id, product_name FROM inventory").fetchall()]
+
+
+def _queue_match_review(conn, source_name, retailer, order_id, candidates,
+                        suggested_id, confidence):
+    """queue_match_review on an existing connection (see _MatchDB)."""
+    existing = conn.execute(
+        "SELECT id FROM match_queue WHERE source_name = ? AND IFNULL(retailer,'') = ? "
+        "AND status = 'pending'", (source_name, retailer or ""),
+    ).fetchone()
+    if existing:
+        return existing["id"]
+    cur = conn.execute(
+        """INSERT INTO match_queue
+           (source_name, retailer, order_id, candidates, suggested_inventory_id, confidence)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (source_name, retailer, order_id, json.dumps(candidates or []),
+         suggested_id, confidence),
+    )
+    return cur.lastrowid
+
+
+def _load_app_config():
+    """The user's config.json, for the matcher's API key. Imported lazily so
+    database.py keeps no hard dependency on the Flask app."""
+    import json
+    import paths
+    try:
+        with open(os.path.join(paths.get_data_dir(), "config.json")) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
 def _auto_add_inventory(conn, data: dict):
     """Create or update an inventory entry — only for delivered orders."""
     product_name = (data.get("item_description") or "").strip()
@@ -525,6 +653,17 @@ def _auto_add_inventory(conn, data: dict):
     existing = conn.execute(
         "SELECT id, quantity, cost_price FROM inventory WHERE product_name = ? LIMIT 1", (product_name,)
     ).fetchone()
+
+    # Exact name miss: the same product from a different retailer is usually
+    # worded differently, so consult the matcher before creating a duplicate
+    # row that would split this product's stock and cost basis.
+    if not existing:
+        matched_id = _matched_inventory_id(conn, product_name, data)
+        if matched_id:
+            existing = conn.execute(
+                "SELECT id, quantity, cost_price FROM inventory WHERE id = ?", (matched_id,)
+            ).fetchone()
+
     if existing:
         old_qty = int(existing["quantity"] or 0)
         old_cost = float(existing["cost_price"] or 0)
@@ -591,6 +730,90 @@ def save_fx_rate(rate_date, base, quote, rate):
     )
     conn.commit()
     conn.close()
+
+
+def get_product_match(source_name, retailer=None):
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM product_matches WHERE source_name = ? AND retailer = ?",
+        (source_name, retailer or ""),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def save_product_match(source_name, retailer, inventory_id, confidence, decided_by):
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR REPLACE INTO product_matches "
+        "(source_name, retailer, inventory_id, confidence, decided_by) VALUES (?, ?, ?, ?, ?)",
+        (source_name, retailer or "", inventory_id, confidence, decided_by),
+    )
+    conn.commit()
+    conn.close()
+
+
+def queue_match_review(source_name, retailer, order_id, candidates, suggested_id, confidence):
+    """Park an uncertain match for the user. Deduped on the pending name so a
+    repeated retailer format doesn't stack up identical rows."""
+    import json as _json
+    conn = get_conn()
+    existing = conn.execute(
+        "SELECT id FROM match_queue WHERE source_name = ? AND IFNULL(retailer,'') = ? "
+        "AND status = 'pending'", (source_name, retailer or ""),
+    ).fetchone()
+    if existing:
+        conn.close()
+        return existing["id"]
+    c = conn.cursor()
+    c.execute(
+        """INSERT INTO match_queue
+           (source_name, retailer, order_id, candidates, suggested_inventory_id, confidence)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (source_name, retailer, order_id, _json.dumps(candidates or []),
+         suggested_id, confidence),
+    )
+    qid = c.lastrowid
+    conn.commit()
+    conn.close()
+    return qid
+
+
+def get_match_queue(status="pending"):
+    import json as _json
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM match_queue WHERE status = ? ORDER BY created_at DESC", (status,)
+    ).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["candidates"] = _json.loads(d.get("candidates") or "[]")
+        except ValueError:
+            d["candidates"] = []
+        out.append(d)
+    return out
+
+
+def resolve_match(queue_id, inventory_id):
+    """Apply the user's decision and remember it, so the same retailer wording
+    is never queued again. inventory_id None records a confirmed 'no match'."""
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM match_queue WHERE id = ?", (queue_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False
+    conn.execute("UPDATE match_queue SET status = 'resolved' WHERE id = ?", (queue_id,))
+    conn.execute(
+        "INSERT OR REPLACE INTO product_matches "
+        "(source_name, retailer, inventory_id, confidence, decided_by) VALUES (?, ?, ?, 1.0, 'user')",
+        (row["source_name"], row["retailer"] or "", inventory_id),
+    )
+    conn.commit()
+    conn.close()
+    return True
 
 
 def order_exists(email_uid, merchant=None, order_number=None) -> bool:
@@ -1953,18 +2176,66 @@ def get_expense_stats():
     }
 
 
+EXPENSE_CATEGORIES = ("Shipping", "Packaging", "Platform Fees", "Subscriptions",
+                      "Equipment", "Other")
+
+
+def validate_expense(data: dict, partial=False) -> dict:
+    """Normalise and validate an expense payload, shared by add and update so
+    the two can't drift apart. Raises ValueError with a displayable message.
+
+    `partial=True` (edit) only checks the fields actually supplied.
+    """
+    out = {}
+    if not partial or "description" in data:
+        desc = str(data.get("description") or "").strip()
+        if not desc:
+            raise ValueError("Description is required")
+        out["description"] = desc[:200]
+
+    if not partial or "amount" in data:
+        raw = data.get("amount")
+        try:
+            amount = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError("Amount must be a number")
+        if amount < 0:
+            raise ValueError("Amount cannot be negative")
+        out["amount"] = round(amount, 2)
+
+    if not partial or "category" in data:
+        cat = (data.get("category") or "Other").strip()
+        out["category"] = cat if cat in EXPENSE_CATEGORIES else "Other"
+
+    if not partial or "expense_date" in data:
+        d = (data.get("expense_date") or "").strip()
+        if d:
+            try:
+                datetime.strptime(d[:10], "%Y-%m-%d")
+            except ValueError:
+                raise ValueError("Date must be YYYY-MM-DD")
+            out["expense_date"] = d[:10]
+        elif not partial:
+            out["expense_date"] = datetime.now(timezone.utc).date().isoformat()
+
+    if "notes" in data:
+        out["notes"] = data.get("notes")
+    return out
+
+
 def add_expense(data: dict):
+    fields = validate_expense(data)
     conn = get_conn()
     c = conn.cursor()
     c.execute(
         """INSERT INTO expenses (description, amount, category, expense_date, notes)
            VALUES (?, ?, ?, ?, ?)""",
         (
-            data.get("description", ""),
-            float(data.get("amount") or 0),
-            data.get("category") or "Other",
-            data.get("expense_date") or datetime.now(timezone.utc).date().isoformat(),
-            data.get("notes"),
+            fields["description"],
+            fields["amount"],
+            fields["category"],
+            fields["expense_date"],
+            fields.get("notes"),
         ),
     )
     new_id = c.lastrowid
@@ -1974,15 +2245,20 @@ def add_expense(data: dict):
 
 
 def update_expense(expense_id: int, data: dict):
-    conn = get_conn()
-    allowed = ["description", "amount", "category", "expense_date", "notes"]
-    fields = {k: v for k, v in data.items() if k in allowed}
+    """Update an expense. Validates exactly like add (created_at is never
+    touched; updated_at always is). False when the id doesn't exist."""
+    fields = validate_expense(data, partial=True)
+    if not fields:
+        return False
     fields["updated_at"] = _now()
+    conn = get_conn()
     set_clause = ", ".join(f"{k} = ?" for k in fields)
-    conn.execute(f"UPDATE expenses SET {set_clause} WHERE id = ?", list(fields.values()) + [expense_id])
+    cur = conn.execute(f"UPDATE expenses SET {set_clause} WHERE id = ?",
+                       list(fields.values()) + [expense_id])
     conn.commit()
+    changed = cur.rowcount > 0
     conn.close()
-    return True
+    return changed
 
 
 def delete_expense(expense_id: int):

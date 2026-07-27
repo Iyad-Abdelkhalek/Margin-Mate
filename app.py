@@ -403,6 +403,40 @@ def api_email_status():
     return jsonify(email_status)
 
 
+# ── Product name matching ────────────────────────────────────────────────────
+
+@app.route("/api/matching/queue", methods=["GET"])
+def api_match_queue():
+    """Names the matcher wasn't confident enough to link on its own."""
+    return jsonify(database.get_match_queue(request.args.get("status", "pending")))
+
+
+@app.route("/api/matching/queue/<int:queue_id>/resolve", methods=["POST"])
+def api_resolve_match(queue_id):
+    """Apply the user's choice. inventory_id null records a confirmed 'no match'
+    so the same wording is never queued again."""
+    data = request.json or {}
+    inv_id = data.get("inventory_id")
+    if not database.resolve_match(queue_id, inv_id):
+        return jsonify({"error": "Queue item not found"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/matching/test", methods=["POST"])
+def api_match_test():
+    """Resolve a single name — used by the UI to preview a match."""
+    import product_matcher
+    data = request.json or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "name is required"}), 400
+    try:
+        return jsonify(product_matcher.match_product(
+            database, name, retailer=data.get("retailer"), cfg=load_config()))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+
 # ── Fetcher: review order emails before importing ────────────────────────────
 
 @app.route("/api/fetcher/merchants", methods=["GET"])
@@ -888,12 +922,20 @@ def api_expense_stats():
 
 @app.route("/api/expenses", methods=["POST"])
 def api_add_expense():
-    expense_id = database.add_expense(request.json or {})
+    try:
+        expense_id = database.add_expense(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     return jsonify({"success": True, "id": expense_id}), 201
 
 @app.route("/api/expenses/<int:expense_id>", methods=["PUT"])
 def api_update_expense(expense_id):
-    database.update_expense(expense_id, request.json or {})
+    try:
+        updated = database.update_expense(expense_id, request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not updated:
+        return jsonify({"error": "Expense not found or nothing to update"}), 404
     return jsonify({"success": True})
 
 @app.route("/api/expenses/<int:expense_id>", methods=["DELETE"])
