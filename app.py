@@ -389,6 +389,64 @@ def api_email_status():
     return jsonify(email_status)
 
 
+# ── Fetcher: review order emails before importing ────────────────────────────
+
+@app.route("/api/fetcher/merchants", methods=["GET"])
+def api_fetcher_merchants():
+    """The retailers we have parsers for, for the Fetcher's dropdown."""
+    cfg = load_config()
+    names = [m for m in cfg.get("merchants", {}).keys()
+             if ep.PARSERS.get(m.lower()) or ep.rp.find_parser is not None]
+    return jsonify(sorted(names))
+
+
+@app.route("/api/fetcher/fetch", methods=["POST"])
+def api_fetcher_fetch():
+    """Dry-run: fetch + parse order emails for a date range / retailer and return
+    them for review. Writes nothing."""
+    data = request.json or {}
+    since = data.get("since")
+    before = data.get("before")
+    merchant = data.get("merchant") or None
+    for label, val in (("since", since), ("before", before)):
+        if val:
+            try:
+                datetime.strptime(str(val)[:10], "%Y-%m-%d")
+            except ValueError:
+                return jsonify({"error": f"{label} must be YYYY-MM-DD"}), 400
+    try:
+        checker = ep.EmailChecker(load_config())
+        candidates = checker.collect_candidates(merchant_filter=merchant, since=since, before=before)
+        return jsonify({"candidates": candidates, "count": len(candidates)})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Fetch failed: {e}"}), 502
+
+
+@app.route("/api/fetcher/commit", methods=["POST"])
+def api_fetcher_commit():
+    """Import only the candidates the user selected. Each item is the `order`
+    payload (plus optional `items`) from a prior /fetch response."""
+    data = request.json or {}
+    selected = data.get("orders") or []
+    added, skipped = 0, 0
+    for entry in selected:
+        order = entry.get("order") or entry
+        items = entry.get("items") or []
+        if not order.get("email_uid"):
+            skipped += 1
+            continue
+        try:
+            if database.save_order_record(order, items) is not None:
+                added += 1
+            else:
+                skipped += 1          # duplicate email_uid, already imported
+        except Exception:
+            skipped += 1
+    return jsonify({"success": True, "added": added, "skipped": skipped})
+
+
 # ── Inventory API ─────────────────────────────────────────────────────────────
 
 @app.route("/api/inventory", methods=["GET"])

@@ -550,6 +550,23 @@ def get_order(order_id):
     return dict(row) if row else None
 
 
+def order_exists(email_uid, merchant=None, order_number=None) -> bool:
+    """True if this email (by uid) or its (merchant, order_number) is already an
+    order — used to flag Fetcher candidates that aren't actually new."""
+    conn = get_conn()
+    try:
+        if email_uid and conn.execute(
+                "SELECT 1 FROM orders WHERE email_uid = ?", (email_uid,)).fetchone():
+            return True
+        if merchant and order_number and conn.execute(
+                "SELECT 1 FROM orders WHERE merchant = ? AND order_number = ?",
+                (merchant, order_number)).fetchone():
+            return True
+        return False
+    finally:
+        conn.close()
+
+
 def upsert_order_by_uid(data: dict):
     """Insert a new order or update status if a better status arrived."""
     conn = get_conn()

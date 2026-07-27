@@ -824,6 +824,141 @@ class EmailChecker:
         mail.logout()
         return count
 
+    # ── Dry-run fetch for the review-before-import ("Fetcher") flow ──────────
+
+    def collect_candidates(self, merchant_filter=None, since=None, before=None):
+        """Fetch + parse order emails WITHOUT writing anything.
+
+        Returns a list of candidate dicts the user can review and cherry-pick,
+        each carrying the full order/items payload needed to commit it later plus
+        `already_imported` so re-fetching a range doesn't look like new orders.
+        `since`/`before` are YYYY-MM-DD; `merchant_filter` limits to one merchant.
+        """
+        accounts = _get_imap_accounts(self.imap_cfg)
+        if not accounts:
+            raise ValueError("No email accounts configured — go to Settings")
+
+        candidates = []
+        seen_uids = set()
+        for account in accounts:
+            try:
+                for cand in self._collect_account(account, merchant_filter, since, before):
+                    if cand["email_uid"] in seen_uids:
+                        continue
+                    seen_uids.add(cand["email_uid"])
+                    candidates.append(cand)
+            except Exception as e:
+                logger.warning("fetcher: account %s failed: %s", account.get("username", "?"), e)
+        candidates.sort(key=lambda c: (c.get("order_date") or "", c.get("merchant") or ""), reverse=True)
+        return candidates
+
+    @staticmethod
+    def _imap_date(ymd):
+        return datetime.strptime(ymd[:10], "%Y-%m-%d").strftime("%d-%b-%Y")
+
+    def _collect_account(self, account, merchant_filter, since, before):
+        host = account.get("host", "imap.gmail.com")
+        port = int(account.get("port", 993))
+        ctx = ssl.create_default_context()
+        mail = imaplib.IMAP4_SSL(host, port, ssl_context=ctx)
+        mail.login(account.get("username", ""), account.get("password", ""))
+        mail.select("INBOX")
+
+        criteria = []
+        if since:
+            criteria.append(f"SINCE {self._imap_date(since)}")
+        if before:
+            # IMAP BEFORE is exclusive, so +1 day includes the chosen 'to' date.
+            end = datetime.strptime(before[:10], "%Y-%m-%d") + timedelta(days=1)
+            criteria.append(f"BEFORE {end.strftime('%d-%b-%Y')}")
+        date_clause = (" " + " ".join(criteria)) if criteria else ""
+
+        out = []
+        try:
+            for merchant_name, merchant_cfg in self.merchants.items():
+                if merchant_filter and merchant_name.lower() != merchant_filter.lower():
+                    continue
+                for pattern in merchant_cfg.get("sender_patterns", []):
+                    try:
+                        _, data = mail.search(None, f'(FROM "{pattern}"{date_clause})')
+                    except Exception:
+                        continue
+                    if not data or not data[0]:
+                        continue
+                    for uid_bytes in data[0].split():
+                        try:
+                            _, msg_data = mail.fetch(uid_bytes, "(RFC822)")
+                            if not msg_data or not msg_data[0]:
+                                continue
+                            msg = email.message_from_bytes(msg_data[0][1])
+                            cand = self._build_candidate(msg, uid_bytes.decode(), merchant_name)
+                            if cand:
+                                out.append(cand)
+                        except Exception:
+                            continue
+        finally:
+            try:
+                mail.close()
+                mail.logout()
+            except Exception:
+                pass
+        return out
+
+    def _build_candidate(self, msg, uid, merchant_name):
+        """Parse one message into a review candidate, or None if it isn't a
+        recognisable order. Never writes."""
+        subject  = decode_str(msg.get("Subject", ""))
+        from_hdr = msg.get("From", "")
+        date_hdr = msg.get("Date", "")
+        email_uid = f"{merchant_name}:{uid}"
+
+        parser_v2 = rp.find_parser(msg)
+        if parser_v2 is None:
+            return None
+        rec = parser_v2.parse(msg)
+        if rec.status is None:
+            return None
+
+        order = {
+            "merchant":            rec.merchant,
+            "order_number":        rec.order_number,
+            "status":              rec.status,
+            "item_description":    "; ".join(i.name for i in rec.items) or None,
+            "amount":              rec.total,
+            "currency":            rec.currency,
+            "order_date":          rec.order_date or parse_email_date(date_hdr),
+            "tracking_number":     rec.tracking_number,
+            "tracking_url":        rec.tracking_url,
+            "carrier":             rec.carrier,
+            "delivery_method":     rec.delivery_method,
+            "estimated_delivery":  rec.estimated_delivery,
+            "pickup_location":     rec.pickup_location,
+            "quantity":            sum(i.quantity for i in rec.items) or None,
+            "email_subject":       subject,
+            "email_from":          from_hdr,
+            "email_received_date": date_hdr,
+            "email_uid":           email_uid,
+        }
+        items = [{"name": i.name, "sku": i.sku, "quantity": i.quantity,
+                  "unit_price": i.unit_price} for i in rec.items]
+        return {
+            "email_uid":        email_uid,
+            "merchant":         rec.merchant,
+            "order_number":     rec.order_number,
+            "item_description": order["item_description"],
+            "amount":           rec.total,
+            "quantity":         order["quantity"],
+            "status":           rec.status,
+            "order_date":       order["order_date"],
+            "email_subject":    subject,
+            "needs_review":     rec.needs_review,
+            "review_reasons":   rec.review_reasons,
+            "already_imported": database.order_exists(email_uid, rec.merchant, rec.order_number),
+            # full payload used verbatim on commit, so what's reviewed is what's saved
+            "order":            order,
+            "items":            items,
+        }
+
     def _process(self, msg, uid, merchant_name, parser):
         subject  = decode_str(msg.get("Subject", ""))
         from_hdr = msg.get("From", "")

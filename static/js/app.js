@@ -251,6 +251,7 @@ const App = (() => {
     if (name === "analytics") { loadAnalytics(); }
     if (name === "listings")  { loadListings(); }
     if (name === "tracking")  { loadTracking(); }
+    if (name === "fetcher")   { _initFetcher(); }
     if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); refreshDiscordStatus(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
@@ -2112,6 +2113,147 @@ const App = (() => {
       toast("Deleted", "info");
       loadPreorders();
     } catch(e) { toast(e.message, "error"); }
+  }
+
+  // ── Fetcher (review order emails before importing) ──────────────
+  let _fetchCandidates = [];
+  let _fetcherLoaded = false;
+
+  async function _initFetcher() {
+    if (_fetcherLoaded) return;
+    _fetcherLoaded = true;
+    // default the date range to the last 7 days
+    const to = document.getElementById("fetch-to");
+    const from = document.getElementById("fetch-from");
+    const today = new Date();
+    const wk = new Date(today.getTime() - 6 * 86400000);
+    if (to && !to.value) to.value = today.toISOString().slice(0, 10);
+    if (from && !from.value) from.value = wk.toISOString().slice(0, 10);
+    try {
+      const merchants = await api.get("/api/fetcher/merchants");
+      const sel = document.getElementById("fetch-merchant");
+      merchants.forEach(m => {
+        const o = document.createElement("option");
+        o.value = m; o.textContent = m; sel.appendChild(o);
+      });
+    } catch (e) { /* leave "All retailers" */ }
+  }
+
+  async function runFetcher() {
+    const btn = document.getElementById("fetch-run-btn");
+    const box = document.getElementById("fetcher-results");
+    const since = document.getElementById("fetch-from").value || null;
+    const before = document.getElementById("fetch-to").value || null;
+    const merchant = document.getElementById("fetch-merchant").value || null;
+
+    btn.disabled = true; btn.textContent = "Fetching…";
+    box.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📨</div><p>Scanning your inbox…</p></div>`;
+    try {
+      const r = await api.post("/api/fetcher/fetch", { since, before, merchant });
+      _fetchCandidates = r.candidates || [];
+      _renderFetcherResults();
+    } catch (e) {
+      box.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><p>${esc(e.message)}</p></div>`;
+    } finally {
+      btn.disabled = false; btn.textContent = "🔍 Fetch orders";
+    }
+  }
+
+  function _renderFetcherResults() {
+    const box = document.getElementById("fetcher-results");
+    if (!_fetchCandidates.length) {
+      box.innerHTML = emptyState("📭", "No order emails found",
+        "Nothing matched that date range and retailer. Widen the dates, or check the retailer is enabled in Settings.");
+      return;
+    }
+    // new (not-yet-imported, not flagged) candidates are ticked by default
+    _fetchCandidates.forEach((c, i) => {
+      c._id = i;
+      if (c._selected === undefined) c._selected = !c.already_imported && !c.needs_review;
+    });
+
+    const rows = _fetchCandidates.map(c => {
+      const badges = [];
+      if (c.already_imported) badges.push(`<span class="badge badge-cancelled">Already imported</span>`);
+      if (c.needs_review) badges.push(`<span class="badge badge-shipped">Needs review</span>`);
+      const dim = c.already_imported ? ' style="opacity:.55"' : "";
+      return `<label class="fetch-row"${dim}>
+        <input type="checkbox" class="fetch-cb" data-id="${c._id}" ${c._selected ? "checked" : ""}
+               onchange="App._onFetchSelect(${c._id}, this.checked)" />
+        <span class="order-merchant-tag ${MERCHANT_TAG_CLS[c.merchant] || "m-def"}">${MERCHANT_ABBREV[c.merchant] || (c.merchant||"?").slice(0,3).toUpperCase()}</span>
+        <div class="fetch-row-info">
+          <div class="fetch-row-title">${esc(c.item_description || c.email_subject || "Untitled order")}</div>
+          <div class="fetch-row-meta">
+            ${c.order_number ? `<span class="order-num">${esc(c.order_number)}</span> · ` : ""}
+            ${c.status || "?"}${c.quantity ? ` · qty ${c.quantity}` : ""}${c.order_date ? ` · ${fmtDate(c.order_date)}` : ""}
+            ${badges.length ? " · " + badges.join(" ") : ""}
+          </div>
+        </div>
+        <div class="fetch-row-amt">${c.amount != null ? fmtMoney(c.amount) : "—"}</div>
+      </label>`;
+    }).join("");
+
+    box.innerHTML = `
+      <div class="fetch-toolbar">
+        <div>
+          <span id="fetch-count-label" class="fetch-count"></span>
+          <button class="btn btn-ghost btn-sm" onclick="App._fetchSelectAll(true)">Select all</button>
+          <button class="btn btn-ghost btn-sm" onclick="App._fetchSelectAll(false)">Select none</button>
+          <button class="btn btn-ghost btn-sm" onclick="App._fetchSelectNew()">Only new</button>
+        </div>
+        <button id="fetch-add-btn" class="btn btn-primary" onclick="App.commitFetched()">+ Add selected</button>
+      </div>
+      <div class="card fetch-list">${rows}</div>`;
+    _updateFetchCount();
+  }
+
+  function _onFetchSelect(id, checked) {
+    const c = _fetchCandidates.find(x => x._id === id);
+    if (c) c._selected = checked;
+    _updateFetchCount();
+  }
+
+  function _fetchSelectAll(on) {
+    _fetchCandidates.forEach(c => c._selected = on);
+    document.querySelectorAll(".fetch-cb").forEach(cb => cb.checked = on);
+    _updateFetchCount();
+  }
+
+  function _fetchSelectNew() {
+    _fetchCandidates.forEach(c => c._selected = !c.already_imported && !c.needs_review);
+    document.querySelectorAll(".fetch-cb").forEach(cb => {
+      const c = _fetchCandidates.find(x => x._id === Number(cb.dataset.id));
+      cb.checked = c ? c._selected : false;
+    });
+    _updateFetchCount();
+  }
+
+  function _updateFetchCount() {
+    const n = _fetchCandidates.filter(c => c._selected).length;
+    const label = document.getElementById("fetch-count-label");
+    if (label) label.textContent = `${n} of ${_fetchCandidates.length} selected`;
+    const btn = document.getElementById("fetch-add-btn");
+    if (btn) { btn.disabled = n === 0; btn.textContent = n ? `+ Add ${n} to Margin Mate` : "+ Add selected"; }
+  }
+
+  async function commitFetched() {
+    const chosen = _fetchCandidates.filter(c => c._selected)
+      .map(c => ({ order: c.order, items: c.items }));
+    if (!chosen.length) return;
+    const btn = document.getElementById("fetch-add-btn");
+    btn.disabled = true; btn.textContent = "Adding…";
+    try {
+      const r = await api.post("/api/fetcher/commit", { orders: chosen });
+      toast(`Added ${r.added} order${r.added === 1 ? "" : "s"}${r.skipped ? `, skipped ${r.skipped}` : ""}`, "success");
+      // drop the imported ones from the list and refresh their flags
+      _fetchCandidates = _fetchCandidates.filter(c => !c._selected);
+      _fetchCandidates.forEach(c => c._id = undefined);
+      _renderFetcherResults();
+      loadStats?.();
+    } catch (e) {
+      toast(e.message, "error");
+      btn.disabled = false; btn.textContent = "+ Add selected";
+    }
   }
 
   // ── Email check ────────────────────────────────────────────────
@@ -4262,7 +4404,8 @@ const App = (() => {
     loadAnalytics,
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
-    checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme, saveConfig, saveMerchants, saveMoneyPrefs,
+    checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
+    runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,

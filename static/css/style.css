@@ -2807,3 +2807,16 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 
 /* Richer empty-state headline, matching the web `.empty strong` */
 .empty-state-title { font-family: var(--font-display); font-size: 16px; }
+
+/* ── Fetcher ─────────────────────────────────────────────────────── */
+.fetch-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; flex-wrap:wrap; }
+.fetch-count { font-size:13px; color:var(--t3); margin-right:6px; }
+.fetch-list { padding:4px; }
+.fetch-row { display:flex; align-items:center; gap:12px; padding:11px 12px; border-radius:10px; cursor:pointer; border-bottom:1px solid var(--b1); }
+.fetch-row:last-child { border-bottom:none; }
+.fetch-row:hover { background:var(--bg2); }
+.fetch-row .fetch-cb { width:17px; height:17px; flex:0 0 auto; cursor:pointer; }
+.fetch-row-info { flex:1 1 auto; min-width:0; }
+.fetch-row-title { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.fetch-row-meta { font-size:12px; color:var(--t3); margin-top:2px; display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
+.fetch-row-amt { font-variant-numeric:tabular-nums; font-weight:600; flex:0 0 auto; }
