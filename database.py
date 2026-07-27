@@ -1625,6 +1625,84 @@ def delete_subscription(sub_id):
     return deleted
 
 
+def _next_cycle_date(d, cycle):
+    """The date one billing cycle after `d`, clamping for short months."""
+    import calendar
+    import datetime as _dt
+
+    cycle = (cycle or "monthly").lower()
+    if cycle == "weekly":
+        return d + _dt.timedelta(days=7)
+    if cycle == "yearly":
+        try:
+            return d.replace(year=d.year + 1)
+        except ValueError:                       # 29 Feb -> 28 Feb
+            return d.replace(year=d.year + 1, day=28)
+    month = d.month + 1
+    year = d.year + (1 if month > 12 else 0)
+    month = 1 if month > 12 else month
+    return _dt.date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
+
+
+# A subscription that somehow has a date far in the past shouldn't post hundreds
+# of expenses in one run — cap the catch-up and surface the rest as still due.
+_MAX_CATCHUP_CHARGES = 24
+
+
+def post_due_subscription_charges(today=None):
+    """Log expenses for subscriptions whose charge date has arrived, rolling each
+    to its next cycle.
+
+    The expense insert and the date roll happen in ONE transaction per charge:
+    a crash between them would either bill the user twice or lose the charge
+    entirely. Missed cycles are caught up in order (the money did leave the
+    account), capped so a stale date can't flood the ledger.
+
+    Returns a list of {subscription_id, name, amount, expense_date} actually
+    posted, so the caller can report exactly what was booked.
+    """
+    import datetime as _dt
+
+    today = today or _dt.date.today()
+    conn = get_conn()
+    posted = []
+    try:
+        subs = conn.execute(
+            "SELECT * FROM subscriptions WHERE active = 1 AND next_charge_date IS NOT NULL"
+        ).fetchall()
+        for sub in subs:
+            try:
+                due = _dt.date.fromisoformat(sub["next_charge_date"])
+            except (TypeError, ValueError):
+                continue
+            for _ in range(_MAX_CATCHUP_CHARGES):
+                if due > today:
+                    break
+                nxt = _next_cycle_date(due, sub["cycle"])
+                # One transaction: expense + roll, so neither can happen alone.
+                conn.execute(
+                    """INSERT INTO expenses (description, amount, category, expense_date, notes)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (sub["name"], float(sub["amount"] or 0),
+                     sub["category"] or "Subscriptions", due.isoformat(),
+                     "Auto-logged from subscription"),
+                )
+                conn.execute(
+                    "UPDATE subscriptions SET next_charge_date = ?, updated_at = ? WHERE id = ?",
+                    (nxt.isoformat(), _now(), sub["id"]),
+                )
+                conn.commit()
+                posted.append({
+                    "subscription_id": sub["id"], "name": sub["name"],
+                    "amount": round(float(sub["amount"] or 0), 2),
+                    "expense_date": due.isoformat(), "next_charge_date": nxt.isoformat(),
+                })
+                due = nxt
+    finally:
+        conn.close()
+    return posted
+
+
 def advance_subscription(sub_id):
     """Roll next_charge_date forward one cycle (used once a charge has passed)."""
     import datetime as _dt
@@ -1640,19 +1718,7 @@ def advance_subscription(sub_id):
         conn.close()
         return None
 
-    cycle = (row["cycle"] or "monthly").lower()
-    if cycle == "weekly":
-        d = d + _dt.timedelta(days=7)
-    elif cycle == "yearly":
-        d = d.replace(year=d.year + 1)
-    else:                                   # monthly
-        month = d.month + 1
-        year = d.year + (1 if month > 12 else 0)
-        month = 1 if month > 12 else month
-        # clamp for short months (31 Jan -> 28/29 Feb)
-        import calendar
-        day = min(d.day, calendar.monthrange(year, month)[1])
-        d = _dt.date(year, month, day)
+    d = _next_cycle_date(d, row["cycle"])
 
     conn.execute("UPDATE subscriptions SET next_charge_date = ?, updated_at = ? WHERE id = ?",
                  (d.isoformat(), _now(), sub_id))

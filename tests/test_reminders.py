@@ -190,6 +190,89 @@ def test_runner_sends_subscription_alerts_to_the_expenses_webhook(db):
     assert n.sent[0]["kind"] == "expenses"
 
 
+# ── auto-posting a due subscription charge ───────────────────────────────────
+
+def test_charge_on_its_due_date_is_posted_and_rolled_forward(db):
+    sid = db.add_subscription({"name": "Lowkey", "amount": 63.0, "cycle": "monthly",
+                               "next_charge_date": "2026-07-25", "active": 1})
+    posted = db.post_due_subscription_charges(datetime.date(2026, 7, 25))
+
+    assert len(posted) == 1
+    assert posted[0]["amount"] == 63.0
+    assert posted[0]["expense_date"] == "2026-07-25"
+
+    expenses = db.get_expenses()
+    assert len(expenses) == 1
+    assert expenses[0]["description"] == "Lowkey"
+    assert expenses[0]["category"] == "Subscriptions"
+    assert expenses[0]["expense_date"] == "2026-07-25"
+
+    sub = next(s for s in db.get_subscriptions() if s["id"] == sid)
+    assert sub["next_charge_date"] == "2026-08-25"
+
+
+def test_a_charge_is_never_posted_twice(db):
+    """The guard that matters: running the job repeatedly must not re-bill."""
+    db.add_subscription({"name": "Lowkey", "amount": 63.0, "cycle": "monthly",
+                         "next_charge_date": "2026-07-25", "active": 1})
+    for _ in range(4):
+        db.post_due_subscription_charges(datetime.date(2026, 7, 25))
+    assert len(db.get_expenses()) == 1
+
+
+def test_future_charges_are_left_alone(db):
+    db.add_subscription({"name": "Flux", "amount": 29.99, "cycle": "monthly",
+                         "next_charge_date": "2026-07-27", "active": 1})
+    assert db.post_due_subscription_charges(datetime.date(2026, 7, 22)) == []
+    assert db.get_expenses() == []
+
+
+def test_paused_subscriptions_do_not_post(db):
+    db.add_subscription({"name": "Paused", "amount": 10.0, "cycle": "monthly",
+                         "next_charge_date": "2026-07-01", "active": 0})
+    assert db.post_due_subscription_charges(datetime.date(2026, 7, 25)) == []
+    assert db.get_expenses() == []
+
+
+def test_missed_cycles_are_caught_up_in_order(db):
+    """If the app was closed for months, those charges still left the account."""
+    db.add_subscription({"name": "Lowkey", "amount": 63.0, "cycle": "monthly",
+                         "next_charge_date": "2026-04-25", "active": 1})
+    posted = db.post_due_subscription_charges(datetime.date(2026, 7, 25))
+    dates = [p["expense_date"] for p in posted]
+    assert dates == ["2026-04-25", "2026-05-25", "2026-06-25", "2026-07-25"]
+    assert round(sum(e["amount"] for e in db.get_expenses()), 2) == 252.00
+
+
+def test_catchup_is_capped_so_a_stale_date_cannot_flood_the_ledger(db):
+    db.add_subscription({"name": "Ancient", "amount": 1.0, "cycle": "monthly",
+                         "next_charge_date": "2000-01-01", "active": 1})
+    posted = db.post_due_subscription_charges(datetime.date(2026, 7, 25))
+    assert len(posted) == db._MAX_CATCHUP_CHARGES
+
+
+def test_runner_posts_charges_and_announces_them(db):
+    db.add_subscription({"name": "Lowkey", "amount": 63.0, "cycle": "monthly",
+                         "next_charge_date": "2026-07-25", "active": 1})
+    n = _Notifier()
+    result = rm.run_daily_reminders({}, db, n, today=datetime.date(2026, 7, 25))
+
+    assert result["posted"] == 1
+    assert len(db.get_expenses()) == 1
+    titles = [s["embed"]["title"] for s in n.sent if s["embed"]]
+    assert "Subscription expense logged" in titles
+
+
+def test_a_just_charged_subscription_is_not_also_announced_as_upcoming(db):
+    """It charged today; announcing it as 'coming up' would be contradictory."""
+    db.add_subscription({"name": "Lowkey", "amount": 63.0, "cycle": "monthly",
+                         "next_charge_date": "2026-07-25", "active": 1})
+    n = _Notifier()
+    rm.run_daily_reminders({}, db, n, today=datetime.date(2026, 7, 25))
+    titles = [s["embed"]["title"] for s in n.sent if s["embed"]]
+    assert titles == ["Subscription expense logged"]
+
+
 # ── embed formatting ─────────────────────────────────────────────────────────
 
 def test_presell_embed_is_structured_not_a_wall_of_text():

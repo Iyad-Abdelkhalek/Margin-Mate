@@ -155,6 +155,23 @@ def subscription_embed(subscription, days_out, notifier, threshold=None):
     }
 
 
+def charge_posted_embed(charge, notifier):
+    """Confirmation that an expense was booked automatically — this is money
+    moving without the user asking, so it must always be visible."""
+    return {
+        "title": "Subscription expense logged",
+        "description": f"**{charge['name']}** — {_money(charge['amount'])}",
+        "color": notifier.COLOURS["info"],
+        "fields": [
+            {"name": "Charged", "inline": True,
+             "value": notifier.timestamp(charge["expense_date"])},
+            {"name": "Next charge", "inline": True,
+             "value": notifier.timestamp(charge["next_charge_date"])},
+        ],
+        "footer": {"text": "Margin Mate · added to Expenses automatically"},
+    }
+
+
 def _when(days_out):
     if days_out <= 0:
         return "today"
@@ -212,7 +229,19 @@ def run_daily_reminders(cfg, db, notifier, today=None):
     the reminder is retried tomorrow rather than silently lost.
     """
     today = today or datetime.date.today()
-    sent = {"presell": 0, "subscription": 0, "failed": 0}
+    sent = {"presell": 0, "subscription": 0, "posted": 0, "failed": 0}
+
+    # Charges that have come due: log the expense and roll to the next cycle.
+    # Done before the reminder sweep so a subscription that just charged isn't
+    # also announced as "coming up".
+    try:
+        charges = db.post_due_subscription_charges(today)
+    except Exception as e:
+        logger.error("posting subscription charges failed: %s", e)
+        charges = []
+    for charge in charges:
+        sent["posted"] += 1
+        notifier.send(cfg, kind="expenses", embed=charge_posted_embed(charge, notifier))
 
     for item in due_presell_reminders(db.get_preorders(), today):
         p = item["preorder"]
