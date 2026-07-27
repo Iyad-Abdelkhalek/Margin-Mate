@@ -2185,7 +2185,7 @@ const App = (() => {
           <div class="fetch-row-title">${esc(c.item_description || c.email_subject || "Untitled order")}</div>
           <div class="fetch-row-meta">
             ${c.order_number ? `<span class="order-num">${esc(c.order_number)}</span> · ` : ""}
-            ${c.status || "?"}${c.quantity ? ` · qty ${c.quantity}` : ""}${c.order_date ? ` · ${fmtDate(c.order_date)}` : ""}
+            ${c.status || "?"}${c.quantity ? ` · qty ${c.quantity}` : ""}${c.order_date ? ` · ${fmtDate(c.order_date)}` : ""}${c.email_count > 1 ? ` · ${c.email_count} emails` : ""}
             ${badges.length ? " · " + badges.join(" ") : ""}
           </div>
         </div>

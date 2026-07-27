@@ -849,8 +849,68 @@ class EmailChecker:
                     candidates.append(cand)
             except Exception as e:
                 logger.warning("fetcher: account %s failed: %s", account.get("username", "?"), e)
+
+        candidates = self._collapse_by_order(candidates)
         candidates.sort(key=lambda c: (c.get("order_date") or "", c.get("merchant") or ""), reverse=True)
         return candidates
+
+    # Retailers send several emails per order (received, confirmed, invoice,
+    # shipped) — one order, many messages.
+    _STATUS_RANK = {"confirmed": 1, "shipped": 2, "delivered": 3, "cancelled": 4, "refunded": 4}
+
+    @classmethod
+    def _collapse_by_order(cls, candidates):
+        """One row per real order, not per email.
+
+        Kmart alone sends up to four emails for a single order, and each parses
+        differently — the invoice carries the line items, the confirmation the
+        total, the dispatch the tracking. Shown separately they look like
+        duplicate orders and each row is missing something. Merged, the richest
+        value for each field wins and the status advances to the furthest one
+        reached, which also matches how save_order_record merges on import.
+        """
+        merged, order = {}, []
+        for cand in candidates:
+            key = (cand.get("merchant"), cand.get("order_number"))
+            if not key[1]:                       # no order number: can't group
+                order.append(cand)
+                continue
+            if key not in merged:
+                cand["email_count"] = 1
+                merged[key] = cand
+                order.append(cand)
+                continue
+            cls._merge_candidate(merged[key], cand)
+        return order
+
+    @classmethod
+    def _merge_candidate(cls, base, extra):
+        base["email_count"] = base.get("email_count", 1) + 1
+
+        # Advance to the furthest status reached (shipped beats confirmed).
+        if (cls._STATUS_RANK.get(extra.get("status"), 0)
+                > cls._STATUS_RANK.get(base.get("status"), 0)):
+            base["status"] = extra["status"]
+            base["order"]["status"] = extra["status"]
+
+        # Fill anything the base is missing from the other email.
+        for field in ("item_description", "amount", "quantity", "order_date"):
+            if base.get(field) in (None, "") and extra.get(field) not in (None, ""):
+                base[field] = extra[field]
+        for field, value in (extra.get("order") or {}).items():
+            if base["order"].get(field) in (None, "") and value not in (None, ""):
+                base["order"][field] = value
+
+        # Line items only come from the invoice — take them if we have none.
+        if not base.get("items") and extra.get("items"):
+            base["items"] = extra["items"]
+
+        # A merged row is only "already imported" if every part of it was, and
+        # only flagged for review if nothing in the group parsed cleanly.
+        base["already_imported"] = base.get("already_imported") and extra.get("already_imported")
+        if not extra.get("needs_review"):
+            base["needs_review"] = False
+            base["review_reasons"] = []
 
     @staticmethod
     def _imap_date(ymd):

@@ -324,6 +324,20 @@ class TestKmartInvoice:
     def test_preorder_release_date_as_estimated_delivery(self, rec):
         assert rec.estimated_delivery == "2026-05-22"
 
+    def test_order_total_is_captured(self, rec):
+        # Was silently None, so Kmart orders imported with no price at all
+        assert rec.total == 76.50
+
+
+class TestKmartTotals:
+    @pytest.mark.parametrize("fixture", ["kmart/confirmed.eml", "kmart/invoice.eml"])
+    def test_order_total_incl_gst(self, fixture):
+        assert rp.parse_order_email(load(fixture)).total == 76.50
+
+    def test_total_is_not_invented_when_absent(self):
+        # "Order Received" carries no money; a guess would be worse than None
+        assert rp.parse_order_email(load("kmart/received.eml")).total is None
+
 
 class TestKmartLifecycle:
     @pytest.mark.parametrize("fixture,status", [

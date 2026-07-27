@@ -404,6 +404,10 @@ class KmartParser(BaseRetailerParser):
     _ORDER_RE   = re.compile(r"#?(\d{9})\b")
     _DATE_RE    = re.compile(r"Order date\s*[\r\n]+\s*(\d{2})/(\d{2})/(\d{4})")
     _RELEASE_RE = re.compile(r"Release date:\s*(\d{4}-\d{2}-\d{2})")
+    # Order total. html_to_text wraps bolded cells in asterisks, and the label
+    # and value land on separate lines, hence the tolerant separator.
+    _TOTAL_RE    = re.compile(r"Order Total[^$\n]*[\s*]*\$\s*([\d,]+\.\d{2})", re.IGNORECASE)
+    _SUBTOTAL_RE = re.compile(r"Subtotal\D{0,20}?\$\s*([\d,]+\.\d{2})", re.IGNORECASE)
     # Invoice item cell 0 is "<name> #<sku>"; cells 1-3 are qty, unit*, total.
     _CELL_ITEM_RE = re.compile(r"^(.*?)\s*#(\d{6,9})$")
 
@@ -434,6 +438,12 @@ class KmartParser(BaseRetailerParser):
         m = self._RELEASE_RE.search(text)
         if m:
             rec.estimated_delivery = m.group(1)
+
+        # "Order Total (Incl. GST)" is the amount charged; Subtotal is the
+        # fallback for emails that omit it (delivery is free, so they match).
+        m = self._TOTAL_RE.search(text) or self._SUBTOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
 
         if html:
             rec.items = self._extract_items(html)
