@@ -1743,7 +1743,7 @@ const App = (() => {
     }
     el.innerHTML = `<div class="ic-grid">${_subscriptions.map((s, i) => {
       const due = s.next_charge_date ? _daysUntil(s.next_charge_date) : null;
-      const soon = due !== null && due <= 7;
+      const soon = due !== null && due <= 7;   // includes overdue (negative)
       return `<div class="ic" style="animation-delay:${i * 0.04}s">
         <div class="ic-head">
           <div class="ic-head-left">
@@ -1755,7 +1755,7 @@ const App = (() => {
         <p class="ic-sub-meta">
           ${s.next_charge_date
             ? `Charges ${fmtDate(s.next_charge_date)}${due !== null
-                ? ` · <span class="${soon ? "red" : ""}">${due === 0 ? "today" : due === 1 ? "tomorrow" : `in ${due} days`}</span>` : ""}`
+                ? ` · <span class="${soon ? "red" : ""}">${_dueLabel(due)}</span>` : ""}`
             : "No charge date set"}
         </p>
         <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
@@ -1773,6 +1773,16 @@ const App = (() => {
         </div>
       </div>`;
     }).join("")}</div>`;
+  }
+
+  function _dueLabel(due) {
+    // A past charge date is normal between the charge and the next app launch,
+    // so it needs real wording — "in -1 days" read like a bug.
+    if (due < -1) return `${Math.abs(due)} days overdue`;
+    if (due === -1) return "overdue since yesterday";
+    if (due === 0) return "today";
+    if (due === 1) return "tomorrow";
+    return `in ${due} days`;
   }
 
   function _daysUntil(iso) {

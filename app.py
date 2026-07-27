@@ -3,7 +3,7 @@ import sys
 import socket
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from flask import Flask, jsonify, request, render_template, send_from_directory, Response
 from flask_cors import CORS
@@ -203,16 +203,29 @@ def run_daily_reminders():
 
 
 def reschedule_reminders(cfg):
-    """Daily reminder sweep. Uses a cron trigger rather than an interval so it
-    lands at a predictable local hour instead of drifting from process start."""
+    """Daily reminder sweep at a predictable local hour, PLUS a catch-up shortly
+    after launch.
+
+    The cron alone isn't enough on the desktop: this app is opened and closed,
+    not left running, so a 9am job simply never fires and due subscription
+    charges are never posted. The catch-up makes "open the app" the trigger.
+    Both paths are idempotent — posting is guarded by the cycle roll and alerts
+    by the notifications log — so running twice in a day is harmless."""
     discord = cfg.get("discord", {})
-    if scheduler.get_job("daily_reminders"):
-        scheduler.remove_job("daily_reminders")
+    for job_id in ("daily_reminders", "reminders_catchup"):
+        if scheduler.get_job(job_id):
+            scheduler.remove_job(job_id)
     if discord.get("enabled", True):
         hour = max(0, min(23, int(discord.get("hour", 9))))
         scheduler.add_job(
             run_daily_reminders, "cron", hour=hour, minute=0,
             id="daily_reminders", misfire_grace_time=6 * 3600,
+        )
+        # 20s in, so the UI is up first and a slow webhook can't delay launch.
+        scheduler.add_job(
+            run_daily_reminders, "date",
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=20),
+            id="reminders_catchup", misfire_grace_time=300,
         )
 
 

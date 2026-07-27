@@ -341,3 +341,30 @@ def test_subscription_title_carries_no_frozen_day_count():
 def test_send_requires_content_or_embed(monkeypatch):
     cfg = {"discord": {"webhook_url": "https://discord.com/api/webhooks/x/y"}}
     assert discord_notify.send(cfg) is False        # nothing to post
+
+
+# ── scheduling: the desktop app is opened, not left running ──────────────────
+
+def test_launch_schedules_a_catchup_not_just_a_daily_cron():
+    """A 9am cron alone never fires on a desktop app that's closed at 9am — due
+    charges silently went unposted until the catch-up job was added."""
+    import app as flask_app
+
+    flask_app.reschedule_reminders({"discord": {"enabled": True}})
+    jobs = {j.id: j for j in flask_app.scheduler.get_jobs()}
+    assert "daily_reminders" in jobs          # long-running sessions
+    assert "reminders_catchup" in jobs        # every launch
+
+    # the catch-up must be imminent, not a day away
+    delay = jobs["reminders_catchup"].next_run_time - datetime.datetime.now(
+        jobs["reminders_catchup"].next_run_time.tzinfo)
+    assert delay < datetime.timedelta(minutes=2)
+
+
+def test_disabling_discord_removes_both_jobs():
+    import app as flask_app
+
+    flask_app.reschedule_reminders({"discord": {"enabled": True}})
+    flask_app.reschedule_reminders({"discord": {"enabled": False}})
+    ids = {j.id for j in flask_app.scheduler.get_jobs()}
+    assert "daily_reminders" not in ids and "reminders_catchup" not in ids
