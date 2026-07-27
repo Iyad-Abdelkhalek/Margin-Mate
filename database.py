@@ -712,6 +712,44 @@ def get_order(order_id):
     return dict(row) if row else None
 
 
+EBAY_PRO_THRESHOLD = 25000.0
+
+
+def get_ebay_trailing_sales(today=None):
+    """Total eBay sales over the trailing 12 months, and which fee tier that
+    implies. eBay moves a seller to Pro Starter automatically above $25,000, so
+    this lets the app flag the tier instead of the user guessing.
+
+    Counts completed sales whose platform looks like eBay.
+    """
+    import datetime as _dt
+    today = today or _dt.date.today()
+    start = (today - _dt.timedelta(days=365)).isoformat()
+
+    conn = get_conn()
+    row = conn.execute(
+        """SELECT COALESCE(SUM(sale_price * quantity_sold), 0) AS total,
+                  COUNT(*) AS sales
+           FROM sales
+           WHERE status = 'completed'
+             AND LOWER(IFNULL(platform, '')) LIKE '%ebay%'
+             AND sale_date >= ?""",
+        (start,),
+    ).fetchone()
+    conn.close()
+
+    total = round(float(row["total"] or 0), 2)
+    return {
+        "total": total,
+        "sales_count": row["sales"],
+        "window_start": start,
+        "window_end": today.isoformat(),
+        "threshold": EBAY_PRO_THRESHOLD,
+        "implied_plan": "pro" if total > EBAY_PRO_THRESHOLD else "free",
+        "remaining_to_threshold": round(max(EBAY_PRO_THRESHOLD - total, 0), 2),
+    }
+
+
 def get_fx_rate(rate_date, base, quote):
     conn = get_conn()
     row = conn.execute(

@@ -13,7 +13,7 @@ JS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
 
 
 def test_fee_engine_accepts_a_discount():
-    assert "fvfDiscount = 0 }" in JS
+    assert "fvfDiscount = 0, severeBelowStandard }" in JS
     # clamped to 0..1 so a stray value can't invert or over-credit the fee
     assert "Math.min(1, Math.max(0, parseFloat(fvfDiscount) || 0))" in JS
 
@@ -26,17 +26,19 @@ def test_discount_applies_to_the_final_value_fee_only():
     # penalty and international are computed AFTER the discount line, from
     # `total` — never from the discounted fvf — so a promo cannot wipe them
     body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
-    assert "const penalty = belowStandard ? total * 0.055 : 0;" in body
-    assert "const intlFee = intl          ? total * 0.03  : 0;" in body
+    assert "const penalty = total * penaltyRate;" in body
+    assert "const intlFee = intl ? total * 0.03 : 0;" in body
     assert body.index("fvf -= fvfDiscountAmount;") < body.index("const penalty =")
 
 
-def test_gst_is_charged_on_the_discounted_fee():
+def test_rates_are_gst_inclusive_not_gst_on_top():
+    """eBay's published AU rates already include GST (12.18182% ex-GST x 1.1 =
+    13.4%). The old model added another 10% on top, overstating every fee."""
     body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
-    gst_line = next(l for l in body.splitlines() if "const gst" in l)
-    assert "(fvf + penalty + intlFee) * 0.10" in gst_line
-    # and gst comes after the discount was subtracted from fvf
-    assert body.index("fvf -= fvfDiscountAmount;") < body.index("const gst")
+    assert "const gst = 0;" in body
+    assert "(fvf + penalty + intlFee) * 0.10" not in body
+    # the total is the sum of the components, with no GST uplift
+    assert "const totalFees = fixedFee + fvf + penalty + intlFee;" in body
 
 
 def test_promo_options_cover_the_common_ebay_offers():
@@ -62,3 +64,25 @@ def test_promo_resets_between_sales():
 def test_fee_still_saved_and_split_per_row():
     assert "fees:           perRowFees," in JS
     assert "const perRowFees" in JS
+
+
+# ── May 2026 structure, validated against a real eBay invoice ───────────────
+
+def test_fee_constants_match_the_may_2026_structure():
+    assert "const EBAY_FIXED_FEE = 0.30;" in JS      # per order, Pro Starter
+    assert "const EBAY_BAND      = 4000;" in JS
+    assert "const EBAY_RATE_LOW  = 0.134;" in JS     # 12.18182% ex-GST x 1.1
+    assert "const EBAY_RATE_HIGH = 0.025;" in JS     # was 2.4%, now 2.5%
+
+
+def test_free_tier_pays_no_final_value_fee():
+    body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
+    assert 'const isPro = plan === "pro";' in body
+    assert "const fixedFee = isPro && total > 0 ? EBAY_FIXED_FEE : 0;" in body
+    # the banded fee only accrues on the pro tier
+    assert "if (isPro && total > 0) {" in body
+
+
+def test_below_standard_escalates_after_four_months():
+    body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
+    assert "severeBelowStandard ? 0.066 : 0.055" in body

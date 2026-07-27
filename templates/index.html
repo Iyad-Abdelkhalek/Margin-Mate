@@ -646,27 +646,28 @@
 
           <hr />
           <h4 class="settings-subhead">eBay Selling Plan</h4>
-          <p style="font-size:12px;color:var(--t3);margin-bottom:12px">Used for fee calculations across the app</p>
+          <p style="font-size:12px;color:var(--t3);margin-bottom:12px">Used for fee calculations across the app. Rates are the May 2026 structure and are GST-inclusive.</p>
+          <div id="ebay-tier-status" style="font-size:12px;margin-bottom:12px"></div>
           <div class="form-group" style="margin-bottom:14px">
-            <label class="label">Plan</label>
+            <label class="label">Fee tier</label>
             <select id="ebay-plan" class="select input-full">
-              <option value="free">Free Selling (≤$25k/yr — 0% transaction fee)</option>
-              <option value="pro">Pro Plan (&gt;$25k/yr — 13.4% / 2.4%)</option>
+              <option value="free">Free Selling (≤$25k trailing 12mo — no final value fee)</option>
+              <option value="pro">Pro Starter (&gt;$25k, or opt-in — $0.30 + 13.4% / 2.5%)</option>
             </select>
           </div>
           <div class="settings-toggle-row">
             <div>
               <div class="label" style="margin-bottom:2px">Below Standard Seller</div>
-              <div style="font-size:12px;color:var(--t3)">Adds a 5.5% penalty fee</div>
+              <div style="font-size:12px;color:var(--t3)">Adds 5.5% on the sale amount</div>
             </div>
             <label class="toggle"><input type="checkbox" id="ebay-below-standard" /><span class="toggle-track"></span></label>
           </div>
           <div class="settings-toggle-row">
             <div>
-              <div class="label" style="margin-bottom:2px">ABN Registered / GST Exempt</div>
-              <div style="font-size:12px;color:var(--t3)">Removes 10% GST charged on eBay fees</div>
+              <div class="label" style="margin-bottom:2px">Below Standard 4+ months</div>
+              <div style="font-size:12px;color:var(--t3)">Escalates the penalty to 6.6%</div>
             </div>
-            <label class="toggle"><input type="checkbox" id="ebay-abn-exempt" /><span class="toggle-track"></span></label>
+            <label class="toggle"><input type="checkbox" id="ebay-below-standard-severe" /><span class="toggle-track"></span></label>
           </div>
           <div class="form-actions" style="margin-top:14px">
             <button class="btn btn-primary" onclick="App.saveEbaySettings()">Save Selling Plan</button>

@@ -132,38 +132,57 @@ const App = (() => {
     return _ebaySelling;
   }
 
+  // eBay AU fee structure, May 2026. Rates are GST-inclusive.
+  const EBAY_FIXED_FEE = 0.30;    // per order, Pro Starter only
+  const EBAY_BAND      = 4000;    // band boundary
+  const EBAY_RATE_LOW  = 0.134;   // to $4,000
+  const EBAY_RATE_HIGH = 0.025;   // above $4,000
+
   function calcEbayFees({ salePrice = 0, postage = 0, plan, belowStandard, intl, abnExempt,
-                          fvfDiscount = 0 }) {
+                          fvfDiscount = 0, severeBelowStandard }) {
     plan          = plan          ?? _ebaySelling.selling_plan;
     belowStandard = belowStandard ?? _ebaySelling.below_standard;
     abnExempt     = abnExempt     ?? _ebaySelling.abn_exempt;
+    severeBelowStandard = severeBelowStandard ?? _ebaySelling.below_standard_severe;
     intl          = !!intl;
     // Promotions ("0% final value fees", "50% off FVF") discount the final
     // value fee only — the below-standard penalty and international surcharge
     // still apply, and GST is charged on the fee actually payable.
     fvfDiscount   = Math.min(1, Math.max(0, parseFloat(fvfDiscount) || 0));
 
+    // eBay AU, May 2026 rules. Every rate below is GST-INCLUSIVE — the previous
+    // model added 10% GST on top of 13.4%, making it 14.74% and overstating
+    // every eBay sale's fees.
     const total = (parseFloat(salePrice) || 0) + (parseFloat(postage) || 0);
+    const isPro = plan === "pro";
 
-    let fvf1 = 0, fvf2 = 0, fvf = 0, fvfCapped = false;
-    if (plan === "pro" && total > 0) {
-      fvf1 = Math.min(total, 4000) * 0.134;
-      fvf2 = Math.max(0, total - 4000) * 0.024;
+    // Pro Starter: a fixed charge per order, plus a banded percentage.
+    const fixedFee = isPro && total > 0 ? EBAY_FIXED_FEE : 0;
+
+    let fvf1 = 0, fvf2 = 0, fvf = 0;
+    if (isPro && total > 0) {
+      fvf1 = Math.min(total, EBAY_BAND) * EBAY_RATE_LOW;    // 13.4% to $4,000
+      fvf2 = Math.max(0, total - EBAY_BAND) * EBAY_RATE_HIGH; // 2.5% above
       fvf  = fvf1 + fvf2;
-      if (fvf > 440) { fvf = 440; fvfCapped = true; }
     }
+    // Free tier pays no final value fee at all — only the international
+    // surcharge below, if the buyer is overseas.
+
     const fvfBeforeDiscount = fvf;
     const fvfDiscountAmount = fvf * fvfDiscount;
     fvf -= fvfDiscountAmount;
 
-    const penalty = belowStandard ? total * 0.055 : 0;
-    const intlFee = intl          ? total * 0.03  : 0;
-    const gst     = abnExempt ? 0 : (fvf + penalty + intlFee) * 0.10;
-    const totalFees = fvf + penalty + intlFee + gst;
+    // Below Standard escalates to 6.6% after 4+ consecutive months.
+    const penaltyRate = belowStandard ? (severeBelowStandard ? 0.066 : 0.055) : 0;
+    const penalty = total * penaltyRate;
+    const intlFee = intl ? total * 0.03 : 0;    // 3% incl GST, any tier
+
+    const gst = 0;      // retained for callers/UI; rates above already include it
+    const totalFees = fixedFee + fvf + penalty + intlFee;
     const takeHome  = total - totalFees;
     return {
-      total, plan, belowStandard, intl, abnExempt,
-      fvf1, fvf2, fvf, fvfCapped, penalty, intlFee, gst,
+      total, plan, belowStandard, severeBelowStandard, intl, abnExempt,
+      fixedFee, fvf1, fvf2, fvf, fvfCapped: false, penalty, penaltyRate, intlFee, gst,
       fvfDiscount, fvfBeforeDiscount, fvfDiscountAmount,
       totalFees, takeHome,
     };
@@ -2499,14 +2518,16 @@ const App = (() => {
       if (planEl) planEl.value = ebay.selling_plan || "pro";
       const bsEl = document.getElementById("ebay-below-standard");
       if (bsEl) bsEl.checked = !!ebay.below_standard;
-      const abnEl = document.getElementById("ebay-abn-exempt");
-      if (abnEl) abnEl.checked = !!ebay.abn_exempt;
+      const sevEl = document.getElementById("ebay-below-standard-severe");
+      if (sevEl) sevEl.checked = !!ebay.below_standard_severe;
       // keep the shared fee engine in sync
       _ebaySelling = {
-        selling_plan:   ebay.selling_plan   || "pro",
-        below_standard: !!ebay.below_standard,
-        abn_exempt:     !!ebay.abn_exempt,
+        selling_plan:          ebay.selling_plan || "pro",
+        below_standard:        !!ebay.below_standard,
+        below_standard_severe: !!ebay.below_standard_severe,
+        abn_exempt:            !!ebay.abn_exempt,
       };
+      _renderEbayTierStatus();
 
       const urlEl = document.getElementById("ebay-callback-url");
       if (urlEl) urlEl.textContent = status.callback_url || "—";
@@ -2539,6 +2560,24 @@ const App = (() => {
       .catch(() => toast("Copy failed — select the URL manually", "error"));
   }
 
+  async function _renderEbayTierStatus() {
+    const el = document.getElementById("ebay-tier-status");
+    if (!el) return;
+    try {
+      const t = await api.get("/api/ebay/trailing-sales");
+      const chosen = document.getElementById("ebay-plan")?.value || _ebaySelling.selling_plan;
+      const mismatch = chosen !== t.implied_plan;
+      // eBay moves you automatically at the threshold, so surface the real
+      // number rather than making the toggle a guess.
+      el.innerHTML = `Trailing 12 months on eBay: <strong>${fmtMoney(t.total)}</strong>
+        across ${t.sales_count} sale${t.sales_count === 1 ? "" : "s"} ·
+        ${t.total > t.threshold
+            ? `above the ${fmtMoney(t.threshold)} threshold`
+            : `${fmtMoney(t.remaining_to_threshold)} below the ${fmtMoney(t.threshold)} threshold`}
+        ${mismatch ? `<br><span class="red">Your sales suggest <strong>${t.implied_plan === "pro" ? "Pro Starter" : "Free Selling"}</strong> — the tier below doesn't match.</span>` : ""}`;
+    } catch { el.textContent = ""; }
+  }
+
   async function saveEbaySettings() {
     const env    = document.getElementById("ebay-env")?.value || "sandbox";
     const cid    = document.getElementById("ebay-client-id")?.value.trim()     || "";
@@ -2551,8 +2590,10 @@ const App = (() => {
     if (planEl) {
       data.selling_plan   = planEl.value;
       data.below_standard = !!document.getElementById("ebay-below-standard")?.checked;
-      data.abn_exempt     = !!document.getElementById("ebay-abn-exempt")?.checked;
-      _ebaySelling = { selling_plan: data.selling_plan, below_standard: data.below_standard, abn_exempt: data.abn_exempt };
+      data.below_standard_severe = !!document.getElementById("ebay-below-standard-severe")?.checked;
+      _ebaySelling = { selling_plan: data.selling_plan, below_standard: data.below_standard,
+                       below_standard_severe: data.below_standard_severe,
+                       abn_exempt: !!_ebaySelling.abn_exempt };
     }
     try {
       await api.post("/api/ebay/save-settings", data);
@@ -4432,7 +4473,7 @@ const App = (() => {
     loadAnalytics,
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
-    checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
+    _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
     runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,

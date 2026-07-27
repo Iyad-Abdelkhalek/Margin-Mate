@@ -403,6 +403,13 @@ def api_email_status():
     return jsonify(email_status)
 
 
+@app.route("/api/ebay/trailing-sales", methods=["GET"])
+def api_ebay_trailing_sales():
+    """Trailing-12-month eBay sales + the fee tier they imply, so the Settings
+    toggle can be checked against reality rather than guessed."""
+    return jsonify(database.get_ebay_trailing_sales())
+
+
 # ── Product name matching ────────────────────────────────────────────────────
 
 @app.route("/api/matching/queue", methods=["GET"])
@@ -1201,7 +1208,8 @@ def api_ebay_save_settings():
         ebay["app_token_env"] = ""
         ebay["app_token_client"] = ""
     for k in ("client_id", "client_secret", "ru_name", "environment", "marketplace",
-              "selling_plan", "below_standard", "abn_exempt"):
+              "selling_plan", "below_standard", "abn_exempt",
+              "below_standard_severe"):
         if k in data:
             ebay[k] = data[k]
     cfg["ebay"] = ebay
