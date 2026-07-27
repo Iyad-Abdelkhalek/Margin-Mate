@@ -96,7 +96,8 @@ def _wait_for_flask(port: int, timeout: float = 10.0) -> bool:
 _VALID_THEMES = ("money-ink", "daylight", "midnight")
 _DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU", "tax_rate": None,
                         "onboarding_complete": False, "theme": "money-ink",
-                        "fx_margin_pct": 3.0}
+                        "fx_margin_pct": 3.0,
+                        "presale_window_business_days": 40}
 
 
 def load_config():
@@ -408,6 +409,91 @@ def api_ebay_trailing_sales():
     """Trailing-12-month eBay sales + the fee tier they imply, so the Settings
     toggle can be checked against reality rather than guessed."""
     return jsonify(database.get_ebay_trailing_sales())
+
+
+# ── Bot service income ───────────────────────────────────────────────────────
+
+@app.route("/api/bot-income", methods=["GET"])
+def api_get_bot_income():
+    return jsonify(database.get_bot_income(request.args.get("status")))
+
+
+@app.route("/api/bot-income/stats", methods=["GET"])
+def api_bot_income_stats():
+    return jsonify(database.get_bot_income_stats(
+        request.args.get("start"), request.args.get("end")))
+
+
+@app.route("/api/bot-income", methods=["POST"])
+def api_add_bot_income():
+    try:
+        new_id = database.add_bot_income(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, "id": new_id}), 201
+
+
+@app.route("/api/bot-income/<int:income_id>", methods=["PUT"])
+def api_update_bot_income(income_id):
+    try:
+        ok = database.update_bot_income(income_id, request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not ok:
+        return jsonify({"error": "Entry not found or nothing to update"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/bot-income/<int:income_id>", methods=["DELETE"])
+def api_delete_bot_income(income_id):
+    if not database.delete_bot_income(income_id):
+        return jsonify({"error": "Entry not found"}), 404
+    return jsonify({"success": True})
+
+
+# ── Presales ─────────────────────────────────────────────────────────────────
+
+@app.route("/api/presales/candidates", methods=["GET"])
+def api_presale_candidates():
+    """Stock releasing inside the presale window that hasn't shipped yet."""
+    cfg = load_config()
+    return jsonify({
+        "window_business_days": database.presale_window_days(cfg),
+        "items": database.get_presale_candidates(cfg),
+    })
+
+
+@app.route("/api/presales", methods=["GET"])
+def api_get_presales():
+    return jsonify(database.get_presales(request.args.get("status")))
+
+
+@app.route("/api/presales", methods=["POST"])
+def api_add_presale():
+    try:
+        pid = database.add_presale(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, "id": pid}), 201
+
+
+@app.route("/api/presales/<int:presale_id>/status", methods=["POST"])
+def api_set_presale_status(presale_id):
+    status = (request.json or {}).get("status", "")
+    try:
+        ok = database.set_presale_status(presale_id, status)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not ok:
+        return jsonify({"error": "Presale not found"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/presales/<int:presale_id>", methods=["DELETE"])
+def api_delete_presale(presale_id):
+    if not database.delete_presale(presale_id):
+        return jsonify({"error": "Presale not found"}), 404
+    return jsonify({"success": True})
 
 
 # ── Product name matching ────────────────────────────────────────────────────
@@ -1023,6 +1109,12 @@ def api_update_config():
         if incoming.get("theme") in _VALID_THEMES:
             prefs["theme"] = incoming["theme"]
         # Card/PayPal international margin on top of the mid-market FX rate.
+        if "presale_window_business_days" in incoming:
+            try:
+                prefs["presale_window_business_days"] = max(1, min(365, int(
+                    incoming["presale_window_business_days"])))
+            except (TypeError, ValueError):
+                pass
         if "fx_margin_pct" in incoming:
             try:
                 prefs["fx_margin_pct"] = max(0.0, min(15.0, float(incoming["fx_margin_pct"])))

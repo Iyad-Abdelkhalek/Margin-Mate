@@ -286,6 +286,61 @@ def init_db():
     conn.execute("UPDATE inventory_batches SET quantity_received = quantity_remaining "
                  "WHERE quantity_received IS NULL")
 
+    # Presales: a release date on the stock itself, plus where it sits in the
+    # presale lifecycle. An item leaves the Presales view when the goods
+    # actually move (received/shipped) — being presold isn't enough, since a
+    # presold item still needs watching until it arrives.
+    for col_def in ("release_date TEXT", "presale_status TEXT", "retailer_presale TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE inventory ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_inventory_release ON inventory(release_date)")
+
+    c.executescript("""
+        -- One row per presale commitment, so a single release can be presold to
+        -- several customers without overwriting the last.
+        CREATE TABLE IF NOT EXISTS presales (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            inventory_id INTEGER,
+            order_id INTEGER,
+            customer TEXT,
+            product_name TEXT,
+            quantity INTEGER DEFAULT 1,
+            release_date TEXT,
+            retailer TEXT,
+            payment_type TEXT DEFAULT 'deposit',   -- deposit | full
+            deposit_amount REAL DEFAULT 0,
+            cost_price REAL DEFAULT 0,
+            sale_price REAL DEFAULT 0,
+            expected_dispatch TEXT,
+            status TEXT DEFAULT 'presold',         -- presold | received | shipped | cancelled
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (inventory_id) REFERENCES inventory(id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_presales_status ON presales(status);
+
+        -- Bot/cook service income: a separate revenue stream from item resale,
+        -- kept in its own table so the dashboard can show the two distinctly
+        -- rather than blending a service fee into product margin.
+        CREATE TABLE IF NOT EXISTS bot_income (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client TEXT NOT NULL,
+            drop_name TEXT,
+            income_date TEXT,
+            fee REAL DEFAULT 0,
+            checkouts INTEGER DEFAULT 1,
+            status TEXT DEFAULT 'unpaid',      -- paid | unpaid
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS ix_bot_income_date ON bot_income(income_date);
+    """)
+
     # Foreign-currency orders: keep the original figure alongside the converted
     # one so the conversion is auditable and the source amount is never lost.
     for col_def in ("original_amount REAL", "original_currency TEXT", "fx_rate REAL",
@@ -710,6 +765,307 @@ def get_order(order_id):
     row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+# ── Bot service income ───────────────────────────────────────────────────────
+
+_BOT_FIELDS = ("client", "drop_name", "income_date", "fee", "checkouts", "status", "notes")
+
+
+def _validate_bot_income(data, partial=False):
+    out = {}
+    if not partial or "client" in data:
+        client = str(data.get("client") or "").strip()
+        if not client:
+            raise ValueError("Client is required")
+        out["client"] = client[:120]
+    if not partial or "fee" in data:
+        try:
+            fee = float(data.get("fee") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("Fee must be a number")
+        if fee < 0:
+            raise ValueError("Fee cannot be negative")
+        out["fee"] = round(fee, 2)
+    if not partial or "checkouts" in data:
+        try:
+            out["checkouts"] = max(0, int(data.get("checkouts") or 1))
+        except (TypeError, ValueError):
+            raise ValueError("Checkouts must be a whole number")
+    if not partial or "status" in data:
+        out["status"] = "paid" if str(data.get("status")) == "paid" else "unpaid"
+    if not partial or "income_date" in data:
+        d = (data.get("income_date") or "").strip()
+        if d:
+            try:
+                datetime.strptime(d[:10], "%Y-%m-%d")
+            except ValueError:
+                raise ValueError("Date must be YYYY-MM-DD")
+            out["income_date"] = d[:10]
+        elif not partial:
+            out["income_date"] = datetime.now(timezone.utc).date().isoformat()
+    for f in ("drop_name", "notes"):
+        if not partial or f in data:
+            out[f] = data.get(f)
+    return out
+
+
+def get_bot_income(status=None):
+    conn = get_conn()
+    sql = "SELECT * FROM bot_income"
+    params = ()
+    if status:
+        sql += " WHERE status = ?"
+        params = (status,)
+    sql += " ORDER BY income_date DESC, id DESC"
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def add_bot_income(data: dict):
+    fields = _validate_bot_income(data)
+    conn = get_conn()
+    c = conn.cursor()
+    cols = [k for k in _BOT_FIELDS if k in fields]
+    c.execute(f"INSERT INTO bot_income ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+              [fields[k] for k in cols])
+    new_id = c.lastrowid
+    conn.commit()
+    conn.close()
+    return new_id
+
+
+def update_bot_income(income_id, data: dict):
+    fields = _validate_bot_income(data, partial=True)
+    if not fields:
+        return False
+    fields["updated_at"] = _now()
+    conn = get_conn()
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    cur = conn.execute(f"UPDATE bot_income SET {sets} WHERE id = ?",
+                       list(fields.values()) + [income_id])
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
+def delete_bot_income(income_id):
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM bot_income WHERE id = ?", (income_id,))
+    conn.commit()
+    deleted = cur.rowcount > 0
+    conn.close()
+    return deleted
+
+
+def get_bot_income_stats(start=None, end=None):
+    """Totals for the bot service, reported separately from product margin.
+
+    Unpaid fees are counted as outstanding, not revenue — a service invoiced
+    isn't money received.
+    """
+    conn = get_conn()
+    where, params = "", []
+    if start and end:
+        where = " WHERE income_date BETWEEN ? AND ?"
+        params = [start, end]
+    row = conn.execute(
+        f"""SELECT COALESCE(SUM(CASE WHEN status='paid'   THEN fee ELSE 0 END), 0) AS paid,
+                   COALESCE(SUM(CASE WHEN status='unpaid' THEN fee ELSE 0 END), 0) AS unpaid,
+                   COALESCE(SUM(checkouts), 0) AS checkouts,
+                   COUNT(*) AS jobs,
+                   COUNT(DISTINCT client) AS clients
+            FROM bot_income{where}""", params).fetchone()
+    conn.close()
+    paid = round(float(row["paid"] or 0), 2)
+    unpaid = round(float(row["unpaid"] or 0), 2)
+    return {
+        "paid": paid, "unpaid": unpaid, "total": round(paid + unpaid, 2),
+        "checkouts": row["checkouts"], "jobs": row["jobs"], "clients": row["clients"],
+        # Effective rate charged per checkout — total fees over total checkouts.
+        # Dividing PAID fees by ALL checkouts would mix a numerator and
+        # denominator from different sets and understate the rate.
+        "avg_per_checkout": round((paid + unpaid) / row["checkouts"], 2) if row["checkouts"] else 0,
+    }
+
+
+# ── Presales ─────────────────────────────────────────────────────────────────
+
+# Configurable (preferences.presale_window_business_days) so the lead time can
+# change without a code edit.
+DEFAULT_PRESALE_WINDOW_DAYS = 40
+
+# The goods have moved, so the item no longer needs watching in Presales.
+_PRESALE_DONE = ("received", "shipped")
+
+
+def presale_window_days(cfg=None) -> int:
+    try:
+        return max(1, min(365, int(
+            (cfg or {}).get("preferences", {}).get("presale_window_business_days",
+                                                  DEFAULT_PRESALE_WINDOW_DAYS))))
+    except (TypeError, ValueError):
+        return DEFAULT_PRESALE_WINDOW_DAYS
+
+
+def _business_days_until(target, today):
+    """Mon-Fri days from today to target; negative once the date has passed."""
+    import reminders
+    return reminders.business_days_between(today, target)
+
+
+def get_presale_candidates(cfg=None, today=None):
+    """Stock whose release is inside the presale window and hasn't shipped yet.
+
+    Items drop out when the goods actually move (received/shipped) — not when
+    they're presold, because a presold release still needs watching until it
+    arrives. A release date that has already passed stays visible (flagged
+    overdue) rather than silently vanishing with the job unfinished.
+    """
+    import datetime as _dt
+    today = today or _dt.date.today()
+    window = presale_window_days(cfg)
+
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM inventory WHERE release_date IS NOT NULL AND release_date != ''"
+    ).fetchall()
+    conn.close()
+
+    out = []
+    for r in rows:
+        item = dict(r)
+        if (item.get("presale_status") or "") in _PRESALE_DONE:
+            continue
+        try:
+            release = _dt.date.fromisoformat(item["release_date"][:10])
+        except (TypeError, ValueError):
+            continue
+        bdays = _business_days_until(release, today)
+        if bdays > window:
+            continue                       # too far out to act on yet
+        item["business_days_to_release"] = bdays
+        item["calendar_days_to_release"] = (release - today).days
+        item["overdue"] = release < today
+        item["presold"] = (item.get("presale_status") or "") == "presold"
+        out.append(item)
+
+    out.sort(key=lambda i: i["release_date"])
+    return out
+
+
+_PRESALE_FIELDS = ("inventory_id", "order_id", "customer", "product_name", "quantity",
+                   "release_date", "retailer", "payment_type", "deposit_amount",
+                   "cost_price", "sale_price", "expected_dispatch", "status", "notes")
+
+
+def add_presale(data: dict):
+    """Record a presale commitment and reflect it on the stock and its order.
+
+    Marking presold also moves the linked order to the 'presold' status — the
+    user asked for a real status change, not a tag, so Orders filters and sorts
+    on it like any other state.
+    """
+    customer = str(data.get("customer") or "").strip()
+    if not customer:
+        raise ValueError("Customer is required")
+    try:
+        qty = int(data.get("quantity") or 1)
+    except (TypeError, ValueError):
+        raise ValueError("Quantity must be a whole number")
+    if qty < 1:
+        raise ValueError("Quantity must be at least 1")
+
+    payload = {k: data.get(k) for k in _PRESALE_FIELDS}
+    payload["customer"] = customer
+    payload["quantity"] = qty
+    payload["status"] = data.get("status") or "presold"
+    payload["payment_type"] = data.get("payment_type") or "deposit"
+    for money in ("deposit_amount", "cost_price", "sale_price"):
+        try:
+            payload[money] = round(float(data.get(money) or 0), 2)
+        except (TypeError, ValueError):
+            raise ValueError(f"{money.replace('_', ' ').title()} must be a number")
+
+    conn = get_conn()
+    c = conn.cursor()
+    cols = list(_PRESALE_FIELDS)
+    c.execute(
+        f"INSERT INTO presales ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+        [payload.get(col) for col in cols],
+    )
+    presale_id = c.lastrowid
+
+    if payload.get("inventory_id"):
+        conn.execute("UPDATE inventory SET presale_status = 'presold', updated_at = ? WHERE id = ?",
+                     (_now(), payload["inventory_id"]))
+        # Carry the status through to the order this stock came from.
+        row = conn.execute("SELECT order_number FROM inventory WHERE id = ?",
+                           (payload["inventory_id"],)).fetchone()
+        if row and row["order_number"]:
+            conn.execute("UPDATE orders SET status = 'presold', updated_at = ? "
+                         "WHERE order_number = ? AND status NOT IN ('delivered','cancelled','refunded')",
+                         (_now(), row["order_number"]))
+    conn.commit()
+    conn.close()
+    return presale_id
+
+
+def get_presales(status=None):
+    conn = get_conn()
+    sql = "SELECT * FROM presales"
+    params = ()
+    if status:
+        sql += " WHERE status = ?"
+        params = (status,)
+    sql += " ORDER BY release_date IS NULL, release_date, created_at DESC"
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["total_sale"] = round((d.get("quantity") or 0) * (d.get("sale_price") or 0), 2)
+        d["total_cost"] = round((d.get("quantity") or 0) * (d.get("cost_price") or 0), 2)
+        d["profit"] = round(d["total_sale"] - d["total_cost"], 2)
+        d["owed"] = round(max(d["total_sale"] - (d.get("deposit_amount") or 0), 0), 2)
+        out.append(d)
+    return out
+
+
+def set_presale_status(presale_id, status):
+    """Advance a presale. received/shipped also clears it from the Presales
+    view by stamping the same status on the stock."""
+    if status not in ("presold", "received", "shipped", "cancelled"):
+        raise ValueError("Unknown presale status")
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM presales WHERE id = ?", (presale_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False
+    conn.execute("UPDATE presales SET status = ?, updated_at = ? WHERE id = ?",
+                 (status, _now(), presale_id))
+    if row["inventory_id"]:
+        conn.execute("UPDATE inventory SET presale_status = ?, updated_at = ? WHERE id = ?",
+                     (status, _now(), row["inventory_id"]))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def delete_presale(presale_id):
+    conn = get_conn()
+    row = conn.execute("SELECT inventory_id FROM presales WHERE id = ?", (presale_id,)).fetchone()
+    cur = conn.execute("DELETE FROM presales WHERE id = ?", (presale_id,))
+    # Returning the stock to the Presales view is the point of deleting.
+    if row and row["inventory_id"]:
+        conn.execute("UPDATE inventory SET presale_status = NULL WHERE id = ?",
+                     (row["inventory_id"],))
+    conn.commit()
+    deleted = cur.rowcount > 0
+    conn.close()
+    return deleted
 
 
 EBAY_PRO_THRESHOLD = 25000.0
@@ -2165,8 +2521,17 @@ def get_stats():
     cost = c.execute("SELECT COALESCE(SUM(cost_price * quantity_sold), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     shipping = c.execute("SELECT COALESCE(SUM(shipping_cost), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     fees = c.execute("SELECT COALESCE(SUM(fees), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
-    profit = revenue - cost - shipping - fees
-    margin = (profit / revenue * 100) if revenue > 0 else 0
+    product_profit = revenue - cost - shipping - fees
+    # Bot/cook service fees are a separate income stream, reported alongside
+    # product margin rather than blended into it.
+    bot_paid = c.execute(
+        "SELECT COALESCE(SUM(fee), 0) FROM bot_income WHERE status = 'paid'").fetchone()[0]
+    bot_unpaid = c.execute(
+        "SELECT COALESCE(SUM(fee), 0) FROM bot_income WHERE status = 'unpaid'").fetchone()[0]
+    profit = product_profit + bot_paid
+    # Margin stays a PRODUCT metric — a service fee has no cost of goods, so
+    # folding it in would flatter the resale margin.
+    margin = (product_profit / revenue * 100) if revenue > 0 else 0
 
     inv_value = c.execute(
         "SELECT COALESCE(SUM(cost_price * quantity), 0) FROM inventory"
@@ -2182,7 +2547,10 @@ def get_stats():
         "orders_cancelled": orders_cancelled,
         "revenue": round(revenue, 2),
         "cost": round(cost, 2),
-        "profit": round(profit, 2),
+        "profit": round(profit, 2),                    # both streams combined
+        "product_profit": round(product_profit, 2),    # TCG/resale margin
+        "bot_income": round(bot_paid, 2),              # service fees received
+        "bot_income_unpaid": round(bot_unpaid, 2),     # invoiced, not yet paid
         "margin_pct": round(margin, 2),
         "inventory_value": round(inv_value, 2),
         "inventory_items": inv_items,
