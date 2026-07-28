@@ -2704,6 +2704,7 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
   margin: 22px 0 12px;
 }
 .an-section-title:first-child { margin-top: 0; }
+.an-section-note { font-size: 0.78rem; font-weight: 500; color: var(--t3); margin-left: 8px; }
 .report-kpis.an-kpis-5 { grid-template-columns: repeat(5, 1fr); }
 .an-chart { position: relative; height: 240px; }
 .an-chart--sm { height: 200px; }

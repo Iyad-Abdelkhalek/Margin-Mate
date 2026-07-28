@@ -293,8 +293,7 @@ const App = (() => {
     if (name === "sales")     { loadStats(); loadSalesTab(); }
     if (name === "preorders") { loadPreorders(); }
     if (name === "expenses")  { loadExpenses(); loadSubscriptions(); }
-    if (name === "summary")   { loadSummary(); }
-    if (name === "analytics") { loadAnalytics(); }
+    if (name === "reports")   { loadReports(); }
     if (name === "listings")  { loadListings(); }
     if (name === "tracking")  { loadTracking(); }
     if (name === "fetcher")   { _initFetcher(); }
@@ -3593,31 +3592,39 @@ const App = (() => {
   let _summaryMonth = new Date().getMonth() + 1;
   let _summaryChart = null;
 
-  async function loadSummary() {
+  // One page: the month's money at the top, then how the products and the
+  // stock are actually performing. Summary and Analytics were separate tabs
+  // showing the same profit figure and near-identical charts.
+  async function loadReports() {
     const label = document.getElementById("summary-month-label");
     if (label) label.textContent = `${MONTH_NAMES[_summaryMonth - 1]} ${_summaryYear}`;
-    const el = document.getElementById("summary-content");
+    const el = document.getElementById("reports-content");
     if (!el) return;
     el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⏳</div><p>Loading…</p></div>`;
+
+    const chartMonths = [];
+    for (let i = 5; i >= 0; i--) {
+      let m = _summaryMonth - i, y = _summaryYear;
+      while (m < 1) { m += 12; y--; }
+      chartMonths.push({ y, m });
+    }
+
     try {
-      // Fetch current month, FY total, and last 6 months for chart
-      const [s, fy] = await Promise.all([
+      // All of it in one flight — the analytics half no longer waits on a
+      // second tab switch.
+      const [s, fy, profit, inv, chartData] = await Promise.all([
         api.get(`/api/summary?year=${_summaryYear}&month=${_summaryMonth}`),
         api.get(`/api/summary/fy?year=${_summaryYear}&month=${_summaryMonth}`),
+        api.get("/api/analytics/profit").catch(() => null),
+        api.get("/api/analytics/inventory").catch(() => null),
+        Promise.all(chartMonths.map(({ y, m }) =>
+          api.get(`/api/summary?year=${y}&month=${m}`).catch(() => null))),
       ]);
-      // Fetch last 6 months for chart (in background)
-      const chartMonths = [];
-      for (let i = 5; i >= 0; i--) {
-        let m = _summaryMonth - i, y = _summaryYear;
-        while (m < 1) { m += 12; y--; }
-        chartMonths.push({ y, m });
-      }
-      const chartData = await Promise.all(
-        chartMonths.map(({y, m}) => api.get(`/api/summary?year=${y}&month=${m}`).catch(() => null))
-      );
-      el.innerHTML = _renderSummary(s, fy);
+      el.innerHTML = _renderSummary(s, fy)
+        + (profit && inv ? _renderAnalytics(profit, inv) : "");
       _drawSummaryChart(chartMonths, chartData);
-    } catch(e) { toast("Failed to load summary", "error"); }
+      if (profit && inv) _drawAgeChart(inv.age_buckets);
+    } catch (e) { toast("Failed to load reports", "error"); }
   }
 
   function _drawSummaryChart(months, data) {
@@ -3823,13 +3830,13 @@ const App = (() => {
   function summaryPrevMonth() {
     _summaryMonth--;
     if (_summaryMonth < 1) { _summaryMonth = 12; _summaryYear--; }
-    loadSummary();
+    loadReports();
   }
 
   function summaryNextMonth() {
     _summaryMonth++;
     if (_summaryMonth > 12) { _summaryMonth = 1; _summaryYear++; }
-    loadSummary();
+    loadReports();
   }
 
 // ── Utilities ──────────────────────────────────────────────────
@@ -4955,22 +4962,8 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
-  // ── Analytics ──────────────────────────────────────────────────
-  let _profitChart = null, _ageChart = null;
-  async function loadAnalytics() {
-    const c = document.getElementById("analytics-content");
-    if (!c) return;
-    c.innerHTML = `<div class="empty-state">Crunching your numbers…</div>`;
-    try {
-      const [profit, inv] = await Promise.all([
-        api.get("/api/analytics/profit"),
-        api.get("/api/analytics/inventory"),
-      ]);
-      _renderAnalytics(profit, inv);
-    } catch (e) {
-      c.innerHTML = `<div class="empty-state">Couldn't load analytics: ${e.message}</div>`;
-    }
-  }
+  // ── Performance (the lower half of Reports) ────────────────────
+  let _ageChart = null;
 
   function _pct(v) { return v == null ? "—" : v + "%"; }
   function _days(v) { return v == null ? "—" : v + (v === 1 ? " day" : " days"); }
@@ -4992,17 +4985,17 @@ const App = (() => {
       ? rows.map(x => `<div class="pnl-row"><span>${x.left}</span><span class="pnl-amt">${x.right}</span></div>`).join("")
       : `<div class="empty-state" style="padding:14px">${empty}</div>`;
 
-    document.getElementById("analytics-content").innerHTML = `
-      <h2 class="an-section-title">Profit</h2>
+    // The profit-trend bar chart lived here, but the monthly chart above
+    // already plots profit by month alongside revenue — two charts of the
+    // same series was most of why these felt like duplicate pages.
+    return `
+      <h2 class="an-section-title">Performance <span class="an-section-note">all time</span></h2>
       <div class="report-kpis an-kpis-5">
         ${kpi("Total profit", fmtMoney(t.profit), t.profit >= 0 ? "pos" : "neg")}
         ${kpi("ROI", _pct(t.roi_pct))}
         ${kpi("Margin", _pct(t.margin_pct))}
         ${kpi("Sell-through", _pct(t.sell_through_pct))}
         ${kpi("Avg days to sell", _days(t.avg_days_to_sell))}
-      </div>
-      <div class="card"><h3 class="card-title">Profit trend</h3>
-        <div class="an-chart"><canvas id="an-profit-chart"></canvas></div>
       </div>
       <div class="report-grid">
         <div class="card"><h3 class="card-title">Best sellers</h3>${_skuTable(a.best, "No sales yet.")}</div>
@@ -5029,35 +5022,6 @@ const App = (() => {
           ${list(inv.low_stock.map(x => ({ left: x.name + (x.sku ? ` <span class="an-sub">${x.sku}</span>` : ""), right: x.quantity + " left" })), "Nothing running low.")}
         </div>
       </div>`;
-
-    _drawProfitTrendChart(a.trend);
-    _drawAgeChart(inv.age_buckets);
-  }
-
-  function _drawProfitTrendChart(trend) {
-    const canvas = document.getElementById("an-profit-chart");
-    if (!canvas || typeof Chart === "undefined") return;
-    if (_profitChart) { _profitChart.destroy(); _profitChart = null; }
-    const css  = getComputedStyle(document.documentElement);
-    const green = (css.getPropertyValue("--green") || "#1f7a4d").trim();
-    const grid = (css.getPropertyValue("--border") || "rgba(0,0,0,.08)").trim();
-    const tick = (css.getPropertyValue("--t3") || "#888").trim();
-    _profitChart = new Chart(canvas, {
-      type: "bar",
-      data: {
-        labels: trend.map(t => t.month.slice(2)),   // YY-MM
-        datasets: [{ label: "Profit", data: trend.map(t => t.profit),
-                     backgroundColor: green + "cc", borderRadius: 4 }],
-      },
-      options: {
-        responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => " " + fmtMoney(ctx.raw) } } },
-        scales: {
-          x: { grid: { display: false }, ticks: { color: tick, font: { size: 10 } } },
-          y: { grid: { color: grid }, ticks: { color: tick, font: { size: 10 }, callback: v => fmtMoney(v) } },
-        },
-      },
-    });
   }
 
   function _drawAgeChart(buckets) {
@@ -5233,8 +5197,7 @@ const App = (() => {
     openPasteEmailModal, _extractPastedEmail,
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,
     loadExpenses, openExpenseModal, _submitExpense, deleteExpense,
-    loadSummary, summaryPrevMonth, summaryNextMonth,
-    loadAnalytics,
+    loadReports, summaryPrevMonth, summaryNextMonth,
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
