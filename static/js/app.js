@@ -140,12 +140,15 @@ const App = (() => {
   function _adRate(pct) {
     return Math.min(1, Math.max(0, (parseFloat(pct) || 0) / 100));
   }
+  // "3% + GST" — the rate as set on the eBay campaign, plus how it's billed.
+  const adRateLabel = r => `${+(r * 100).toFixed(4)}% + GST`;
 
   // eBay AU fee structure, May 2026. Rates are GST-inclusive.
   const EBAY_FIXED_FEE = 0.30;    // per order, Pro Starter only
   const EBAY_BAND      = 4000;    // band boundary
   const EBAY_RATE_LOW  = 0.134;   // to $4,000
   const EBAY_RATE_HIGH = 0.025;   // above $4,000
+  const EBAY_AD_GST    = 0.10;    // added on top of the ad rate, unlike the FVF
 
   function calcEbayFees({ salePrice = 0, postage = 0, plan, belowStandard, intl, abnExempt,
                           fvfDiscount = 0, severeBelowStandard, adRate, promoted }) {
@@ -194,7 +197,12 @@ const App = (() => {
 
     // The ad fee is charged on the whole sale, independent of the final value
     // fee — an FVF promo doesn't discount it, and the free tier still pays it.
-    const adFee = promoted ? total * adRate : 0;
+    //
+    // GST is added ON TOP of the ad rate, unlike the FVF rates above which
+    // eBay already quotes GST-inclusive. Verified against a real invoice: a
+    // $129.99 sale at a 3% ad rate is billed $4.29 = 129.99 x 0.03 x 1.1, not
+    // $3.90. So the rate stored is the one set on the eBay campaign.
+    const adFee = promoted ? total * adRate * (1 + EBAY_AD_GST) : 0;
 
     const gst = 0;      // retained for callers/UI; rates above already include it
     const totalFees = fixedFee + fvf + penalty + intlFee + adFee;
@@ -1276,29 +1284,42 @@ const App = (() => {
   }
 
   function _saleTotalProfit() {
-    let totalProfit = 0, totalSale = 0, totalCost = 0;
+    let totalSale = 0, totalCost = 0;
     let anyPrice = false;
     const shipping = parseFloat(document.getElementById("s-shipping")?.value) || 0;
     const perRow   = _saleRowIds.length > 0 ? shipping / _saleRowIds.length : 0;
 
-    _saleRowIds.forEach(id => {
-      const opt   = document.getElementById(`smr-item-${id}`)?.options[document.getElementById(`smr-item-${id}`)?.selectedIndex];
+    // First pass reads the rows; the selling fee isn't known until the totals
+    // are, and the profit shown must be after fees — it used to be before them,
+    // so the headline figure disagreed with the breakdown right below it.
+    const rows = _saleRowIds.map(id => {
+      const sel   = document.getElementById(`smr-item-${id}`);
+      const opt   = sel?.options[sel.selectedIndex];
       const price = parseFloat(document.getElementById(`smr-price-${id}`)?.value) || 0;
       const qty   = parseInt(document.getElementById(`smr-qty-${id}`)?.value) || 1;
       // Use FIFO cost if available, fall back to avg cost from option data
       const rowCost = _saleRowFifoCost[id] !== undefined
         ? _saleRowFifoCost[id]
         : (parseFloat(opt?.dataset.cost) || 0) * qty;
-      const profit = price - rowCost - perRow;
-      const pEl   = document.getElementById(`smr-profit-${id}`);
+      totalSale += price;
+      totalCost += rowCost;
+      if (price) anyPrice = true;
+      return { id, price, rowCost };
+    });
+
+    const fees = _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice);
+    // Split evenly across rows, exactly as the save path does.
+    const perRowFee = _saleRowIds.length > 0 ? fees / _saleRowIds.length : 0;
+
+    let totalProfit = 0;
+    rows.forEach(({ id, price, rowCost }) => {
+      const profit = price - rowCost - perRow - perRowFee;
+      totalProfit += profit;
+      const pEl = document.getElementById(`smr-profit-${id}`);
       if (pEl && price) {
         pEl.textContent = `${profit>=0?"+":""}${fmtMoney(profit)}`;
         pEl.style.color = profit >= 0 ? "var(--green)" : "var(--red)";
       } else if (pEl) { pEl.textContent = ""; }
-      totalProfit += profit;
-      totalSale   += price;
-      totalCost   += rowCost;
-      if (price) anyPrice = true;
     });
 
     const el = document.getElementById("profit-preview");
@@ -1307,13 +1328,11 @@ const App = (() => {
       else {
         const pos = totalProfit >= 0;
         el.innerHTML = `<div class="profit-preview ${pos?"pos":"neg"}">
-          <span style="color:var(--t3);font-size:12px">${_saleRowIds.length > 1 ? "Total estimated profit" : "Estimated profit"}</span>
+          <span style="color:var(--t3);font-size:12px">${_saleRowIds.length > 1 ? "Total estimated profit" : "Estimated profit"}${fees > 0 ? " (after fees)" : ""}</span>
           <span style="font-size:16px;font-weight:700;color:${pos?"var(--green)":"var(--red)"}">${pos?"+":""}${fmtMoney(totalProfit)}</span>
         </div>`;
       }
     }
-
-    _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice);
   }
 
   function _onFeeDiscountChange(value) {
@@ -1332,12 +1351,14 @@ const App = (() => {
     _saleTotalProfit();
   }
 
+  // Returns the selling fee that will actually be saved, so the caller can
+  // show profit after it.
   function _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice) {
     const box = document.getElementById("ebay-fee-preview");
-    if (!box) return;
+    const feesEl = document.getElementById("s-fees");
+    if (!box) return parseFloat(feesEl?.value) || 0;
     const platform = (document.getElementById("s-platform")?.value || "").toLowerCase();
     const isEbay = platform.includes("ebay");
-    const feesEl = document.getElementById("s-fees");
     const hint = document.getElementById("s-fees-auto");
 
     box.style.display = isEbay && anyPrice ? "" : "none";
@@ -1346,7 +1367,8 @@ const App = (() => {
       // Facebook sale doesn't silently carry eBay commission.
       if (feesEl && !_saleFeesTouched) feesEl.value = "";
       if (hint && !_saleFeesTouched) hint.textContent = "";
-      return;
+      // A hand-typed fee on a non-eBay sale is still saved, so still counts.
+      return _saleFeesTouched ? (parseFloat(feesEl?.value) || 0) : 0;
     }
 
     const intl = !!document.getElementById("s-ebay-intl")?.checked;
@@ -1385,7 +1407,7 @@ const App = (() => {
       <label class="sale-intl-toggle" style="margin-top:4px">
         <input type="checkbox" id="s-ebay-promoted" ${promoted ? "checked" : ""}
                onchange="App._saleTotalProfit()" />
-        Promoted sale (+${(_ebaySelling.ad_rate * 100).toFixed(2).replace(/\.?0+$/, "")}% ad fee)
+        Promoted sale (${adRateLabel(_ebaySelling.ad_rate)} ad fee)
       </label>` : ""}
       <label class="sale-intl-toggle" style="margin-top:4px">
         Fee promo
@@ -1407,7 +1429,8 @@ const App = (() => {
         <div class="sfr sfr-profit"><span>Profit</span><span class="${pcls}">${profit>=0?"+":""}${fmtMoney(profit)}</span></div>
       </div>
       <p class="sale-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}${
-        promo ? ` · promo applies to the final value fee; GST recalculated` : ""}</p>`;
+        promo ? ` · promo applies to the final value fee, not the ad fee` : ""}</p>`;
+    return applied;
   }
 
   function _saleModeChange() {
@@ -3928,7 +3951,7 @@ const App = (() => {
         International sale (+3% fee)
       </label>
       <p class="research-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}${
-        fees.adFee > 0 ? ` · incl. ${(fees.adRate * 100).toFixed(2).replace(/\.?0+$/, "")}% ad fee` : ""}</p>`;
+        fees.adFee > 0 ? ` · incl. ${adRateLabel(fees.adRate)} ad fee` : ""}</p>`;
   }
 
   function _toggleResearchIntl(checked) {
@@ -4015,8 +4038,7 @@ const App = (() => {
     if (f.penalty > 0) rows += line("Below Standard Penalty (5.5%)", "-" + fmtMoney(f.penalty), "red");
     if (f.intlFee > 0) rows += line("International Fee (3%)", "-" + fmtMoney(f.intlFee), "red");
     if (f.adFee > 0)
-      rows += line(`Promoted Listings (${(f.adRate * 100).toFixed(2).replace(/\.?0+$/, "")}%)`,
-                   "-" + fmtMoney(f.adFee), "red");
+      rows += line(`Promoted Listings (${adRateLabel(f.adRate)})`, "-" + fmtMoney(f.adFee), "red");
     if (f.gst > 0)     rows += line("GST on Fees (10%)", "-" + fmtMoney(f.gst), "red");
     rows += `<div class="fc-divider"></div>`;
     rows += line("Total Fees", "-" + fmtMoney(f.totalFees), "red");
@@ -5096,6 +5118,10 @@ const App = (() => {
 
   // ── PWA: service worker + install prompt ───────────────────────
   let _pwaPrompt = null;
+  // null until the saved preference is known. The banner is never shown while
+  // it's null, so a dismissed banner can't flash on the way past.
+  let _installDismissed = null;
+
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     window.addEventListener("load", () => {
@@ -5104,28 +5130,57 @@ const App = (() => {
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
       _pwaPrompt = e;
-      if (sessionStorage.getItem("mm-install-dismissed")) return;
-      const el = document.getElementById("pwa-install");
-      if (el) el.hidden = false;
+      _maybeShowInstallBanner();
     });
     window.addEventListener("appinstalled", () => {
       _pwaPrompt = null;
-      const el = document.getElementById("pwa-install");
-      if (el) el.hidden = true;
+      _hideInstallBanner();
+      // Installed is dismissed forever — the browser can still fire
+      // beforeinstallprompt in the non-installed window.
+      _saveInstallDismissed();
     });
   }
-  async function installApp() {
+
+  function _maybeShowInstallBanner() {
+    if (!_pwaPrompt || _installDismissed !== false) return;
     const el = document.getElementById("pwa-install");
-    if (!_pwaPrompt) { if (el) el.hidden = true; return; }
+    if (el) el.hidden = false;
+  }
+
+  function _hideInstallBanner() {
+    const el = document.getElementById("pwa-install");
+    if (el) el.hidden = true;
+  }
+
+  // Called once the preferences are in; shows the banner only if the browser
+  // offered one AND it was never dismissed.
+  function applyInstallPref(dismissed) {
+    _installDismissed = !!dismissed;
+    if (_installDismissed) _hideInstallBanner();
+    else _maybeShowInstallBanner();
+  }
+
+  function _saveInstallDismissed() {
+    _installDismissed = true;
+    // sessionStorage only lasted the window, and localStorage wouldn't help
+    // either: the desktop app binds a new random port each launch and storage
+    // is keyed by origin (port included). config.json is the durable copy.
+    try { localStorage.setItem("mm-install-dismissed", "1"); } catch (e) {}
+    api.put("/api/config", { preferences: { install_prompt_dismissed: true } })
+       .catch(e => toast("Couldn't save that: " + e.message, "error"));
+  }
+
+  async function installApp() {
+    if (!_pwaPrompt) { _hideInstallBanner(); return; }
     _pwaPrompt.prompt();
     try { await _pwaPrompt.userChoice; } catch (e) {}
     _pwaPrompt = null;
-    if (el) el.hidden = true;
+    _hideInstallBanner();
   }
+
   function dismissInstall() {
-    try { sessionStorage.setItem("mm-install-dismissed", "1"); } catch (e) {}
-    const el = document.getElementById("pwa-install");
-    if (el) el.hidden = true;
+    _hideInstallBanner();
+    _saveInstallDismissed();
   }
 
   async function init() {
@@ -5135,6 +5190,7 @@ const App = (() => {
     // NB: must NOT be setTheme() here — that would write this origin's default
     // straight back over the saved choice on every launch.
     await loadMoneyPrefs();         // currency/locale ready before first money render
+    applyInstallPref(_prefs.install_prompt_dismissed);
     loadDashboard();                // Dashboard is the landing tab (added in Task 5/6)
     pollEmailStatus();
     loadEbaySelling();              // so fee calcs work before visiting Settings

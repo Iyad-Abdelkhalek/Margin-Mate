@@ -74,3 +74,37 @@ def test_zero_fee_platforms_are_unaffected(db):
     db.record_sale({"inventory_id": inv, "quantity_sold": 1, "sale_price": 200.0,
                     "sale_date": "2026-07-21", "platform": "Facebook Marketplace"})
     assert round(db.get_stats()["profit"], 2) == 100.00
+
+
+import pathlib as _pathlib
+JS = (_pathlib.Path(__file__).resolve().parent.parent / "static" / "js" / "app.js"
+      ).read_text(encoding="utf-8")
+
+
+# ── The headline profit must be after fees ──────────────────────────────────
+# It used to be sale - cost - shipping only, so a $129.99 eBay sale showed
+# "+$54.23" in the big green box while the breakdown directly below it said
+# "+$32.61". Two profit figures on one screen, and the prominent one was wrong.
+
+def test_profit_preview_subtracts_the_selling_fee():
+    assert "const fees = _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice);" in JS
+    assert "const perRowFee = _saleRowIds.length > 0 ? fees / _saleRowIds.length : 0;" in JS
+    assert "const profit = price - rowCost - perRow - perRowFee;" in JS
+
+
+def test_the_fee_render_runs_before_the_profit_is_shown():
+    """The fee isn't known until the totals are, so the order matters."""
+    body = JS[JS.index("function _saleTotalProfit"):JS.index("function _saleModeChange")]
+    assert body.index("_renderSaleEbayFees(") < body.index("const profit = price")
+    assert body.index("const profit = price") < body.index("profit-preview")
+
+
+def test_the_fee_render_reports_what_will_be_saved():
+    body = JS[JS.index("function _renderSaleEbayFees"):JS.index("function _saleModeChange")]
+    assert "return applied;" in body
+    # a hand-typed fee on a non-eBay sale is still saved, so it still counts
+    assert 'return _saleFeesTouched ? (parseFloat(feesEl?.value) || 0) : 0;' in body
+
+
+def test_the_label_says_after_fees_only_when_there_are_fees():
+    assert '${fees > 0 ? " (after fees)" : ""}' in JS

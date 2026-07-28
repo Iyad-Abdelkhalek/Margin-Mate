@@ -100,9 +100,17 @@ def test_ad_rate_is_stored_as_a_percent_and_used_as_a_fraction():
     assert "ad_rate:        _adRate(e.ad_rate_pct)," in JS
 
 
-def test_ad_fee_is_charged_on_the_whole_sale():
+def test_ad_fee_is_charged_on_the_whole_sale_plus_gst():
+    """Validated against a real eBay invoice: a $129.99 sale on a 3% ad rate is
+    billed $4.29, not $3.90 — GST is added ON TOP of the ad rate, unlike the
+    final value fee rates, which eBay already quotes GST-inclusive."""
     body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
-    assert "const adFee = promoted ? total * adRate : 0;" in body
+    assert "const adFee = promoted ? total * adRate * (1 + EBAY_AD_GST) : 0;" in body
+    assert "const EBAY_AD_GST    = 0.10;" in JS
+    assert round(129.99 * 0.03 * 1.10, 2) == 4.29
+    # and the whole invoice reconciles: $0.30 + 13.4% + the ad fee
+    assert round(0.30 + 129.99 * 0.134, 2) == 17.72        # eBay "Transaction fees"
+    assert round(0.30 + 129.99 * 0.134 + 129.99 * 0.033, 2) == 22.01
 
 
 def test_ad_fee_is_in_the_total_and_survives_an_fvf_promo():

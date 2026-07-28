@@ -69,3 +69,56 @@ def test_app_registers_service_worker():
     appjs = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
     assert 'serviceWorker.register("/sw.js"' in appjs
     assert "beforeinstallprompt" in appjs
+
+
+# ── Install banner: dismissing it must stick across restarts ─────────────────
+# It used to be sessionStorage, so it came back every launch. localStorage is
+# no better here: the desktop app binds a new random port each launch and
+# storage is keyed by origin (port included).
+
+APPJS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
+
+
+def test_dismissal_is_saved_server_side_not_just_in_the_browser():
+    assert "sessionStorage" not in APPJS.split("function dismissInstall")[-1]
+    assert ('api.put("/api/config", { preferences: { install_prompt_dismissed: true } })'
+            in APPJS)
+
+
+def test_the_banner_is_never_shown_before_the_preference_is_known():
+    """Otherwise a dismissed banner flashes on every launch while the config
+    request is in flight."""
+    assert "let _installDismissed = null;" in APPJS
+    assert "if (!_pwaPrompt || _installDismissed !== false) return;" in APPJS
+
+
+def test_the_saved_preference_is_applied_at_boot():
+    assert "applyInstallPref(_prefs.install_prompt_dismissed);" in APPJS
+
+
+def test_installing_the_app_also_stops_the_banner_permanently():
+    installed = APPJS.split('addEventListener("appinstalled"')[-1][:300]
+    assert "_saveInstallDismissed();" in installed
+
+
+def test_config_round_trips_the_dismissal(client, tmp_path, monkeypatch):
+    import json as _json
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(_json.dumps({"preferences": {}}), encoding="utf-8")
+    monkeypatch.setattr(app_module, "CONFIG_PATH", str(cfg_path))
+
+    r = client.put("/api/config", json={"preferences": {"install_prompt_dismissed": True}})
+    assert r.status_code == 200
+    assert client.get("/api/config").get_json()["preferences"]["install_prompt_dismissed"] is True
+
+
+def test_the_dismissal_can_be_undone(client, tmp_path, monkeypatch):
+    """False has to be storable too, or there'd be no way back to the banner."""
+    import json as _json
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(_json.dumps({"preferences": {"install_prompt_dismissed": True}}),
+                        encoding="utf-8")
+    monkeypatch.setattr(app_module, "CONFIG_PATH", str(cfg_path))
+
+    client.put("/api/config", json={"preferences": {"install_prompt_dismissed": False}})
+    assert client.get("/api/config").get_json()["preferences"]["install_prompt_dismissed"] is False

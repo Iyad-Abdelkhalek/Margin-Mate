@@ -1188,6 +1188,10 @@ def api_update_config():
         # (port included), so a browser-only preference is lost every restart.
         if incoming.get("theme") in _VALID_THEMES:
             prefs["theme"] = incoming["theme"]
+        # Same reason: the install banner was dismissed per-session, so it came
+        # back on every launch.
+        if "install_prompt_dismissed" in incoming:
+            prefs["install_prompt_dismissed"] = bool(incoming["install_prompt_dismissed"])
         # Card/PayPal international margin on top of the mid-market FX rate.
         if "presale_window_business_days" in incoming:
             try:
