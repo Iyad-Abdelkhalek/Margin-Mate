@@ -24,6 +24,9 @@ messages are written by hand and that's where the money errors are.
 The fee is charged per successful checkout, so the checkout count is the number
 of links; a note like "(2 per order)" describes units inside each order and
 deliberately does not change the count.
+
+Links are parsed only to cross-check that count — they are not stored, since a
+checkout URL is dead once the drop is over.
 """
 import re
 
@@ -40,6 +43,10 @@ _FEE_RE = re.compile(
     re.IGNORECASE)
 _GRAND_TOTAL_RE = re.compile(r"^\s*(?:total\s*)?=\s*\$?\s*([\d,]+(?:\.\d+)?)\s*$", re.IGNORECASE)
 _TOTAL_LINE_RE = re.compile(r"^\s*total\b", re.IGNORECASE)
+# A line that is nothing but a price ("$25", "$25 each") — a stray figure, not
+# a product name.
+_BARE_PRICE_RE = re.compile(r"^\s*\$?\s*[\d,]+(?:\.\d+)?\s*(?:ea|each|pp)?\s*$",
+                            re.IGNORECASE)
 
 # Money comparisons are cent-level; a report rounds, so don't demand exactness.
 _TOLERANCE = 0.02
@@ -133,8 +140,14 @@ def parse_bot_message(text: str) -> dict:
             continue
 
         # An unrecognised line mid-report: keep it as a product name so the
-        # following links/fee still attach to something nameable.
+        # following links/fee still attach to something nameable — unless it's
+        # only a price, which is a stray "$25" rather than a product and would
+        # otherwise be saved as the drop name.
         if pending is None:
+            if _BARE_PRICE_RE.match(line):
+                warnings.append(
+                    f"Ignored a stray price line ('{line}') — it isn't a product name")
+                continue
             pending = line
 
     if pending:

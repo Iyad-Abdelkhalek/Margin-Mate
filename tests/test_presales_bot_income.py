@@ -301,9 +301,23 @@ def test_import_creates_one_entry_per_job_and_keeps_the_links(db):
     assert len(rows) == 2
     assert sum(r["fee"] for r in rows) == 266.0
     assert sum(r["checkouts"] for r in rows) == 10
-    # the checkout links are the proof behind the invoice, so they're kept
-    big = next(r for r in rows if r["fee"] == 216.0)
-    assert len([u for u in (big["notes"] or "").splitlines() if u]) == 8
+    # links are used to verify the count at parse time but never stored — a
+    # checkout URL is dead once the drop is over
+    assert all(not (r["notes"] or "").startswith("http") for r in rows)
+
+
+def test_importing_a_subset_only_creates_those_entries(db):
+    """Sections can be removed in the preview before importing."""
+    import bot_message
+    import app as flask_app
+
+    parsed = bot_message.parse_bot_message(REPORT)
+    keep = [parsed["jobs"][1]]                      # drop the first section
+    res = flask_app.app.test_client().post("/api/bot-income/import", json={
+        "client": parsed["client"], "jobs": keep, "status": "unpaid"})
+    assert res.get_json()["created"] == 1
+    rows = db.get_bot_income()
+    assert len(rows) == 1 and rows[0]["fee"] == 50.0
 
 
 def test_import_rejects_a_report_with_no_client(db):
@@ -311,3 +325,25 @@ def test_import_rejects_a_report_with_no_client(db):
     r = flask_app.app.test_client().post("/api/bot-income/import",
                                          json={"jobs": [{"fee": 10}]})
     assert r.status_code == 400
+
+
+def test_a_stray_price_line_is_not_used_as_a_product_name():
+    """A real report produced an entry named "$25": a bare price line was being
+    treated as the product. It's flagged and ignored instead."""
+    import bot_message
+    r = bot_message.parse_bot_message(
+        "Client\n$25\n  https://a/thank_you\n  https://b/thank_you\n$55 x 2 = $110\n")
+    assert r["jobs"][0]["drop_name"] != "$25"
+    assert any("stray price" in w for w in r["warnings"])
+
+
+def test_links_are_parsed_for_the_count_but_not_returned_for_storage(db):
+    """The count check still needs the links; the entries just don't keep them."""
+    import bot_message
+    import app as flask_app
+    parsed = bot_message.parse_bot_message(REPORT)
+    assert len(parsed["jobs"][0]["urls"]) == 8          # still used to verify
+
+    flask_app.app.test_client().post("/api/bot-income/import", json={
+        "client": parsed["client"], "jobs": parsed["jobs"], "status": "unpaid"})
+    assert all(not (r["notes"] or "") for r in db.get_bot_income())

@@ -450,8 +450,10 @@ def api_import_bot_message():
                 "checkouts": job.get("checkouts"),
                 "income_date": data.get("income_date"),
                 "status": data.get("status") or "unpaid",
-                # Keep the links: they're the proof behind the invoice.
-                "notes": "\n".join(job.get("urls") or []) or job.get("notes"),
+                # Checkout links are used to verify the count at parse time but
+                # deliberately not stored — they're dead URLs once the drop is
+                # over and only bloat the notes field.
+                "notes": job.get("notes") or None,
             }))
         except ValueError as e:
             errors.append(f"{job.get('drop_name', '?')}: {e}")

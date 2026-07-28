@@ -2551,43 +2551,69 @@ const App = (() => {
 
   async function previewBotPaste() {
     const text = document.getElementById("bot-paste").value;
-    const box = document.getElementById("bot-paste-preview");
     const btn = document.getElementById("bot-paste-import");
     try {
-      const r = await api.post("/api/bot-income/parse", { text });
-      _botParsed = r;
-      const rows = (r.jobs || []).map(j => `
-        <div class="fetch-row" style="cursor:default">
-          <div class="fetch-row-info">
-            <div class="fetch-row-title">${esc(j.drop_name)}</div>
-            <div class="fetch-row-meta">
-              ${j.checkouts} checkout${j.checkouts === 1 ? "" : "s"} @ ${fmtMoney(j.rate)}
-              ${j.multiplier !== 1 ? " × " + j.multiplier + (j.multiplier_label ? " (" + esc(j.multiplier_label) + ")" : "") : ""}
-              · ${j.urls.length} link${j.urls.length === 1 ? "" : "s"}
-            </div>
-          </div>
-          <div class="fetch-row-amt green">${fmtMoney(j.fee)}</div>
-        </div>`).join("");
-
-      // Warnings are shown but never block: the message is the source of truth,
-      // the user just needs to see where it disagrees with itself.
-      const warn = (r.warnings || []).length
-        ? `<div class="banner" style="margin:10px 0">${r.warnings.map(esc).join("<br>")}</div>` : "";
-
-      const mismatch = r.stated_total != null && Math.abs(r.stated_total - r.total) > 0.02;
-      box.innerHTML = `${warn}
-        <div class="card fetch-list">${rows || '<div class="empty" style="padding:14px">Nothing recognised.</div>'}</div>
-        <p style="margin:10px 0 0;font-size:13px">
-          <strong>${esc(r.client || "No client")}</strong> ·
-          ${r.checkouts} checkout${r.checkouts === 1 ? "" : "s"} ·
-          <strong>${fmtMoney(r.total)}</strong>
-          ${mismatch ? ` <span class="red">(message says ${fmtMoney(r.stated_total)})</span>` : ""}
-        </p>`;
-      btn.disabled = !(r.client && (r.jobs || []).length);
+      _botParsed = await api.post("/api/bot-income/parse", { text });
+      _renderBotPastePreview();
     } catch (e) {
-      box.innerHTML = `<div class="banner">${esc(e.message)}</div>`;
+      document.getElementById("bot-paste-preview").innerHTML =
+        `<div class="banner">${esc(e.message)}</div>`;
       btn.disabled = true;
     }
+  }
+
+  function _renderBotPastePreview() {
+    const box = document.getElementById("bot-paste-preview");
+    const btn = document.getElementById("bot-paste-import");
+    const r = _botParsed;
+    if (!box || !r) return;
+
+    const jobs = r.jobs || [];
+    const rows = jobs.map((j, i) => `
+      <div class="fetch-row" style="cursor:default">
+        <div class="fetch-row-info">
+          <div class="fetch-row-title">${esc(j.drop_name)}</div>
+          <div class="fetch-row-meta">
+            ${j.checkouts} checkout${j.checkouts === 1 ? "" : "s"} @ ${fmtMoney(j.rate)}
+            ${j.multiplier !== 1 ? " × " + j.multiplier + (j.multiplier_label ? " (" + esc(j.multiplier_label) + ")" : "") : ""}
+          </div>
+        </div>
+        <div class="fetch-row-amt green">${fmtMoney(j.fee)}</div>
+        <button class="btn-icon" title="Remove this section"
+                onclick="App.removeBotPasteJob(${i})">✕</button>
+      </div>`).join("");
+
+    // Warnings are shown but never block: the message is the user's source of
+    // truth, they just need to see where it disagrees with itself.
+    const warn = (r.warnings || []).length
+      ? `<div class="banner" style="margin:10px 0">${r.warnings.map(esc).join("<br>")}</div>` : "";
+
+    const total = jobs.reduce((n, j) => n + (j.fee || 0), 0);
+    const checkouts = jobs.reduce((n, j) => n + (j.checkouts || 0), 0);
+    // Once a section is removed the message total no longer applies, so only
+    // compare against it while the parse is untouched.
+    const mismatch = !r._edited && r.stated_total != null
+                     && Math.abs(r.stated_total - total) > 0.02;
+
+    box.innerHTML = `${warn}
+      <div class="card fetch-list">${rows ||
+        '<div class="empty" style="padding:14px">Nothing left to import.</div>'}</div>
+      <p style="margin:10px 0 0;font-size:13px">
+        <strong>${esc(r.client || "No client")}</strong> ·
+        ${checkouts} checkout${checkouts === 1 ? "" : "s"} ·
+        <strong>${fmtMoney(total)}</strong>
+        ${mismatch ? ` <span class="red">(message says ${fmtMoney(r.stated_total)})</span>` : ""}
+        ${r._edited ? ` <span class="muted">· ${r.jobs.length} of ${r._originalCount} sections kept</span>` : ""}
+      </p>`;
+    btn.disabled = !(r.client && jobs.length);
+  }
+
+  function removeBotPasteJob(index) {
+    if (!_botParsed) return;
+    if (_botParsed._originalCount == null) _botParsed._originalCount = _botParsed.jobs.length;
+    _botParsed.jobs.splice(index, 1);
+    _botParsed._edited = true;
+    _renderBotPastePreview();
   }
 
   async function importBotPaste() {
@@ -4961,7 +4987,7 @@ const App = (() => {
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
     loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
     loadBotIncome, openBotIncomeModal, toggleBotPaid, deleteBotIncome,
-    openBotPasteModal, previewBotPaste, importBotPaste,
+    openBotPasteModal, previewBotPaste, importBotPaste, removeBotPasteJob,
     runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
