@@ -271,6 +271,8 @@ const App = (() => {
     if (name === "listings")  { loadListings(); }
     if (name === "tracking")  { loadTracking(); }
     if (name === "fetcher")   { _initFetcher(); }
+    if (name === "presales")  { loadPresales(); }
+    if (name === "botincome") { loadBotIncome(); }
     if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); refreshDiscordStatus(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
@@ -2142,6 +2144,392 @@ const App = (() => {
       toast("Deleted", "info");
       loadPreorders();
     } catch(e) { toast(e.message, "error"); }
+  }
+
+  // ── Presales ────────────────────────────────────────────────────
+  let _presaleCandidates = [];
+  let _presales = [];
+
+  async function loadPresales() {
+    try {
+      const [cand, list] = await Promise.all([
+        api.get("/api/presales/candidates"),
+        api.get("/api/presales"),
+      ]);
+      _presaleCandidates = cand.items || [];
+      _presales = list || [];
+      const sub = document.getElementById("presale-sub");
+      if (sub) sub.textContent =
+        `Stock releasing within ${cand.window_business_days} business days — presell it before it lands.`;
+      _renderPresaleStats();
+      _renderPresaleCandidates();
+      _renderPresaleList();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function _renderPresaleStats() {
+    const el = document.getElementById("presale-stats");
+    if (!el) return;
+    const open = _presales.filter(p => p.status === "presold");
+    const owed = open.reduce((n, p) => n + (p.owed || 0), 0);
+    const profit = open.reduce((n, p) => n + (p.profit || 0), 0);
+    const overdue = _presaleCandidates.filter(c => c.overdue).length;
+    el.innerHTML = `
+      <div class="stat-card"><div class="stat-label">Releasing soon</div>
+        <div class="stat-value">${_presaleCandidates.length}</div>
+        <div class="stat-sub ${overdue ? "red" : ""}">${overdue ? overdue + " overdue" : "in window"}</div></div>
+      <div class="stat-card"><div class="stat-label">Presold (open)</div>
+        <div class="stat-value">${open.length}</div><div class="stat-sub">awaiting stock</div></div>
+      <div class="stat-card"><div class="stat-label">Owed by customers</div>
+        <div class="stat-value">${fmtMoney(owed)}</div><div class="stat-sub">balance to collect</div></div>
+      <div class="stat-card"><div class="stat-label">Projected profit</div>
+        <div class="stat-value green">${fmtMoney(profit)}</div><div class="stat-sub">on open presales</div></div>`;
+  }
+
+  function _renderPresaleCandidates() {
+    const el = document.getElementById("presale-candidates");
+    if (!el) return;
+    if (!_presaleCandidates.length) {
+      el.innerHTML = emptyState("📅", "Nothing releasing soon",
+        "Set a release date on an inventory item and it appears here once it enters the window.");
+      return;
+    }
+    el.innerHTML = `<div class="ic-grid">${_presaleCandidates.map((c, i) => {
+      const days = c.business_days_to_release;
+      const urgent = c.overdue || days <= 10 ? "red" : "";
+      return `<div class="ic" style="animation-delay:${i * 0.04}s">
+        <div class="ic-head">
+          <div class="ic-head-left">
+            ${c.retailer ? `<span class="ic-badge ic-badge-src">${esc(c.retailer)}</span>` : ""}
+          </div>
+          ${c.presold ? `<span class="badge badge-delivered">Presold</span>` : ""}
+        </div>
+        <p class="ic-title">${esc(c.product_name)}</p>
+        <p class="ic-sub-meta">
+          Releases ${fmtDate(c.release_date)} ·
+          <span class="${urgent}">${c.overdue
+            ? Math.abs(days) + " business days overdue"
+            : days + " business day" + (days === 1 ? "" : "s") + " away"}</span>
+          · ${c.quantity} in stock
+        </p>
+        <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
+          <div class="ic-stat">
+            <span class="ic-stat-label">Cost each</span>
+            <span class="ic-stat-value">${fmtMoney(c.cost_price)}</span>
+          </div>
+          <div class="ic-actions">
+            <button class="btn btn-primary btn-sm" onclick="App.openPresellModal(${c.id})">Mark Presold</button>
+          </div>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  }
+
+  function _renderPresaleList() {
+    const el = document.getElementById("presale-list");
+    if (!el) return;
+    const open = _presales.filter(p => p.status === "presold");
+    if (!open.length) {
+      el.innerHTML = `<div class="empty-state" style="padding:28px"><p>No open presales yet.</p></div>`;
+      return;
+    }
+    el.innerHTML = `<div class="card fetch-list">${open.map(p => `
+      <div class="fetch-row" style="cursor:default">
+        <div class="fetch-row-info">
+          <div class="fetch-row-title">${esc(p.customer)}${p.product_name ? " — " + esc(p.product_name) : ""}</div>
+          <div class="fetch-row-meta">
+            ${p.quantity} × ${fmtMoney(p.sale_price)}
+            ${p.release_date ? " · releases " + fmtDate(p.release_date) : ""}
+            ${p.expected_dispatch ? " · dispatch " + fmtDate(p.expected_dispatch) : ""}
+            · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(p.deposit_amount)}
+            ${p.owed > 0 ? ` · <span class="red">${fmtMoney(p.owed)} owed</span>` : ""}
+          </div>
+        </div>
+        <div class="fetch-row-amt green">+${fmtMoney(p.profit)}</div>
+        <div class="ic-actions">
+          <button class="btn btn-ghost btn-sm" onclick="App.setPresaleStatus(${p.id},'received')">Received</button>
+          <button class="btn btn-success btn-sm" onclick="App.setPresaleStatus(${p.id},'shipped')">Shipped</button>
+          <button class="btn-icon" title="Delete" onclick="App.deletePresale(${p.id})">🗑</button>
+        </div>
+      </div>`).join("")}</div>`;
+  }
+
+  function openPresellModal(inventoryId) {
+    const item = _presaleCandidates.find(c => c.id === inventoryId) || {};
+    showModal(`Mark presold — ${item.product_name || ""}`, `<form id="presell-form">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Customer *</label>
+          <input id="ps-customer" class="input input-full" required placeholder="Name or @handle" />
+        </div>
+        <div class="form-group">
+          <label class="label">Quantity</label>
+          <input id="ps-qty" class="input input-full" type="number" min="1" value="1" oninput="App._presellCalc()" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Item</label>
+        <input id="ps-item" class="input input-full" value="${esc(item.product_name)}" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Release date</label>
+          <input id="ps-release" class="input input-full" type="date" value="${esc(item.release_date || "")}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Expected dispatch</label>
+          <input id="ps-dispatch" class="input input-full" type="date" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Retailer</label>
+          <input id="ps-retailer" class="input input-full" value="${esc(item.retailer || "")}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Payment</label>
+          <select id="ps-payment" class="select input-full" onchange="App._presellCalc()">
+            <option value="deposit">Deposit taken</option>
+            <option value="full">Paid in full</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Cost price (each)</label>
+          <input id="ps-cost" class="input input-full" type="number" step="0.01" value="${item.cost_price ?? ""}" oninput="App._presellCalc()" />
+        </div>
+        <div class="form-group">
+          <label class="label">Sale price (each) *</label>
+          <input id="ps-sale" class="input input-full" type="number" step="0.01" required placeholder="0.00" oninput="App._presellCalc()" />
+        </div>
+      </div>
+      <div class="form-group" id="ps-deposit-wrap">
+        <label class="label">Deposit taken</label>
+        <input id="ps-deposit" class="input input-full" type="number" step="0.01" placeholder="0.00" oninput="App._presellCalc()" />
+      </div>
+      <div id="ps-preview" class="muted" style="font-size:12px;margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="ps-notes" class="input input-full" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Mark Presold</button>
+      </div>
+    </form>`);
+    _presellCalc();
+
+    document.getElementById("presell-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        await api.post("/api/presales", {
+          inventory_id: inventoryId,
+          customer: document.getElementById("ps-customer").value.trim(),
+          product_name: document.getElementById("ps-item").value.trim(),
+          quantity: parseInt(document.getElementById("ps-qty").value) || 1,
+          release_date: document.getElementById("ps-release").value || null,
+          expected_dispatch: document.getElementById("ps-dispatch").value || null,
+          retailer: document.getElementById("ps-retailer").value.trim() || null,
+          payment_type: document.getElementById("ps-payment").value,
+          deposit_amount: parseFloat(document.getElementById("ps-deposit").value) || 0,
+          cost_price: parseFloat(document.getElementById("ps-cost").value) || 0,
+          sale_price: parseFloat(document.getElementById("ps-sale").value) || 0,
+          notes: document.getElementById("ps-notes").value.trim() || null,
+        });
+        _hideModal();
+        toast("Marked presold — the linked order is now 'presold' too", "success");
+        loadPresales();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  function _presellCalc() {
+    const qty  = parseInt(document.getElementById("ps-qty")?.value) || 1;
+    const sale = parseFloat(document.getElementById("ps-sale")?.value) || 0;
+    const cost = parseFloat(document.getElementById("ps-cost")?.value) || 0;
+    const full = document.getElementById("ps-payment")?.value === "full";
+    const wrap = document.getElementById("ps-deposit-wrap");
+    const dep  = document.getElementById("ps-deposit");
+    // "Paid in full" means the deposit IS the whole amount — leaving the box
+    // editable there just invites an inconsistent pair of numbers.
+    if (wrap) wrap.style.display = full ? "none" : "";
+    if (full && dep) dep.value = (sale * qty).toFixed(2);
+
+    const el = document.getElementById("ps-preview");
+    if (!el) return;
+    const totalSale = sale * qty, totalCost = cost * qty;
+    const paid = full ? totalSale : (parseFloat(dep?.value) || 0);
+    el.textContent = `${qty} × ${fmtMoney(sale)} = ${fmtMoney(totalSale)} · profit ${fmtMoney(totalSale - totalCost)} · ${fmtMoney(Math.max(totalSale - paid, 0))} still owed`;
+  }
+
+  async function setPresaleStatus(id, status) {
+    try {
+      await api.post(`/api/presales/${id}/status`, { status });
+      toast(`Marked ${status} — cleared from Releasing soon`, "success");
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function deletePresale(id) {
+    if (!confirm("Delete this presale? The stock returns to Releasing soon.")) return;
+    try {
+      await api.del(`/api/presales/${id}`);
+      toast("Presale deleted", "info");
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Bot income ──────────────────────────────────────────────────
+  let _botIncome = [];
+
+  async function loadBotIncome() {
+    const status = document.getElementById("bot-filter")?.value || "";
+    try {
+      const [rows, stats] = await Promise.all([
+        api.get("/api/bot-income" + (status ? "?status=" + status : "")),
+        api.get("/api/bot-income/stats"),
+      ]);
+      _botIncome = rows || [];
+      _renderBotStats(stats);
+      _renderBotList();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function _renderBotStats(s) {
+    const el = document.getElementById("bot-stats");
+    if (!el) return;
+    el.innerHTML = `
+      <div class="stat-card"><div class="stat-label">Received</div>
+        <div class="stat-value green">${fmtMoney(s.paid)}</div>
+        <div class="stat-sub">${s.jobs} job${s.jobs === 1 ? "" : "s"}</div></div>
+      <div class="stat-card"><div class="stat-label">Outstanding</div>
+        <div class="stat-value ${s.unpaid > 0 ? "red" : ""}">${fmtMoney(s.unpaid)}</div>
+        <div class="stat-sub">${s.unpaid > 0 ? "not yet paid" : "all collected"}</div></div>
+      <div class="stat-card"><div class="stat-label">Checkouts</div>
+        <div class="stat-value">${s.checkouts}</div>
+        <div class="stat-sub">${s.clients} client${s.clients === 1 ? "" : "s"}</div></div>
+      <div class="stat-card"><div class="stat-label">Avg per checkout</div>
+        <div class="stat-value">${fmtMoney(s.avg_per_checkout)}</div>
+        <div class="stat-sub">your effective rate</div></div>`;
+  }
+
+  function _renderBotList() {
+    const el = document.getElementById("bot-list");
+    if (!el) return;
+    if (!_botIncome.length) {
+      el.innerHTML = emptyState("🤖", "No checkouts logged",
+        "Log a cook and the fee lands here — kept separate from resale profit so each stream stays visible.",
+        { label: "+ Log Checkout", onclick: "App.openBotIncomeModal()" });
+      return;
+    }
+    el.innerHTML = `<div class="card fetch-list">${_botIncome.map(b => `
+      <div class="fetch-row" style="cursor:default">
+        <div class="fetch-row-info">
+          <div class="fetch-row-title">${esc(b.client)}${b.drop_name ? " — " + esc(b.drop_name) : ""}</div>
+          <div class="fetch-row-meta">
+            ${b.income_date ? fmtDate(b.income_date) : ""}
+            · ${b.checkouts} checkout${b.checkouts === 1 ? "" : "s"}
+            ${b.notes ? " · " + esc(b.notes) : ""}
+          </div>
+        </div>
+        <div class="fetch-row-amt ${b.status === "paid" ? "green" : "red"}">${fmtMoney(b.fee)}</div>
+        <div class="ic-actions">
+          <button class="btn btn-ghost btn-sm" onclick="App.toggleBotPaid(${b.id}, '${b.status}')">
+            ${b.status === "paid" ? "Mark unpaid" : "Mark paid"}
+          </button>
+          <button class="btn-icon" title="Edit"   onclick="App.openBotIncomeModal(${b.id})">✏</button>
+          <button class="btn-icon" title="Delete" onclick="App.deleteBotIncome(${b.id})">🗑</button>
+        </div>
+      </div>`).join("")}</div>`;
+  }
+
+  function openBotIncomeModal(id = null) {
+    const isEdit = id !== null;
+    const b = isEdit ? (_botIncome.find(x => x.id === id) || {}) : {};
+    const today = new Date().toISOString().slice(0, 10);
+    showModal(isEdit ? "Edit checkout" : "Log a checkout", `<form id="bot-form">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Client *</label>
+          <input id="bi-client" class="input input-full" required placeholder="@handle" value="${esc(b.client)}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Drop / release</label>
+          <input id="bi-drop" class="input input-full" placeholder="e.g. Jordan 4 Bred" value="${esc(b.drop_name)}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Fee charged (AUD) *</label>
+          <input id="bi-fee" class="input input-full" type="number" step="0.01" min="0" required value="${b.fee ?? ""}" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="label">Checkouts</label>
+          <input id="bi-checkouts" class="input input-full" type="number" min="0" value="${b.checkouts ?? 1}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Date</label>
+          <input id="bi-date" class="input input-full" type="date" value="${esc(b.income_date || today)}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Status</label>
+          <select id="bi-status" class="select input-full">
+            <option value="unpaid" ${b.status === "paid" ? "" : "selected"}>Unpaid</option>
+            <option value="paid" ${b.status === "paid" ? "selected" : ""}>Paid</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="bi-notes" class="input input-full" value="${esc(b.notes)}" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Log Checkout"}</button>
+      </div>
+    </form>`);
+
+    document.getElementById("bot-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const body = {
+        client: document.getElementById("bi-client").value.trim(),
+        drop_name: document.getElementById("bi-drop").value.trim() || null,
+        fee: parseFloat(document.getElementById("bi-fee").value) || 0,
+        checkouts: parseInt(document.getElementById("bi-checkouts").value) || 1,
+        income_date: document.getElementById("bi-date").value || null,
+        status: document.getElementById("bi-status").value,
+        notes: document.getElementById("bi-notes").value.trim() || null,
+      };
+      try {
+        if (isEdit) await api.put("/api/bot-income/" + id, body);
+        else await api.post("/api/bot-income", body);
+        _hideModal();
+        toast(isEdit ? "Updated" : "Checkout logged", "success");
+        loadBotIncome();
+        loadStats();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  async function toggleBotPaid(id, current) {
+    try {
+      await api.put("/api/bot-income/" + id, { status: current === "paid" ? "unpaid" : "paid" });
+      loadBotIncome();
+      loadStats();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function deleteBotIncome(id) {
+    if (!confirm("Delete this entry?")) return;
+    try {
+      await api.del("/api/bot-income/" + id);
+      toast("Deleted", "info");
+      loadBotIncome();
+      loadStats();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   // ── Fetcher (review order emails before importing) ──────────────
@@ -4474,6 +4862,8 @@ const App = (() => {
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
+    loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
+    loadBotIncome, openBotIncomeModal, toggleBotPaid, deleteBotIncome,
     runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,

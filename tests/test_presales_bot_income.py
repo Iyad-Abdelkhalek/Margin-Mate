@@ -180,3 +180,29 @@ def test_bot_income_update_and_delete(db):
     assert db.get_bot_income()[0]["status"] == "paid"
     assert db.delete_bot_income(bid) is True
     assert db.get_bot_income() == []
+
+
+# ── UI wiring ────────────────────────────────────────────────────────────────
+
+def test_presales_and_bot_income_tabs_are_wired():
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent
+    html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+    js = (root / "static" / "js" / "app.js").read_text(encoding="utf-8")
+
+    for tab in ("presales", "botincome"):
+        assert f'data-tab="{tab}"' in html, tab      # nav entry
+        assert f'id="tab-{tab}"' in html, tab        # pane
+        assert f'if (name === "{tab}")' in js, tab   # loads on tab switch
+
+    # the containers each renderer writes into
+    for el in ("presale-stats", "presale-candidates", "presale-list",
+               "bot-stats", "bot-list"):
+        assert f'id="{el}"' in html, el
+
+    # handlers referenced by onclick must be exported or the buttons are dead
+    for fn in ("loadPresales", "openPresellModal", "_presellCalc", "setPresaleStatus",
+               "deletePresale", "loadBotIncome", "openBotIncomeModal",
+               "toggleBotPaid", "deleteBotIncome"):
+        assert f"function {fn}" in js, f"{fn} missing"
+        assert f"{fn}," in js, f"{fn} not exported"
