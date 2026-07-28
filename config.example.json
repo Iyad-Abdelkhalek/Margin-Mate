@@ -110,6 +110,14 @@
         "order.jbhifi.co.nz",
         "jbhifi.co.nz"
       ]
+    },
+    "Bandai": {
+      "enabled": true,
+      "sender_patterns": [
+        "p-bandai.com",
+        "premiumbandai.com.au",
+        "bandai.com.au"
+      ]
     }
   },
   "discord": {

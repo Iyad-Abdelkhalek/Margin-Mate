@@ -538,3 +538,59 @@ class TestJBHifiNZ:
         assert au.merchant == "JBHiFi"
         assert au.currency == "AUD"
         assert au.order_number.startswith("JB-")
+
+
+# ── Premium Bandai AU ────────────────────────────────────────────────────────
+
+class TestBandaiConfirmed:
+    """Sender is p-bandai.com — NOT premiumbandai.com.au or bandai.com.au, so a
+    guessed domain would have matched nothing at all."""
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("bandai/confirmed.eml"))
+
+    def test_identity_and_status(self, rec):
+        assert rec.merchant == "Bandai"
+        assert rec.status == "confirmed"
+
+    def test_order_number_from_labelled_block(self, rec):
+        assert rec.order_number == "1000877980"
+
+    def test_order_date(self, rec):
+        # "[Order Date]  16 Jul. 2026" — note the abbreviation carries a period
+        assert rec.order_date == "2026-07-16"
+
+    def test_total_is_the_amount_charged_not_the_item_subtotal(self, rec):
+        # Item Total 13.82 + Shipping 28.00 + Tax 4.18 = 46.00 landed
+        assert rec.total == 46.00
+
+    def test_line_item(self, rec):
+        assert len(rec.items) == 1
+        item = rec.items[0]
+        assert item.name.startswith("ONE PIECE CARD GAME Premium Card Collection")
+        assert item.quantity == 1
+        assert item.unit_price == 13.82
+
+    def test_clean_parse_needs_no_review(self, rec):
+        assert rec.needs_review is False
+
+
+def test_bandai_price_line_handles_non_ascii_operators():
+    """The email uses U+00D7 for x and the FULLWIDTH U+FF1D for =, so an ASCII
+    pattern silently matches nothing."""
+    bandai = next(p for p in rp.PARSER_REGISTRY if p.merchant == "Bandai")
+    text = "Some Product Name\n  AU$ 13.82 \u00d7 3 \uff1d AU$ 41.46\n"
+    items = bandai._extract_items(text)
+    assert len(items) == 1
+    assert items[0].quantity == 3 and items[0].unit_price == 13.82
+
+
+def test_bandai_flags_an_unrecognised_layout():
+    """A format change must be flagged for review, not silently half-parsed."""
+    msg = _make_email('"PREMIUM BANDAI AU" <info-au@p-bandai.com>',
+                      "[PREMIUM BANDAI] Order Confirmation",
+                      "Totally different layout with no labelled fields.")
+    rec = rp.parse_order_email(msg)
+    assert rec.needs_review is True
+    assert any("order number" in r for r in rec.review_reasons)

@@ -689,6 +689,118 @@ class JBHifiNZParser(JBHifiParser):
     _ORDER_RE = re.compile(r"(JBNZ-\d{6,})")
 
 
+# ── Premium Bandai AU ─────────────────────────────────────────────────────────
+
+@register
+class BandaiParser(BaseRetailerParser):
+    """Premium Bandai AU.
+
+    The sender is p-bandai.com (not premiumbandai.com.au or bandai.com.au — a
+    guessed domain would have matched nothing), and the plain-text part is a
+    clean labelled block, so that's parsed in preference to the HTML.
+
+    Layout:
+        [Order NO.]             1000877980
+        [Order Date]            16 Jul. 2026
+        [Order Details]
+        <product name>
+          AU$ 13.82 x 1 = AU$ 13.82
+        [Order Amount]
+            Item Total  : AU$ 13.82
+            Shipping    : AU$ 28.00
+            Tax         : AU$ 4.18
+            Order Total : AU$ 46.00
+
+    Note the multiplication and equals signs are U+00D7 and the FULLWIDTH
+    U+FF1D, not ASCII.
+    """
+    merchant = "Bandai"
+    sender_domains = ("p-bandai.com", "premiumbandai.com.au", "bandai.com.au")
+
+    _ORDER_RE = re.compile(r"\[?Order NO\.?\]?\s*[:\s]\s*(\d{6,})", re.IGNORECASE)
+    _DATE_RE  = re.compile(r"\[?Order Date\]?\s*[:\s]\s*(\d{1,2})\s+([A-Za-z]{3})\.?\s+(\d{4})",
+                           re.IGNORECASE)
+    _TOTAL_RE = re.compile(r"Order Total\s*[:\s]\s*[A-Z]{0,3}\$\s*([\d,]+\.\d{2})",
+                           re.IGNORECASE)
+    _SHIPPING_RE = re.compile(r"Shipping\s*[:\s]\s*[A-Z]{0,3}\$\s*([\d,]+\.\d{2})",
+                              re.IGNORECASE)
+    # "AU$ 13.82 x 1 = AU$ 13.82" — unit price, quantity, line total.
+    _PRICE_LINE_RE = re.compile(
+        r"[A-Z]{0,3}\$\s*([\d,]+\.\d{2})\s*[×x*]\s*(\d+)\s*[＝=]\s*[A-Z]{0,3}\$\s*([\d,]+\.\d{2})"
+    )
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        # The plain part is a clean labelled block; the HTML is deeply nested
+        # tables. Prefer plain, fall back to flattened HTML.
+        text = _clean(plain) or (_clean(_html_to_text(html)) if html else "")
+
+        sl = subject.lower()
+        if "cancel" in sl:
+            rec.status = "cancelled"
+        elif "ship" in sl or "dispatch" in sl:
+            rec.status = "shipped"
+        elif "order confirmation" in sl or "confirmed" in sl:
+            rec.status = "confirmed"
+        else:
+            rec.flag(f"unrecognised Bandai subject: {subject[:80]}")
+
+        m = self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._DATE_RE.search(text)
+        if m:
+            mo = _MONTHS.get(m.group(2).lower())
+            if mo:
+                rec.order_date = f"{m.group(3)}-{mo:02d}-{int(m.group(1)):02d}"
+
+        # Order Total is what was actually charged (item + shipping + tax), so
+        # it is the landed cost — Item Total alone would understate it.
+        m = self._TOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
+
+        rec.items = self._extract_items(text)
+
+        # Flag rather than silently accept a half-parsed order.
+        if not rec.order_number:
+            rec.flag("no Bandai order number found")
+        if rec.status and rec.status != "cancelled":
+            if rec.total is None:
+                rec.flag("no order total found")
+            if not rec.items:
+                rec.flag("no line items found")
+        return rec
+
+    def _extract_items(self, text: str) -> list:
+        """Each item is a name line followed by its 'unit x qty = total' line."""
+        lines = [ln.strip() for ln in (text or "").splitlines()]
+        items = []
+        for i, line in enumerate(lines):
+            m = self._PRICE_LINE_RE.search(line)
+            if not m:
+                continue
+            # Walk back to the nearest non-empty line that isn't a label or
+            # another price — that's the product name.
+            name = ""
+            for prev in reversed(lines[max(0, i - 6):i]):
+                if not prev or prev.startswith("[") or self._PRICE_LINE_RE.search(prev):
+                    continue
+                name = prev
+                break
+            if not name:
+                continue
+            items.append(OrderItem(
+                name=re.sub(r"\s+", " ", name).strip(),
+                quantity=int(m.group(2)),
+                unit_price=float(m.group(1).replace(",", "")),
+            ))
+        return items
+
+
 # ── EB Games AU ───────────────────────────────────────────────────────────────
 
 
