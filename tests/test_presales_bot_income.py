@@ -18,7 +18,8 @@ def test_bot_income_is_a_separate_stream_from_product_margin(db):
     st = db.get_stats()
     assert st["product_profit"] == 73.20       # 200 - 100 - 26.80
     assert st["bot_income"] == 150.0
-    assert st["profit"] == 223.20              # both streams
+    assert st["trading_profit"] == 223.20      # both streams, before expenses
+    assert st["profit"] == 223.20              # no expenses recorded here
 
 
 def test_margin_percent_stays_a_product_metric(db):
@@ -341,3 +342,76 @@ def test_forcing_an_ai_read_from_the_route(db, monkeypatch):
                                          json={"text": MESSY, "use_ai": True})
     body = r.get_json()
     assert body["source"] == "claude" and body["jobs"][0]["checkouts"] == 6
+
+
+# ── "Profit" has to mean the same thing everywhere ──────────────────────────
+# The dashboard counted service fees but ignored every expense; Reports did the
+# opposite. On real data that was $570.18 vs -$583.24 under the same label.
+
+def _mixed_books(db):
+    """Product margin, a paid service fee, and a business expense."""
+    inv = db.add_inventory_item({"product_name": "Box", "quantity": 5,
+                                 "cost_price": 100, "sale_price": 0})
+    db.record_sale({"inventory_id": inv, "quantity_sold": 1, "sale_price": 200,
+                    "sale_date": "2026-07-21", "platform": "eBay", "fees": 26.80})
+    db.add_bot_income({"client": "@jake", "fee": 150, "checkouts": 5,
+                       "status": "paid", "income_date": "2026-07-21"})
+    db.add_expense({"description": "Card sleeves", "amount": 40,
+                    "category": "Supplies", "expense_date": "2026-07-10"})
+
+
+def test_bot_income_counts_towards_the_months_net_profit(db):
+    _mixed_books(db)
+    s = db.get_summary(2026, 7)
+    assert s["gross_profit"] == 73.20           # product only
+    assert s["bot_income"] == 150.0             # reported on its own line
+    assert s["net_profit"] == 183.20            # 73.20 + 150 - 40
+
+
+def test_bot_income_counts_towards_the_financial_year(db):
+    _mixed_books(db)
+    fy = db.get_fy_summary(2026, 7)
+    assert fy["bot_income"] == 150.0
+    assert fy["net_profit"] == 183.20
+
+
+def test_the_dashboard_and_reports_agree_on_net_profit(db):
+    """The whole point: one number, one meaning."""
+    _mixed_books(db)
+    assert db.get_stats()["profit"] == db.get_fy_summary(2026, 7)["net_profit"]
+
+
+def test_net_profit_is_net_of_expenses(db):
+    """It used to report product margin plus service fees and ignore expenses
+    entirely, so a loss-making month could read as a healthy profit."""
+    _mixed_books(db)
+    st = db.get_stats()
+    assert st["expenses_total"] == 40.0
+    assert st["trading_profit"] == 223.20        # before expenses
+    assert st["profit"] == 183.20                # after
+
+
+def test_unpaid_service_fees_stay_out_of_net_profit(db):
+    db.add_bot_income({"client": "@sam", "fee": 80, "status": "unpaid",
+                       "income_date": "2026-07-21"})
+    assert db.get_summary(2026, 7)["bot_income"] == 0.0
+    assert db.get_fy_summary(2026, 7)["bot_income"] == 0.0
+
+
+def test_service_fees_are_counted_in_the_month_they_were_paid(db):
+    db.add_bot_income({"client": "@jake", "fee": 150, "status": "paid",
+                       "income_date": "2026-06-15"})
+    assert db.get_summary(2026, 7)["bot_income"] == 0.0     # different month
+    assert db.get_summary(2026, 6)["bot_income"] == 150.0
+    # and June 2026 falls in the PREVIOUS financial year
+    assert db.get_fy_summary(2026, 7)["bot_income"] == 0.0
+
+
+def test_the_dashboard_shows_how_net_profit_was_reached():
+    """A number that changed by the whole expense total needs to be explainable."""
+    import pathlib
+    js = (pathlib.Path(__file__).resolve().parent.parent / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    assert 'fmtMoney(s.product_profit)} product' in js
+    assert '" + fmtMoney(s.bot_income) + " bot"' in js
+    assert '" − " + fmtMoney(s.expenses_total) + " expenses"' in js

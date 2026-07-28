@@ -335,20 +335,25 @@ const App = (() => {
       document.getElementById("sales-stats").innerHTML = [
         { label:"Revenue",  value:fmtMoney(s.revenue), icon:"↑",  cls:"green",                            accentCls:"stat-card--revenue" },
         { label:"Cost",     value:fmtMoney(s.cost),    icon:"↓",  cls:"yellow",                           accentCls:"stat-card--inv"     },
-        { label:"Net Profit", value:fmtMoney(s.profit), icon: s.profit>=0?"↗":"↘", cls: s.profit>=0?"green":"red", accentCls:"stat-card--profit stat-card--glow" },
+        // Net means net: product margin + service fees, less business expenses.
+        { label:"Net Profit", value:fmtMoney(s.profit), icon: s.profit>=0?"↗":"↘", cls: s.profit>=0?"green":"red", accentCls:"stat-card--profit stat-card--glow",
+          sub: s.bot_income || s.expenses_total
+            ? `${fmtMoney(s.product_profit)} product${s.bot_income ? " + " + fmtMoney(s.bot_income) + " bot" : ""}${s.expenses_total ? " − " + fmtMoney(s.expenses_total) + " expenses" : ""}`
+            : "" },
         { label:"Margin",   value:s.margin_pct.toFixed(1)+"%", icon:"%", cls: s.margin_pct>=0?"green":"red", accentCls:"stat-card--margin" },
       ].map((c,i) => statCard(c, i)).join("");
 
     } catch(e) { console.error(e); }
   }
 
-  function statCard({label, value, icon, cls, accentCls}, i) {
+  function statCard({label, value, icon, cls, accentCls, sub}, i) {
     return `<div class="stat-card ${accentCls||""}" style="animation-delay:${i*0.06}s">
       <div class="stat-card-top">
         <p class="stat-label">${label}</p>
         ${icon ? `<span class="stat-icon">${icon}</span>` : ""}
       </div>
       <p class="stat-value ${cls||""}">${value}</p>
+      ${sub ? `<p class="stat-sub">${sub}</p>` : ""}
     </div>`;
   }
 
@@ -3759,6 +3764,11 @@ const App = (() => {
           <p class="sfy-label">Gross Profit</p>
           <p class="sfy-value ${pc(fy.gross_profit)}">${fmtMoney(fy.gross_profit)}</p>
         </div>
+        ${fy.bot_income ? `
+        <div class="sfy-card">
+          <p class="sfy-label">Bot Income</p>
+          <p class="sfy-value green">${fmtMoney(fy.bot_income)}</p>
+        </div>` : ""}
         <div class="sfy-card">
           <p class="sfy-label">Total Expenses</p>
           <p class="sfy-value red">${fmtMoney(fy.expenses_total)}</p>
@@ -3813,6 +3823,9 @@ const App = (() => {
           s.net_profit >= 0 ? "scard-profit-pos" : "scard-profit-neg",
           fmtMoney(s.net_profit), pc(s.net_profit) + " scard-hero-xl",
           row("Gross Profit", fmtMoney(s.gross_profit), pc(s.gross_profit)) +
+          // Service fees are income with no cost of goods, so they sit beside
+          // product margin rather than inside it — but they are still profit.
+          (s.bot_income ? row("Bot income", fmtMoney(s.bot_income), "green") : "") +
           row("Expenses", fmtMoney(s.expenses_total), "red")
         )}
         ${card("Pre-orders", "scard-yellow", fmtMoney(s.preorder_spend), "",
@@ -4991,7 +5004,7 @@ const App = (() => {
     return `
       <h2 class="an-section-title">Performance <span class="an-section-note">all time</span></h2>
       <div class="report-kpis an-kpis-5">
-        ${kpi("Total profit", fmtMoney(t.profit), t.profit >= 0 ? "pos" : "neg")}
+        ${kpi("Product profit", fmtMoney(t.profit), t.profit >= 0 ? "pos" : "neg")}
         ${kpi("ROI", _pct(t.roi_pct))}
         ${kpi("Margin", _pct(t.margin_pct))}
         ${kpi("Sell-through", _pct(t.sell_through_pct))}

@@ -2903,7 +2903,12 @@ def get_stats():
         "SELECT COALESCE(SUM(fee), 0) FROM bot_income WHERE status = 'paid'").fetchone()[0]
     bot_unpaid = c.execute(
         "SELECT COALESCE(SUM(fee), 0) FROM bot_income WHERE status = 'unpaid'").fetchone()[0]
-    profit = product_profit + bot_paid
+    # Business expenses too, or "net profit" isn't net: this used to report
+    # product margin plus service fees and silently ignore every expense, so
+    # the dashboard disagreed with Reports by the whole expense total.
+    expenses_total = c.execute("SELECT COALESCE(SUM(amount), 0) FROM expenses").fetchone()[0]
+    trading_profit = product_profit + bot_paid
+    profit = trading_profit - expenses_total
     # Margin stays a PRODUCT metric — a service fee has no cost of goods, so
     # folding it in would flatter the resale margin.
     margin = (product_profit / revenue * 100) if revenue > 0 else 0
@@ -2922,10 +2927,12 @@ def get_stats():
         "orders_cancelled": orders_cancelled,
         "revenue": round(revenue, 2),
         "cost": round(cost, 2),
-        "profit": round(profit, 2),                    # both streams combined
+        "profit": round(profit, 2),                    # net: both streams, less expenses
+        "trading_profit": round(trading_profit, 2),    # before expenses
         "product_profit": round(product_profit, 2),    # TCG/resale margin
         "bot_income": round(bot_paid, 2),              # service fees received
         "bot_income_unpaid": round(bot_unpaid, 2),     # invoiced, not yet paid
+        "expenses_total": round(expenses_total, 2),
         "margin_pct": round(margin, 2),
         "inventory_value": round(inv_value, 2),
         "inventory_items": inv_items,
@@ -3128,8 +3135,15 @@ def get_summary(year: int, month: int):
     pending_count = pending_orders[0]
     pending_value = pending_orders[1]
 
+    # Bot/cook service fees are income too. Only what's actually been paid
+    # counts — unpaid is a receivable, and that's how the dashboard treats it.
+    bot_income = c.execute("""
+        SELECT COALESCE(SUM(fee), 0) FROM bot_income
+        WHERE status = 'paid' AND strftime('%Y-%m', income_date) = ?
+    """, (ym,)).fetchone()[0]
+
     gross_profit = revenue - cogs - shipping_out - fees_total
-    net_profit = gross_profit - expenses_total
+    net_profit = gross_profit + bot_income - expenses_total
 
     conn.close()
     return {
@@ -3143,6 +3157,7 @@ def get_summary(year: int, month: int):
         "fees_total":     round(fees_total, 2),
         "sales_count":    sales_count,
         "gross_profit":   round(gross_profit, 2),
+        "bot_income":     round(bot_income, 2),
         "expenses_total": round(expenses_total, 2),
         "expenses_by_cat": [{"category": r["category"], "total": round(r["total"], 2)} for r in expenses_by_cat],
         "net_profit":     round(net_profit, 2),
@@ -3187,14 +3202,20 @@ def get_fy_summary(year: int, month: int):
         WHERE expense_date BETWEEN ? AND ?
     """, (fy_start, fy_end)).fetchone()[0]
 
+    bot_income = c.execute("""
+        SELECT COALESCE(SUM(fee), 0) FROM bot_income
+        WHERE status = 'paid' AND income_date BETWEEN ? AND ?
+    """, (fy_start, fy_end)).fetchone()[0]
+
     gross_profit = revenue - cogs - shipping_out - fees_total
-    net_profit   = gross_profit - expenses_total
+    net_profit   = gross_profit + bot_income - expenses_total
 
     conn.close()
     return {
         "fy_label":       f"FY{fy_start_year}/{str(fy_end_year)[-2:]}",
         "revenue":        round(revenue, 2),
         "gross_profit":   round(gross_profit, 2),
+        "bot_income":     round(bot_income, 2),
         "expenses_total": round(expenses_total, 2),
         "net_profit":     round(net_profit, 2),
     }
