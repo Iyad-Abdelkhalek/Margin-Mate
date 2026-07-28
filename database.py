@@ -298,6 +298,15 @@ def init_db():
             pass  # column already exists
     conn.execute("CREATE INDEX IF NOT EXISTS ix_inventory_release ON inventory(release_date)")
 
+    # When the goods are expected to land. Presales are driven off orders, and
+    # this is the user's own answer for the orders where no email or courier
+    # supplied one — it always wins over a parsed or estimated date.
+    try:
+        conn.execute("ALTER TABLE orders ADD COLUMN expected_arrival TEXT")
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+
     c.executescript("""
         -- One row per presale commitment, so a single release can be presold to
         -- several customers without overwriting the last.
@@ -315,13 +324,27 @@ def init_db():
             cost_price REAL DEFAULT 0,
             sale_price REAL DEFAULT 0,
             expected_dispatch TEXT,
-            status TEXT DEFAULT 'presold',         -- presold | received | shipped | cancelled
+            status TEXT DEFAULT 'presold',         -- presold | arrived | cancelled
             notes TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (inventory_id) REFERENCES inventory(id)
         );
         CREATE INDEX IF NOT EXISTS ix_presales_status ON presales(status);
+        CREATE INDEX IF NOT EXISTS ix_presales_order ON presales(order_id);
+    """)
+
+    # Where it sold and what that cost, so arrival can write a real sale rather
+    # than a bare price; sale_id/arrived_at record what fulfilment produced.
+    for col_def in ("platform TEXT", "fees REAL DEFAULT 0", "shipping_cost REAL DEFAULT 0",
+                    "sale_id INTEGER", "arrived_at TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE presales ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+
+    c.executescript("""
 
         -- Bot/cook service income: a separate revenue stream from item resale,
         -- kept in its own table so the dashboard can show the two distinctly
@@ -909,10 +932,6 @@ def get_bot_income_stats(start=None, end=None):
 # change without a code edit.
 DEFAULT_PRESALE_WINDOW_DAYS = 40
 
-# The goods have moved, so the item no longer needs watching in Presales.
-_PRESALE_DONE = ("received", "shipped")
-
-
 def presale_window_days(cfg=None) -> int:
     try:
         return max(1, min(365, int(
@@ -928,13 +947,87 @@ def _business_days_until(target, today):
     return reminders.business_days_between(today, target)
 
 
-def get_presale_candidates(cfg=None, today=None):
-    """Stock whose release is inside the presale window and hasn't shipped yet.
+# An order in one of these states is finished with — the goods have landed or
+# the order is dead, so there's nothing left to presell against.
+_PRESALE_EXCLUDED_ORDER_STATUS = ("delivered", "cancelled", "refunded")
 
-    Items drop out when the goods actually move (received/shipped) — not when
-    they're presold, because a presold release still needs watching until it
-    arrives. A release date that has already passed stays visible (flagged
-    overdue) rather than silently vanishing with the job unfinished.
+# Where an expected arrival date can come from, best first. The user's own
+# answer always wins; below that, a courier's live ETA beats the estimate the
+# retailer emailed at order time, which beats a preorder's release date.
+ARRIVAL_SOURCES = ("manual", "courier", "email", "preorder")
+
+
+def _clean_date(value):
+    """An ISO yyyy-mm-dd prefix, or None. Dates arrive from parsers, couriers
+    and hand entry, so anything unreadable is treated as absent."""
+    import datetime as _dt
+    if not value:
+        return None
+    text = str(value)[:10]
+    try:
+        _dt.date.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
+
+
+def resolve_expected_arrival(conn, order: dict):
+    """(date, source) for when this order's goods are expected to land.
+
+    Returns (None, None) when nothing knows. Deliberately does not guess: an
+    invented date would drive the 40-business-day window and quietly put the
+    wrong things in front of the user.
+    """
+    manual = _clean_date(order.get("expected_arrival"))
+    if manual:
+        return manual, "manual"
+
+    # A courier ETA only means anything once the parcel is actually moving.
+    if order.get("tracking_number"):
+        row = conn.execute(
+            "SELECT estimated_delivery FROM tracking_snapshots WHERE order_id = ?",
+            (order.get("id"),)).fetchone()
+        courier = _clean_date(row["estimated_delivery"]) if row else None
+        if courier:
+            return courier, "courier"
+
+    emailed = _clean_date(order.get("estimated_delivery"))
+    if emailed:
+        return emailed, "email"
+
+    # Preorders carry the street date, which is the arrival date for a preorder.
+    if order.get("order_number"):
+        row = conn.execute(
+            # IFNULL, not a bare !=: in SQL a NULL status compares to NULL,
+            # not true, so an unstatused preorder would be skipped silently.
+            "SELECT expected_date FROM preorders WHERE order_number = ? "
+            "AND IFNULL(status, '') != 'arrived' ORDER BY id DESC LIMIT 1",
+            (order["order_number"],)).fetchone()
+        pre = _clean_date(row["expected_date"]) if row else None
+        if pre:
+            return pre, "preorder"
+
+    return None, None
+
+
+def _presold_by_order(conn):
+    """Open presold units per order id."""
+    rows = conn.execute(
+        "SELECT order_id, SUM(quantity) AS qty FROM presales "
+        "WHERE status = 'presold' AND order_id IS NOT NULL GROUP BY order_id").fetchall()
+    return {r["order_id"]: int(r["qty"] or 0) for r in rows}
+
+
+def get_presale_candidates(cfg=None, today=None):
+    """Orders you could presell against: already shipped, or landing soon.
+
+    Driven off orders rather than inventory — the whole point is to sell before
+    the goods exist as stock, so waiting for an inventory row would be too late.
+    An order with no known arrival date is still listed once it has shipped, and
+    is otherwise held back rather than guessed at; the UI offers a date field.
+
+    A date that has already passed stays visible (flagged overdue) rather than
+    silently vanishing with the job unfinished.
     """
     import datetime as _dt
     today = today or _dt.date.today()
@@ -942,43 +1035,63 @@ def get_presale_candidates(cfg=None, today=None):
 
     conn = get_conn()
     rows = conn.execute(
-        "SELECT * FROM inventory WHERE release_date IS NOT NULL AND release_date != ''"
-    ).fetchall()
-    conn.close()
+        "SELECT * FROM orders WHERE status NOT IN (?, ?, ?)",
+        _PRESALE_EXCLUDED_ORDER_STATUS).fetchall()
+    presold = _presold_by_order(conn)
 
     out = []
     for r in rows:
-        item = dict(r)
-        if (item.get("presale_status") or "") in _PRESALE_DONE:
-            continue
-        try:
-            release = _dt.date.fromisoformat(item["release_date"][:10])
-        except (TypeError, ValueError):
-            continue
-        bdays = _business_days_until(release, today)
-        if bdays > window:
-            continue                       # too far out to act on yet
-        item["business_days_to_release"] = bdays
-        item["calendar_days_to_release"] = (release - today).days
-        item["overdue"] = release < today
-        item["presold"] = (item.get("presale_status") or "") == "presold"
-        out.append(item)
+        order = dict(r)
+        arrival, source = resolve_expected_arrival(conn, order)
+        shipped = (order.get("status") == "shipped") or bool(order.get("tracking_number"))
 
-    out.sort(key=lambda i: i["release_date"])
+        bdays = cal_days = None
+        if arrival:
+            release = _dt.date.fromisoformat(arrival)
+            bdays = _business_days_until(release, today)
+            cal_days = (release - today).days
+        elif not shipped:
+            continue                    # nothing known and not moving yet
+
+        # Shipped goods are imminent by definition, so they qualify whatever
+        # the date says — including when there is no date at all.
+        if not shipped and bdays > window:
+            continue
+
+        qty = int(order.get("quantity") or 1)
+        sold = presold.get(order["id"], 0)
+        order.update({
+            "expected_arrival": arrival,
+            "arrival_source": source,
+            "business_days_to_arrival": bdays,
+            "calendar_days_to_arrival": cal_days,
+            "overdue": bool(arrival) and _dt.date.fromisoformat(arrival) < today,
+            "shipped": shipped,
+            "quantity": qty,
+            "presold_quantity": sold,
+            "available_quantity": max(0, qty - sold),
+            "unit_cost": round(float(order.get("amount") or 0) / qty, 2) if qty else 0,
+        })
+        out.append(order)
+
+    conn.close()
+    # Undated shipped orders last: everything with a date is more actionable.
+    out.sort(key=lambda o: (o["expected_arrival"] is None, o["expected_arrival"] or ""))
     return out
 
 
 _PRESALE_FIELDS = ("inventory_id", "order_id", "customer", "product_name", "quantity",
                    "release_date", "retailer", "payment_type", "deposit_amount",
-                   "cost_price", "sale_price", "expected_dispatch", "status", "notes")
+                   "cost_price", "sale_price", "expected_dispatch", "status", "notes",
+                   "platform", "fees", "shipping_cost")
 
 
 def add_presale(data: dict):
-    """Record a presale commitment and reflect it on the stock and its order.
+    """Commit units of an order to a customer before the goods exist.
 
-    Marking presold also moves the linked order to the 'presold' status — the
-    user asked for a real status change, not a tag, so Orders filters and sorts
-    on it like any other state.
+    Nothing is written to inventory or sales here — there is no stock yet. The
+    commitment is held against the ORDER, and only becomes a real sale when the
+    goods arrive and `mark_presale_arrived` runs.
     """
     customer = str(data.get("customer") or "").strip()
     if not customer:
@@ -995,61 +1108,186 @@ def add_presale(data: dict):
     payload["quantity"] = qty
     payload["status"] = data.get("status") or "presold"
     payload["payment_type"] = data.get("payment_type") or "deposit"
-    for money in ("deposit_amount", "cost_price", "sale_price"):
+    for money in ("deposit_amount", "cost_price", "sale_price", "fees", "shipping_cost"):
         try:
             payload[money] = round(float(data.get(money) or 0), 2)
         except (TypeError, ValueError):
             raise ValueError(f"{money.replace('_', ' ').title()} must be a number")
 
     conn = get_conn()
-    c = conn.cursor()
-    cols = list(_PRESALE_FIELDS)
-    c.execute(
-        f"INSERT INTO presales ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
-        [payload.get(col) for col in cols],
-    )
-    presale_id = c.lastrowid
+    try:
+        order = None
+        if payload.get("order_id"):
+            order = conn.execute("SELECT * FROM orders WHERE id = ?",
+                                 (payload["order_id"],)).fetchone()
+            if not order:
+                raise ValueError("Order not found")
+            order = dict(order)
 
-    if payload.get("inventory_id"):
-        conn.execute("UPDATE inventory SET presale_status = 'presold', updated_at = ? WHERE id = ?",
-                     (_now(), payload["inventory_id"]))
-        # Carry the status through to the order this stock came from.
-        row = conn.execute("SELECT order_number FROM inventory WHERE id = ?",
-                           (payload["inventory_id"],)).fetchone()
-        if row and row["order_number"]:
-            conn.execute("UPDATE orders SET status = 'presold', updated_at = ? "
-                         "WHERE order_number = ? AND status NOT IN ('delivered','cancelled','refunded')",
-                         (_now(), row["order_number"]))
-    conn.commit()
-    conn.close()
+            # Can't promise more units than the order is bringing in. Counted
+            # against other open presales on the same order, not just this one.
+            ordered = int(order.get("quantity") or 1)
+            already = conn.execute(
+                "SELECT IFNULL(SUM(quantity), 0) AS q FROM presales "
+                "WHERE order_id = ? AND status = 'presold'",
+                (payload["order_id"],)).fetchone()["q"]
+            if qty + int(already) > ordered:
+                raise ValueError(
+                    f"Only {ordered - int(already)} of {ordered} left to presell on this order")
+
+            # Fill in from the order rather than trusting the client to echo it.
+            payload["product_name"] = payload.get("product_name") or order.get("item_description")
+            payload["retailer"] = payload.get("retailer") or order.get("merchant")
+            if not payload.get("cost_price"):
+                payload["cost_price"] = round(
+                    float(order.get("amount") or 0) / ordered, 2) if ordered else 0
+            if not payload.get("release_date"):
+                arrival, _src = resolve_expected_arrival(conn, order)
+                payload["release_date"] = arrival
+
+        cols = list(_PRESALE_FIELDS)
+        c = conn.cursor()
+        c.execute(
+            f"INSERT INTO presales ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+            [payload.get(col) for col in cols],
+        )
+        presale_id = c.lastrowid
+        conn.commit()
+    finally:
+        conn.close()
     return presale_id
 
 
 def get_presales(status=None):
     conn = get_conn()
-    sql = "SELECT * FROM presales"
+    sql = ("SELECT p.*, o.merchant AS order_merchant, o.order_number AS order_ref, "
+           "       o.status AS order_status, o.expected_arrival AS order_expected_arrival "
+           "FROM presales p LEFT JOIN orders o ON o.id = p.order_id")
     params = ()
     if status:
-        sql += " WHERE status = ?"
+        sql += " WHERE p.status = ?"
         params = (status,)
-    sql += " ORDER BY release_date IS NULL, release_date, created_at DESC"
+    sql += " ORDER BY p.release_date IS NULL, p.release_date, p.created_at DESC"
     rows = conn.execute(sql, params).fetchall()
     conn.close()
     out = []
     for r in rows:
         d = dict(r)
-        d["total_sale"] = round((d.get("quantity") or 0) * (d.get("sale_price") or 0), 2)
-        d["total_cost"] = round((d.get("quantity") or 0) * (d.get("cost_price") or 0), 2)
-        d["profit"] = round(d["total_sale"] - d["total_cost"], 2)
+        qty = d.get("quantity") or 0
+        d["total_sale"] = round(qty * (d.get("sale_price") or 0), 2)
+        d["total_cost"] = round(qty * (d.get("cost_price") or 0), 2)
+        # Fees and postage are for the whole commitment, not per unit.
+        d["profit"] = round(d["total_sale"] - d["total_cost"]
+                            - (d.get("fees") or 0) - (d.get("shipping_cost") or 0), 2)
         d["owed"] = round(max(d["total_sale"] - (d.get("deposit_amount") or 0), 0), 2)
         out.append(d)
     return out
 
 
+def mark_presale_arrived(presale_id, sale_date=None):
+    """The goods landed: bring them into stock, then sell the presold units.
+
+    Both halves run on one connection so a presale can never end up half
+    fulfilled — stock in with no sale recorded, or a sale with no cost basis.
+
+    The whole ordered quantity lands, not just the presold part, so a 12-unit
+    order presold 5 leaves 7 in stock afterwards. The sale then consumes FIFO
+    like any other, which is what makes the profit come out right.
+    """
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM presales WHERE id = ?", (presale_id,)).fetchone()
+        if not row:
+            return None, "Presale not found"
+        presale = dict(row)
+        if presale["status"] == "arrived":
+            return None, "This presale has already arrived"
+
+        qty = int(presale.get("quantity") or 1)
+        inventory_id = presale.get("inventory_id")
+        order = None
+        if presale.get("order_id"):
+            o = conn.execute("SELECT * FROM orders WHERE id = ?",
+                             (presale["order_id"],)).fetchone()
+            order = dict(o) if o else None
+
+        # 1. Land the stock. _auto_add_inventory is idempotent per delivery, so
+        #    an order already marked delivered isn't counted in twice.
+        if order and (order.get("status") or "") != "delivered":
+            merged = dict(order)
+            merged["status"] = "delivered"
+            conn.execute("UPDATE orders SET status = 'delivered', updated_at = ? WHERE id = ?",
+                         (_now(), order["id"]))
+            _auto_add_inventory(conn, merged)
+
+        # 2. Find the stock the order produced.
+        if not inventory_id and order:
+            b = conn.execute(
+                "SELECT inventory_id FROM inventory_batches WHERE order_id = ? "
+                "ORDER BY id DESC LIMIT 1", (order["id"],)).fetchone()
+            if b:
+                inventory_id = b["inventory_id"]
+            else:
+                inv = conn.execute(
+                    "SELECT id FROM inventory WHERE product_name = ? LIMIT 1",
+                    (order.get("item_description"),)).fetchone()
+                inventory_id = inv["id"] if inv else None
+
+        # 3. Sell the presold units at the agreed price.
+        if inventory_id:
+            fifo_total = _consume_fifo_batches(conn, inventory_id, qty)
+            unit_cost = round(fifo_total / qty, 4) if qty else 0
+            conn.execute(
+                "UPDATE inventory SET quantity = MAX(0, quantity - ?), updated_at = ? WHERE id = ?",
+                (qty, _now(), inventory_id))
+            product_name = conn.execute(
+                "SELECT product_name FROM inventory WHERE id = ?",
+                (inventory_id,)).fetchone()["product_name"]
+        else:
+            # No stock row (a presale entered by hand): fall back to the agreed
+            # cost so the sale still carries a cost basis.
+            unit_cost = float(presale.get("cost_price") or 0)
+            product_name = presale.get("product_name")
+
+        c = conn.cursor()
+        c.execute(
+            """INSERT INTO sales
+               (inventory_id, product_name, quantity_sold, sale_price, cost_price,
+                sale_date, order_ref, notes, status, platform, shipping_cost, fees)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?)""",
+            (inventory_id, product_name, qty,
+             round(float(presale.get("sale_price") or 0), 4), unit_cost,
+             sale_date or _today(),
+             presale.get("customer"), presale.get("notes"),
+             presale.get("platform"),
+             float(presale.get("shipping_cost") or 0),
+             float(presale.get("fees") or 0)),
+        )
+        sale_id = c.lastrowid
+
+        now = _now()
+        conn.execute(
+            "UPDATE presales SET status = 'arrived', sale_id = ?, inventory_id = ?, "
+            "arrived_at = ?, updated_at = ? WHERE id = ?",
+            (sale_id, inventory_id, now, now, presale_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"sale_id": sale_id, "inventory_id": inventory_id,
+            "quantity": qty, "unit_cost": round(unit_cost, 2)}, None
+
+
 def set_presale_status(presale_id, status):
-    """Advance a presale. received/shipped also clears it from the Presales
-    view by stamping the same status on the stock."""
-    if status not in ("presold", "received", "shipped", "cancelled"):
+    """Move a presale between open states.
+
+    Arriving is not one of them — that has to go through
+    `mark_presale_arrived`, which writes the stock and the sale. Flipping the
+    status alone would leave a fulfilled presale with no sale behind it.
+    """
+    if status == "arrived":
+        raise ValueError("Use mark_presale_arrived to fulfil a presale")
+    if status not in ("presold", "cancelled"):
         raise ValueError("Unknown presale status")
     conn = get_conn()
     row = conn.execute("SELECT * FROM presales WHERE id = ?", (presale_id,)).fetchone()
@@ -1588,7 +1826,7 @@ def update_order(order_id, data: dict):
     allowed = [
         "status", "order_number", "item_description", "amount", "currency",
         "order_date", "shipped_date", "tracking_number", "tracking_url",
-        "carrier", "notes", "quantity", "updated_at",
+        "carrier", "notes", "quantity", "updated_at", "expected_arrival",
     ]
     fields = {k: v for k, v in data.items() if k in allowed}
     if not fields:

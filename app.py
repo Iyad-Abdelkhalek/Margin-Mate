@@ -501,12 +501,22 @@ def api_delete_bot_income(income_id):
 
 @app.route("/api/presales/candidates", methods=["GET"])
 def api_presale_candidates():
-    """Stock releasing inside the presale window that hasn't shipped yet."""
+    """Orders you can presell against: shipped, or landing inside the window."""
     cfg = load_config()
     return jsonify({
         "window_business_days": database.presale_window_days(cfg),
         "items": database.get_presale_candidates(cfg),
     })
+
+
+@app.route("/api/orders/<int:order_id>/expected-arrival", methods=["PUT"])
+def api_set_expected_arrival(order_id):
+    """The user's own arrival date, for orders no email or courier dated.
+    Empty clears it and hands the order back to the parsed sources."""
+    value = (request.json or {}).get("expected_arrival") or None
+    if not database.update_order(order_id, {"expected_arrival": value}):
+        return jsonify({"error": "Order not found"}), 404
+    return jsonify({"success": True, "expected_arrival": value})
 
 
 @app.route("/api/presales", methods=["GET"])
@@ -533,6 +543,16 @@ def api_set_presale_status(presale_id):
     if not ok:
         return jsonify({"error": "Presale not found"}), 404
     return jsonify({"success": True})
+
+
+@app.route("/api/presales/<int:presale_id>/arrived", methods=["POST"])
+def api_presale_arrived(presale_id):
+    """The goods landed: stock comes in and the presold units become a sale."""
+    data = request.json or {}
+    result, err = database.mark_presale_arrived(presale_id, data.get("sale_date"))
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(result)
 
 
 @app.route("/api/presales/<int:presale_id>", methods=["DELETE"])

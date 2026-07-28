@@ -2323,8 +2323,21 @@ const App = (() => {
   }
 
   // ── Presales ────────────────────────────────────────────────────
+  // Sell before the goods exist: an order that has shipped, or is due inside
+  // the window, can be committed to a customer. Marking it arrived lands the
+  // stock and completes the sale in one step.
   let _presaleCandidates = [];
   let _presales = [];
+  let _presaleWindow = 40;
+
+  // Where the arrival date came from, so a hand-typed date is never mistaken
+  // for one the courier confirmed.
+  const ARRIVAL_SOURCE_LABEL = {
+    manual:   { text: "you set this", cls: "" },
+    courier:  { text: "courier ETA",  cls: "green" },
+    email:    { text: "from the order email", cls: "" },
+    preorder: { text: "release date", cls: "" },
+  };
 
   async function loadPresales() {
     try {
@@ -2333,10 +2346,11 @@ const App = (() => {
         api.get("/api/presales"),
       ]);
       _presaleCandidates = cand.items || [];
+      _presaleWindow = cand.window_business_days || 40;
       _presales = list || [];
       const sub = document.getElementById("presale-sub");
       if (sub) sub.textContent =
-        `Stock releasing within ${cand.window_business_days} business days — presell it before it lands.`;
+        `Orders that have shipped or land within ${_presaleWindow} business days — presell them before they arrive.`;
       _renderPresaleStats();
       _renderPresaleCandidates();
       _renderPresaleList();
@@ -2350,55 +2364,84 @@ const App = (() => {
     const owed = open.reduce((n, p) => n + (p.owed || 0), 0);
     const profit = open.reduce((n, p) => n + (p.profit || 0), 0);
     const overdue = _presaleCandidates.filter(c => c.overdue).length;
+    const undated = _presaleCandidates.filter(c => !c.expected_arrival).length;
     el.innerHTML = `
-      <div class="stat-card"><div class="stat-label">Releasing soon</div>
+      <div class="stat-card"><div class="stat-label">Ready to presell</div>
         <div class="stat-value">${_presaleCandidates.length}</div>
-        <div class="stat-sub ${overdue ? "red" : ""}">${overdue ? overdue + " overdue" : "in window"}</div></div>
+        <div class="stat-sub ${overdue ? "red" : ""}">${
+          overdue ? overdue + " overdue" : undated ? undated + " need a date" : "in window"}</div></div>
       <div class="stat-card"><div class="stat-label">Presold (open)</div>
-        <div class="stat-value">${open.length}</div><div class="stat-sub">awaiting stock</div></div>
+        <div class="stat-value">${open.length}</div><div class="stat-sub">awaiting arrival</div></div>
       <div class="stat-card"><div class="stat-label">Owed by customers</div>
         <div class="stat-value">${fmtMoney(owed)}</div><div class="stat-sub">balance to collect</div></div>
       <div class="stat-card"><div class="stat-label">Projected profit</div>
-        <div class="stat-value green">${fmtMoney(profit)}</div><div class="stat-sub">on open presales</div></div>`;
+        <div class="stat-value green">${fmtMoney(profit)}</div>
+        <div class="stat-sub">on open presales</div></div>`;
+  }
+
+  function _arrivalLine(c) {
+    if (!c.expected_arrival) {
+      return `<span class="yellow">No arrival date yet</span>`;
+    }
+    const src = ARRIVAL_SOURCE_LABEL[c.arrival_source] || { text: c.arrival_source || "", cls: "" };
+    const d = c.business_days_to_arrival;
+    const urgent = c.overdue || d <= 10 ? "red" : "";
+    return `Lands ${fmtDate(c.expected_arrival)}
+      <span class="muted">(${esc(src.text)})</span> ·
+      <span class="${urgent}">${c.overdue
+        ? Math.abs(d) + " business days overdue"
+        : d + " business day" + (d === 1 ? "" : "s") + " away"}</span>`;
   }
 
   function _renderPresaleCandidates() {
     const el = document.getElementById("presale-candidates");
     if (!el) return;
     if (!_presaleCandidates.length) {
-      el.innerHTML = emptyState("📅", "Nothing releasing soon",
-        "Set a release date on an inventory item and it appears here once it enters the window.");
+      el.innerHTML = emptyState("📅", "Nothing to presell yet",
+        `Orders appear here once they ship, or once their arrival date is within ${_presaleWindow} business days.`);
       return;
     }
     el.innerHTML = `<div class="ic-grid">${_presaleCandidates.map((c, i) => {
-      const days = c.business_days_to_release;
-      const urgent = c.overdue || days <= 10 ? "red" : "";
+      const sold = c.presold_quantity;
+      const left = c.available_quantity;
       return `<div class="ic" style="animation-delay:${i * 0.04}s">
         <div class="ic-head">
           <div class="ic-head-left">
-            ${c.retailer ? `<span class="ic-badge ic-badge-src">${esc(c.retailer)}</span>` : ""}
+            ${c.merchant ? `<span class="ic-badge ic-badge-src">${esc(c.merchant)}</span>` : ""}
+            ${c.shipped ? `<span class="badge badge-shipped"><span class="badge-dot"></span>Shipped</span>` : ""}
           </div>
-          ${c.presold ? `<span class="badge badge-delivered">Presold</span>` : ""}
+          ${sold > 0 ? `<span class="badge badge-delivered">${sold} presold</span>` : ""}
         </div>
-        <p class="ic-title">${esc(c.product_name)}</p>
-        <p class="ic-sub-meta">
-          Releases ${fmtDate(c.release_date)} ·
-          <span class="${urgent}">${c.overdue
-            ? Math.abs(days) + " business days overdue"
-            : days + " business day" + (days === 1 ? "" : "s") + " away"}</span>
-          · ${c.quantity} in stock
-        </p>
+        <p class="ic-title">${esc(c.item_description || "(no description)")}</p>
+        <p class="ic-sub-meta">${_arrivalLine(c)}</p>
         <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
           <div class="ic-stat">
             <span class="ic-stat-label">Cost each</span>
-            <span class="ic-stat-value">${fmtMoney(c.cost_price)}</span>
+            <span class="ic-stat-value">${fmtMoney(c.unit_cost)}</span>
           </div>
-          <div class="ic-actions">
-            <button class="btn btn-primary btn-sm" onclick="App.openPresellModal(${c.id})">Mark Presold</button>
+          <div class="ic-stat">
+            <span class="ic-stat-label">Left to sell</span>
+            <span class="ic-stat-value ${left ? "" : "red"}">${left} of ${c.quantity}</span>
           </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+          <input type="date" class="input" style="flex:1;font-size:12px;padding:5px 8px"
+                 value="${esc(c.expected_arrival || "")}"
+                 title="Expected arrival — yours overrides the parsed date"
+                 onchange="App.setExpectedArrival(${c.id}, this.value)" />
+          <button class="btn btn-primary btn-sm" ${left ? "" : "disabled"}
+                  onclick="App.openPresellModal(${c.id})">Presell</button>
         </div>
       </div>`;
     }).join("")}</div>`;
+  }
+
+  async function setExpectedArrival(orderId, value) {
+    try {
+      await api.put(`/api/orders/${orderId}/expected-arrival`, { expected_arrival: value || null });
+      toast(value ? "Arrival date saved" : "Arrival date cleared", "success");
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   function _renderPresaleList() {
@@ -2415,24 +2458,29 @@ const App = (() => {
           <div class="fetch-row-title">${esc(p.customer)}${p.product_name ? " — " + esc(p.product_name) : ""}</div>
           <div class="fetch-row-meta">
             ${p.quantity} × ${fmtMoney(p.sale_price)}
-            ${p.release_date ? " · releases " + fmtDate(p.release_date) : ""}
-            ${p.expected_dispatch ? " · dispatch " + fmtDate(p.expected_dispatch) : ""}
+            ${p.platform ? " · " + esc(p.platform) : ""}
+            ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
             · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(p.deposit_amount)}
             ${p.owed > 0 ? ` · <span class="red">${fmtMoney(p.owed)} owed</span>` : ""}
           </div>
         </div>
         <div class="fetch-row-amt green">+${fmtMoney(p.profit)}</div>
         <div class="ic-actions">
-          <button class="btn btn-ghost btn-sm" onclick="App.setPresaleStatus(${p.id},'received')">Received</button>
-          <button class="btn btn-success btn-sm" onclick="App.setPresaleStatus(${p.id},'shipped')">Shipped</button>
-          <button class="btn-icon" title="Delete" onclick="App.deletePresale(${p.id})">🗑</button>
+          <button class="btn btn-success btn-sm" onclick="App.markPresaleArrived(${p.id})">Mark arrived</button>
+          <button class="btn-icon" title="Cancel this presale" onclick="App.deletePresale(${p.id})">🗑</button>
         </div>
       </div>`).join("")}</div>`;
   }
 
-  function openPresellModal(inventoryId) {
-    const item = _presaleCandidates.find(c => c.id === inventoryId) || {};
-    showModal(`Mark presold — ${item.product_name || ""}`, `<form id="presell-form">
+  function openPresellModal(orderId) {
+    const c = _presaleCandidates.find(o => o.id === orderId) || {};
+    const platforms = ["eBay", "Facebook", "Discord", "Instagram", "In person", "Other"];
+    showModal(`Presell — ${c.item_description || ""}`, `<form id="presell-form">
+      <p class="muted" style="font-size:12px;margin:0 0 12px">
+        ${c.available_quantity} of ${c.quantity} still unsold from this
+        ${esc(c.merchant || "order")}${c.expected_arrival ? `, landing ${fmtDate(c.expected_arrival)}` : ""}.
+        Nothing touches inventory until you mark it arrived.
+      </p>
       <div class="form-row">
         <div class="form-group">
           <label class="label">Customer *</label>
@@ -2440,27 +2488,20 @@ const App = (() => {
         </div>
         <div class="form-group">
           <label class="label">Quantity</label>
-          <input id="ps-qty" class="input input-full" type="number" min="1" value="1" oninput="App._presellCalc()" />
+          <input id="ps-qty" class="input input-full" type="number" min="1"
+                 max="${c.available_quantity || 1}" value="1" oninput="App._presellCalc()" />
         </div>
       </div>
       <div class="form-group">
         <label class="label">Item</label>
-        <input id="ps-item" class="input input-full" value="${esc(item.product_name)}" />
+        <input id="ps-item" class="input input-full" value="${esc(c.item_description || "")}" />
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label class="label">Release date</label>
-          <input id="ps-release" class="input input-full" type="date" value="${esc(item.release_date || "")}" />
-        </div>
-        <div class="form-group">
-          <label class="label">Expected dispatch</label>
-          <input id="ps-dispatch" class="input input-full" type="date" />
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label class="label">Retailer</label>
-          <input id="ps-retailer" class="input input-full" value="${esc(item.retailer || "")}" />
+          <label class="label">Sold on</label>
+          <select id="ps-platform" class="select input-full" onchange="App._presellCalc()">
+            ${platforms.map(p => `<option value="${p}">${p}</option>`).join("")}
+          </select>
         </div>
         <div class="form-group">
           <label class="label">Payment</label>
@@ -2473,16 +2514,31 @@ const App = (() => {
       <div class="form-row">
         <div class="form-group">
           <label class="label">Cost price (each)</label>
-          <input id="ps-cost" class="input input-full" type="number" step="0.01" value="${item.cost_price ?? ""}" oninput="App._presellCalc()" />
+          <input id="ps-cost" class="input input-full" type="number" step="0.01"
+                 value="${c.unit_cost ?? ""}" oninput="App._presellCalc()" />
         </div>
         <div class="form-group">
           <label class="label">Sale price (each) *</label>
-          <input id="ps-sale" class="input input-full" type="number" step="0.01" required placeholder="0.00" oninput="App._presellCalc()" />
+          <input id="ps-sale" class="input input-full" type="number" step="0.01" required
+                 placeholder="0.00" oninput="App._presellCalc()" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Selling fees <span id="ps-fees-auto" class="muted" style="font-size:11px"></span></label>
+          <input id="ps-fees" class="input input-full" type="number" step="0.01"
+                 placeholder="0.00" oninput="App._presellFeesEdited()" />
+        </div>
+        <div class="form-group">
+          <label class="label">Postage cost</label>
+          <input id="ps-shipping" class="input input-full" type="number" step="0.01"
+                 placeholder="0.00" oninput="App._presellCalc()" />
         </div>
       </div>
       <div class="form-group" id="ps-deposit-wrap">
         <label class="label">Deposit taken</label>
-        <input id="ps-deposit" class="input input-full" type="number" step="0.01" placeholder="0.00" oninput="App._presellCalc()" />
+        <input id="ps-deposit" class="input input-full" type="number" step="0.01"
+               placeholder="0.00" oninput="App._presellCalc()" />
       </div>
       <div id="ps-preview" class="muted" style="font-size:12px;margin-bottom:12px"></div>
       <div class="form-group">
@@ -2491,42 +2547,66 @@ const App = (() => {
       </div>
       <div class="form-actions">
         <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
-        <button type="submit" class="btn btn-primary">Mark Presold</button>
+        <button type="submit" class="btn btn-primary">Mark presold</button>
       </div>
     </form>`);
+    _presellFeesTouched = false;
     _presellCalc();
 
     document.getElementById("presell-form").onsubmit = async (ev) => {
       ev.preventDefault();
       try {
         await api.post("/api/presales", {
-          inventory_id: inventoryId,
+          order_id: orderId,
           customer: document.getElementById("ps-customer").value.trim(),
           product_name: document.getElementById("ps-item").value.trim(),
           quantity: parseInt(document.getElementById("ps-qty").value) || 1,
-          release_date: document.getElementById("ps-release").value || null,
-          expected_dispatch: document.getElementById("ps-dispatch").value || null,
-          retailer: document.getElementById("ps-retailer").value.trim() || null,
+          platform: document.getElementById("ps-platform").value,
           payment_type: document.getElementById("ps-payment").value,
           deposit_amount: parseFloat(document.getElementById("ps-deposit").value) || 0,
           cost_price: parseFloat(document.getElementById("ps-cost").value) || 0,
           sale_price: parseFloat(document.getElementById("ps-sale").value) || 0,
+          fees: parseFloat(document.getElementById("ps-fees").value) || 0,
+          shipping_cost: parseFloat(document.getElementById("ps-shipping").value) || 0,
           notes: document.getElementById("ps-notes").value.trim() || null,
         });
         _hideModal();
-        toast("Marked presold — the linked order is now 'presold' too", "success");
+        toast("Marked presold — mark it arrived when the stock lands", "success");
         loadPresales();
       } catch (e) { toast(e.message, "error"); }
     };
   }
 
+  let _presellFeesTouched = false;
+  function _presellFeesEdited() { _presellFeesTouched = true; _presellCalc(); }
+
   function _presellCalc() {
     const qty  = parseInt(document.getElementById("ps-qty")?.value) || 1;
     const sale = parseFloat(document.getElementById("ps-sale")?.value) || 0;
     const cost = parseFloat(document.getElementById("ps-cost")?.value) || 0;
+    const ship = parseFloat(document.getElementById("ps-shipping")?.value) || 0;
     const full = document.getElementById("ps-payment")?.value === "full";
     const wrap = document.getElementById("ps-deposit-wrap");
     const dep  = document.getElementById("ps-deposit");
+    const feesEl = document.getElementById("ps-fees");
+    const feeHint = document.getElementById("ps-fees-auto");
+
+    // eBay commission is knowable from the price, so fill it in — the same
+    // engine the sale modal uses, so a presale and a sale never disagree.
+    const isEbay = (document.getElementById("ps-platform")?.value || "") === "eBay";
+    if (feesEl && !_presellFeesTouched) {
+      if (isEbay && sale > 0) {
+        feesEl.value = calcEbayFees({ salePrice: sale * qty }).totalFees.toFixed(2);
+        if (feeHint) feeHint.textContent = `— auto (${planLabel(_ebaySelling.selling_plan)})`;
+      } else {
+        feesEl.value = "";
+        if (feeHint) feeHint.textContent = "";
+      }
+    } else if (feeHint && _presellFeesTouched) {
+      feeHint.textContent = "— manual";
+    }
+    const fees = parseFloat(feesEl?.value) || 0;
+
     // "Paid in full" means the deposit IS the whole amount — leaving the box
     // editable there just invites an inconsistent pair of numbers.
     if (wrap) wrap.style.display = full ? "none" : "";
@@ -2536,22 +2616,42 @@ const App = (() => {
     if (!el) return;
     const totalSale = sale * qty, totalCost = cost * qty;
     const paid = full ? totalSale : (parseFloat(dep?.value) || 0);
-    el.textContent = `${qty} × ${fmtMoney(sale)} = ${fmtMoney(totalSale)} · profit ${fmtMoney(totalSale - totalCost)} · ${fmtMoney(Math.max(totalSale - paid, 0))} still owed`;
+    const profit = totalSale - totalCost - fees - ship;
+    el.innerHTML = `${qty} × ${fmtMoney(sale)} = <strong>${fmtMoney(totalSale)}</strong>
+      · profit <span class="${profit >= 0 ? "green" : "red"}">${fmtMoney(profit)}</span>
+      after ${fmtMoney(totalCost)} cost${fees ? " + " + fmtMoney(fees) + " fees" : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
+      · ${fmtMoney(Math.max(totalSale - paid, 0))} still owed`;
+  }
+
+  async function markPresaleArrived(id) {
+    const p = _presales.find(x => x.id === id) || {};
+    if (!confirm(`Mark "${p.product_name || "this presale"}" as arrived?\n\n`
+                 + `The order's stock comes into inventory and ${p.quantity} unit(s) `
+                 + `are sold to ${p.customer} at ${fmtMoney(p.sale_price)} each.`)) return;
+    try {
+      // Send the date from here: the server stamps UTC, which is still
+      // yesterday for an AU seller doing this before ~10am.
+      const today = new Date();
+      const local = new Date(today.getTime() - today.getTimezoneOffset() * 60000)
+        .toISOString().slice(0, 10);
+      const r = await api.post(`/api/presales/${id}/arrived`, { sale_date: local });
+      toast(`Arrived — sold ${r.quantity} at ${fmtMoney(r.unit_cost)} cost each`, "success");
+      loadPresales(); loadInventory(); loadSalesTab(); loadStats(); loadOrders();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   async function setPresaleStatus(id, status) {
     try {
       await api.post(`/api/presales/${id}/status`, { status });
-      toast(`Marked ${status} — cleared from Releasing soon`, "success");
       loadPresales();
     } catch (e) { toast(e.message, "error"); }
   }
 
   async function deletePresale(id) {
-    if (!confirm("Delete this presale? The stock returns to Releasing soon.")) return;
+    if (!confirm("Cancel this presale? The units go back to the pool you can sell.")) return;
     try {
       await api.del(`/api/presales/${id}`);
-      toast("Presale deleted", "info");
+      toast("Presale cancelled", "info");
       loadPresales();
     } catch (e) { toast(e.message, "error"); }
   }
@@ -5223,6 +5323,7 @@ const App = (() => {
     openTool, closeUtil, checkKmartStock,
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
     loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
+    markPresaleArrived, setExpectedArrival, _presellFeesEdited,
     loadBotIncome, openBotIncomeModal, toggleBotPaid, deleteBotIncome,
     openBotPasteModal, previewBotPaste, importBotPaste, removeBotPasteJob,
     runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,
