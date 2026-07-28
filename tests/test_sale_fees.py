@@ -47,19 +47,6 @@ def test_profit_deducts_fees_and_shipping_together(db):
     assert round(db.get_stats()["profit"], 2) == 64.40
 
 
-def test_tax_report_treats_fees_as_a_deduction(db):
-    inv = _stocked(db, cost=100.0)
-    _sell(db, inv, price=200.0, fees=26.10, date="2026-07-21")
-    rep = db.get_tax_report("2026-07-01", "2026-07-31")
-
-    assert rep["fees_total"] == 26.10
-    assert rep["revenue"] == 200.0
-    assert rep["cogs"] == 100.0
-    # fees join postage and expenses in deductions, and reduce net profit
-    assert rep["total_deductions"] == 26.10
-    assert rep["net_profit"] == 73.90
-
-
 def test_monthly_summary_reports_fees(db):
     inv = _stocked(db, cost=100.0)
     _sell(db, inv, price=200.0, fees=26.10, date="2026-07-21")

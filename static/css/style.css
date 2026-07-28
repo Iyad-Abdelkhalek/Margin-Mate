@@ -2652,17 +2652,7 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
   .pwa-install-text span { display: none; }
 }
 
-/* ── Tax Reports ────────────────────────────────────────────────── */
-.report-fy-select {
-  background: var(--bg-card);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 0.85rem;
-  cursor: pointer;
-}
+/* ── Report / analytics primitives ─────────────────────────────── */
 .report-kpis {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -2688,7 +2678,6 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
   gap: 16px;
   align-items: start;
 }
-.pnl-card { grid-column: 1 / -1; }
 .pnl-period { font-size: 0.8rem; font-weight: 500; color: var(--t3); margin-left: 6px; }
 .pnl-row {
   display: flex;
@@ -2701,23 +2690,10 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 }
 .pnl-row:last-child { border-bottom: none; }
 .pnl-amt { font-variant-numeric: tabular-nums; font-weight: 500; }
-.pnl-row--deduct { color: var(--t2); }
-.pnl-row--total { font-weight: 700; border-top: 2px solid var(--border); border-bottom: none; margin-top: 2px; }
-.pnl-row--total .pnl-amt { color: var(--primary); }
-.gst-note { font-size: 0.75rem; color: var(--t3); margin: 12px 0 0; line-height: 1.4; }
 
 @media (max-width: 760px) {
   .report-kpis { grid-template-columns: repeat(2, 1fr); }
   .report-grid { grid-template-columns: 1fr; }
-}
-
-/* Print: accountant-ready — just the report, no chrome */
-@media print {
-  .nav-sidebar, .mobile-tabbar, .page-head-right, .pwa-install { display: none !important; }
-  .app-shell, .app-content, .app-main { display: block !important; margin: 0 !important; padding: 0 !important; }
-  .tab-pane { display: none !important; }
-  #tab-reports { display: block !important; }
-  .report-kpi, .card { break-inside: avoid; box-shadow: none; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────── */

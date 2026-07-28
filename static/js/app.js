@@ -294,7 +294,6 @@ const App = (() => {
     if (name === "preorders") { loadPreorders(); }
     if (name === "expenses")  { loadExpenses(); loadSubscriptions(); }
     if (name === "summary")   { loadSummary(); }
-    if (name === "reports")   { loadTaxReport(); }
     if (name === "analytics") { loadAnalytics(); }
     if (name === "listings")  { loadListings(); }
     if (name === "tracking")  { loadTracking(); }
@@ -4956,88 +4955,6 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
-  // ── Tax Reports ────────────────────────────────────────────────
-  let _reportFYLoaded = false;
-  async function loadTaxReport() {
-    const sel = document.getElementById("report-fy");
-    if (!sel) return;
-    if (!_reportFYLoaded) {
-      try {
-        const years = await api.get("/api/reports/financial-years");
-        sel.innerHTML = years.map(y =>
-          `<option value="${y.fy_start_year}">${y.label}</option>`).join("");
-        _reportFYLoaded = true;
-      } catch (e) {}
-    }
-    const c = document.getElementById("reports-content");
-    c.innerHTML = `<div class="empty-state">Loading report…</div>`;
-    try {
-      const r = await api.get("/api/reports/tax?fy=" + encodeURIComponent(sel.value || ""));
-      _renderTaxReport(r);
-    } catch (e) {
-      c.innerHTML = `<div class="empty-state">Couldn't load the report: ${e.message}</div>`;
-    }
-  }
-
-  function _pnlRow(label, amount, opts = {}) {
-    const sign = opts.deduct ? "− " : "";
-    const cls = opts.total ? " pnl-row--total" : (opts.deduct ? " pnl-row--deduct" : "");
-    return `<div class="pnl-row${cls}"><span>${label}</span>
-      <span class="pnl-amt">${sign}${fmtMoney(Math.abs(amount))}</span></div>`;
-  }
-
-  function _renderTaxReport(r) {
-    const g = r.gst || {};
-    const kpi = (label, val, cls = "") =>
-      `<div class="report-kpi ${cls}"><span class="report-kpi-val">${val}</span>
-        <span class="report-kpi-lbl">${label}</span></div>`;
-    const list = (rows, empty) => rows.length
-      ? rows.map(x => `<div class="pnl-row"><span>${x.label}</span>
-          <span class="pnl-amt">${fmtMoney(x.total)}</span></div>`).join("")
-      : `<div class="empty-state" style="padding:14px">${empty}</div>`;
-
-    document.getElementById("reports-content").innerHTML = `
-      <div class="report-kpis">
-        ${kpi("Revenue", fmtMoney(r.revenue))}
-        ${kpi("Net profit", fmtMoney(r.net_profit), r.net_profit >= 0 ? "pos" : "neg")}
-        ${kpi("Units sold", r.units_sold)}
-        ${kpi("Sales", r.sales_count)}
-      </div>
-      <div class="report-grid">
-        <div class="card pnl-card">
-          <h3 class="card-title">Profit &amp; Loss <span class="pnl-period">${r.label}</span></h3>
-          ${_pnlRow("Revenue (sales)", r.revenue)}
-          ${_pnlRow("Cost of goods sold", r.cogs, { deduct: true })}
-          ${_pnlRow("Gross profit", r.gross_profit, { total: true })}
-          ${_pnlRow("Postage / shipping", r.shipping_out, { deduct: true })}
-          ${_pnlRow("Expenses", r.expenses_total, { deduct: true })}
-          ${_pnlRow("Net profit", r.net_profit, { total: true })}
-        </div>
-        <div class="card">
-          <h3 class="card-title">Expenses by category</h3>
-          ${list(r.expenses_by_cat.map(x => ({ label: x.category, total: x.total })), "No expenses in this period.")}
-        </div>
-        <div class="card">
-          <h3 class="card-title">Revenue by platform</h3>
-          ${list(r.revenue_by_platform.map(x => ({ label: x.platform, total: x.total })), "No sales in this period.")}
-        </div>
-        <div class="card gst-card">
-          <h3 class="card-title">GST estimate</h3>
-          ${_pnlRow("GST collected on sales", g.gst_on_sales)}
-          ${_pnlRow("GST credits (purchases & expenses)", g.gst_credits, { deduct: true })}
-          ${_pnlRow((g.net_gst >= 0 ? "Net GST payable" : "Net GST refund"), g.net_gst, { total: true })}
-          <p class="gst-note">Estimate at ${Math.round((g.rate || 0) * 100)}% GST-inclusive. Only applies if
-            you're GST-registered — confirm the figures with your accountant.</p>
-        </div>
-      </div>`;
-  }
-
-  function exportTaxCsv() {
-    const sel = document.getElementById("report-fy");
-    window.location.href = "/api/reports/tax.csv?fy=" + encodeURIComponent(sel ? sel.value : "");
-  }
-  function printTaxReport() { window.print(); }
-
   // ── Analytics ──────────────────────────────────────────────────
   let _profitChart = null, _ageChart = null;
   async function loadAnalytics() {
@@ -5317,7 +5234,6 @@ const App = (() => {
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,
     loadExpenses, openExpenseModal, _submitExpense, deleteExpense,
     loadSummary, summaryPrevMonth, summaryNextMonth,
-    loadTaxReport, exportTaxCsv, printTaxReport,
     loadAnalytics,
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,

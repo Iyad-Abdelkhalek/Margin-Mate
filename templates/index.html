@@ -115,11 +115,6 @@
         <span class="nav-label">Summary</span>
       </button>
 
-      <button class="nav-item" data-tab="reports" onclick="App.switchTab('reports')">
-        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><rect x="2.5" y="1" width="10" height="13" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5 4.5h5M5 7.5h5M5 10.5h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-        <span class="nav-label">Tax Reports</span>
-      </button>
-
       <button class="nav-item" data-tab="analytics" onclick="App.switchTab('analytics')">
         <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M1.5 13.5V1.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M1.5 13.5h12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M4 10l3-3 2.5 2 3.5-4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         <span class="nav-label">Analytics</span>
@@ -415,19 +410,6 @@
         </div>
       </div>
       <div id="summary-content"></div>
-    </div>
-
-    <!-- ── Tax Reports ──────────────────────────────────────────── -->
-    <div id="tab-reports" class="tab-pane">
-      <div class="page-head">
-        <h1 class="page-title">Tax Reports</h1>
-        <div class="page-head-right">
-          <select id="report-fy" class="report-fy-select" onchange="App.loadTaxReport()"></select>
-          <button class="btn btn-ghost btn-sm" onclick="App.printTaxReport()">Print</button>
-          <button class="btn btn-primary btn-sm" onclick="App.exportTaxCsv()">Export CSV</button>
-        </div>
-      </div>
-      <div id="reports-content"></div>
     </div>
 
     <!-- ── Analytics ────────────────────────────────────────────── -->
@@ -970,7 +952,7 @@
       </select>
       <label class="wiz-label" for="wiz-tax"><span id="wiz-tax-label">Tax</span> rate (%)</label>
       <input id="wiz-tax" class="input input-full" type="number" min="0" max="100" step="0.01" placeholder="e.g. 10" />
-      <p class="wiz-hint">Leave blank if you're not registered. Stored for tax reports later.</p>
+      <p class="wiz-hint">Leave blank if you're not registered. Kept for your reference only.</p>
     </div>
 
     <div class="wiz-step" data-step="2">
