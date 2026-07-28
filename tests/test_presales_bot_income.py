@@ -347,3 +347,112 @@ def test_links_are_parsed_for_the_count_but_not_returned_for_storage(db):
     flask_app.app.test_client().post("/api/bot-income/import", json={
         "client": parsed["client"], "jobs": parsed["jobs"], "status": "unpaid"})
     assert all(not (r["notes"] or "") for r in db.get_bot_income())
+
+
+# ── Reading a report that doesn't follow the shape ───────────────────────────
+
+MESSY = """yo mate — heres the run for tonight
+got you 6x of the mega evo etb, links below
+https://a/thank_you https://b/thank_you https://c/thank_you
+https://d/thank_you https://e/thank_you https://f/thank_you
+charging the usual 25 a checkout so 150 all up
+"""
+
+
+def _ai(**over):
+    """A stand-in for the model's JSON, so the suite stays offline and free."""
+    data = {"client": "Mate", "stated_total": 150.0,
+            "jobs": [{"drop_name": "Mega Evolution ETB", "checkouts": 6, "rate": 25.0,
+                      "multiplier": 1, "multiplier_label": None, "fee": 150.0,
+                      "link_count": 6}]}
+    data.update(over)
+    return data
+
+
+def _stub(monkeypatch, payload, calls=None):
+    import bot_message
+
+    class _Block:
+        type = "text"
+        def __init__(self, t): self.text = t
+
+    class _Resp:
+        def __init__(self, t): self.content = [_Block(t)]
+
+    class _Messages:
+        def create(self, **kw):
+            if calls is not None:
+                calls.append(kw)
+            import json as _j
+            return _Resp("```json\n" + _j.dumps(payload) + "\n```")
+
+    class _Client:
+        def __init__(self, **kw): self.messages = _Messages()
+
+    import sys, types
+    fake = types.ModuleType("anthropic")
+    fake.Anthropic = _Client
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    return bot_message
+
+
+def test_a_clean_report_never_pays_for_a_model_call(monkeypatch):
+    calls = []
+    bot_message = _stub(monkeypatch, _ai(), calls)
+    r = bot_message.parse_report(REPORT, cfg={"anthropic": {"api_key": "k"}})
+    assert r["source"] == "rules" and calls == []
+
+
+def test_a_message_the_rules_cannot_read_falls_through_to_claude(monkeypatch):
+    bot_message = _stub(monkeypatch, _ai())
+    rules_only = bot_message.parse_bot_message(MESSY)
+    assert rules_only["warnings"]                     # the rules can't read it
+
+    r = bot_message.parse_report(MESSY, cfg={"anthropic": {"api_key": "k"}})
+    assert r["source"] == "claude"
+    assert r["client"] == "Mate" and r["total"] == 150.0
+    assert r["jobs"][0]["drop_name"] == "Mega Evolution ETB"
+    assert r["warnings"] == []
+
+
+def test_claudes_arithmetic_is_checked_like_everything_else(monkeypatch):
+    """The model is trusted to read, never to compute: 25 x 6 is not 200."""
+    bot_message = _stub(monkeypatch, _ai(
+        jobs=[{"drop_name": "X", "checkouts": 6, "rate": 25.0, "multiplier": 1,
+               "fee": 200.0, "link_count": 6}], stated_total=200.0))
+    r = bot_message.parse_report(MESSY, cfg={"anthropic": {"api_key": "k"}}, use_ai=True)
+    assert any("$150.00" in w and "$200.00" in w for w in r["warnings"])
+
+
+def test_a_link_count_disagreeing_with_claudes_checkouts_is_flagged(monkeypatch):
+    bot_message = _stub(monkeypatch, _ai(
+        jobs=[{"drop_name": "X", "checkouts": 6, "rate": 25.0, "multiplier": 1,
+               "fee": 150.0, "link_count": 4}]))
+    r = bot_message.parse_report(MESSY, cfg={"anthropic": {"api_key": "k"}}, use_ai=True)
+    assert any("4 checkout link" in w for w in r["warnings"])
+
+
+def test_the_ai_read_is_only_taken_when_it_explains_more(monkeypatch):
+    """A model rewrite of a report the rules already read is a downgrade."""
+    bot_message = _stub(monkeypatch, _ai(jobs=[]))
+    r = bot_message.parse_report("Client\nThing x8\n$30 x 8 = $200\n",
+                                 cfg={"anthropic": {"api_key": "k"}})
+    assert r["source"] == "rules" and r["jobs"][0]["fee"] == 200.0
+
+
+def test_no_api_key_keeps_the_rules_result_and_says_why(monkeypatch):
+    import bot_message
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("MM_ANTHROPIC_KEY", raising=False)
+    r = bot_message.parse_report(MESSY, cfg={})
+    assert r["source"] == "rules" and "API key" in r["ai_error"]
+
+
+def test_forcing_an_ai_read_from_the_route(db, monkeypatch):
+    import app as flask_app
+    _stub(monkeypatch, _ai())
+    monkeypatch.setattr(flask_app, "load_config", lambda: {"anthropic": {"api_key": "k"}})
+    r = flask_app.app.test_client().post("/api/bot-income/parse",
+                                         json={"text": MESSY, "use_ai": True})
+    body = r.get_json()
+    assert body["source"] == "claude" and body["jobs"][0]["checkouts"] == 6

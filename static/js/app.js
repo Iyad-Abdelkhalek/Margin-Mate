@@ -692,7 +692,127 @@ const App = (() => {
       <button class="btn btn-ghost btn-sm" id="inv-oos-toggle" onclick="App._toggleOutOfStock()">
         ${_invShowOutOfStock ? "Hide out of stock" : "Show out of stock"}
       </button>
+      <button class="btn btn-secondary btn-sm" onclick="App.openDuplicatesModal()">⧉ Find duplicates</button>
       <button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`;
+  }
+
+  // ── Duplicate inventory rows ───────────────────────────────────
+  // The same product bought from two retailers is worded differently, so it
+  // lands as two rows with split stock and cost basis. Claude judges the
+  // pairs; merging is destructive so the user confirms every one.
+  let _dupes = null;
+
+  function openDuplicatesModal() {
+    _dupes = null;
+    showModal("Duplicate products", `
+      <p class="muted" style="font-size:12px;margin:0 0 12px">
+        Checking your inventory for the same product listed twice…
+      </p>
+      <div id="dupe-body"><div class="skeleton" style="height:70px"></div></div>`);
+    _scanDuplicates(false);
+  }
+
+  async function _scanDuplicates(recheck) {
+    const box = () => document.getElementById("dupe-body");
+    try {
+      _dupes = await api.get(`/api/inventory/duplicates${recheck ? "?recheck=1" : ""}`);
+    } catch (e) {
+      if (box()) box().innerHTML = `<div class="banner">${esc(e.message)}</div>`;
+      return;
+    }
+    _renderDuplicates();
+  }
+
+  function _renderDuplicates() {
+    const box = document.getElementById("dupe-body");
+    if (!box || !_dupes) return;
+    const pairs = _dupes.pairs || [];
+
+    const err = _dupes.error
+      ? `<div class="banner" style="margin-bottom:10px">${esc(_dupes.error)}</div>` : "";
+
+    if (!pairs.length) {
+      box.innerHTML = `${err}
+        <div class="empty" style="padding:18px;text-align:center">
+          No duplicates found — checked ${_dupes.checked} similar pair${_dupes.checked === 1 ? "" : "s"}.
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Close</button>
+        </div>`;
+      return;
+    }
+
+    const rows = pairs.map((p, i) => `
+      <div class="card" style="padding:12px;margin-bottom:10px" id="dupe-${i}">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+          <div style="min-width:0">
+            <div style="font-size:13px;font-weight:600">${esc(p.keep.product_name)}</div>
+            <div class="muted" style="font-size:11px">
+              keep · ${esc(p.keep.retailer || "—")} · ${p.keep.quantity || 0} in stock · ${fmtMoney(p.keep.cost_price)}
+            </div>
+            <div style="font-size:13px;margin-top:6px">${esc(p.drop.product_name)}</div>
+            <div class="muted" style="font-size:11px">
+              merge in · ${esc(p.drop.retailer || "—")} · ${p.drop.quantity || 0} in stock · ${fmtMoney(p.drop.cost_price)}
+            </div>
+          </div>
+          <div style="text-align:right;white-space:nowrap">
+            <span class="${p.unsure ? "yellow" : "green"}" style="font-size:11px">
+              ${p.unsure ? "unsure" : "same product"} ${Math.round(p.confidence * 100)}%
+            </span>
+          </div>
+        </div>
+        ${p.reason ? `<div class="muted" style="font-size:11px;margin-top:6px">“${esc(p.reason)}”</div>` : ""}
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn btn-primary btn-sm" onclick="App.mergeDuplicate(${i})">Merge</button>
+          <button class="btn btn-ghost btn-sm" onclick="App.swapDuplicate(${i})">↕ Keep the other</button>
+          <button class="btn btn-ghost btn-sm" onclick="App.rejectDuplicate(${i})">Not the same</button>
+        </div>
+      </div>`).join("");
+
+    box.innerHTML = `${err}
+      <p class="muted" style="font-size:12px;margin:0 0 10px">
+        ${pairs.length} to review · ${_dupes.checked} similar pair${_dupes.checked === 1 ? "" : "s"} checked${
+          _dupes.asked ? `, ${_dupes.asked} sent to Claude` : " (all cached)"}.
+        Merging keeps the stock, batches and sales of both.
+      </p>
+      ${rows}
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Close</button>
+        <button type="button" class="btn btn-secondary" onclick="App._scanDuplicates(true)">Re-check with AI</button>
+      </div>`;
+  }
+
+  function swapDuplicate(i) {
+    const p = _dupes.pairs[i];
+    [p.keep, p.drop] = [p.drop, p.keep];
+    _renderDuplicates();
+  }
+
+  async function mergeDuplicate(i) {
+    const p = _dupes.pairs[i];
+    if (!confirm(`Merge "${p.drop.product_name}" into "${p.keep.product_name}"?\n\n`
+                 + `Stock, batches and sales move across. This can't be undone.`)) return;
+    try {
+      const r = await api.post("/api/inventory/merge",
+                               { keep_id: p.keep.id, drop_id: p.drop.id });
+      toast(`Merged — ${r.quantity} in stock @ ${fmtMoney(r.cost_price)}`, "success");
+      _dupes.pairs.splice(i, 1);
+      // Any other suggested pair naming the row we just deleted is now stale.
+      _dupes.pairs = _dupes.pairs.filter(
+        q => q.keep.id !== p.drop.id && q.drop.id !== p.drop.id);
+      _renderDuplicates();
+      loadInventory(); loadStats();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function rejectDuplicate(i) {
+    const p = _dupes.pairs[i];
+    try {
+      await api.post("/api/inventory/not-duplicate",
+                     { name_a: p.keep.product_name, name_b: p.drop.product_name });
+      _dupes.pairs.splice(i, 1);
+      _renderDuplicates();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   function _toggleOutOfStock() {
@@ -2523,7 +2643,8 @@ const App = (() => {
     showModal("Paste a cook report", `
       <p class="muted" style="font-size:12px;margin:0 0 10px">
         Paste the message you send the client. Each fee line becomes one entry, and
-        the maths is checked against the links before anything is saved.
+        the maths is checked against the links before anything is saved. If the
+        message doesn't follow the usual shape, Claude reads it instead.
       </p>
       <textarea id="bot-paste" class="input input-full" rows="10"
                 placeholder="ClientName&#10;Product x8&#10;  https://.../thank_you&#10;$30 x 8 = $240"></textarea>
@@ -2543,22 +2664,29 @@ const App = (() => {
       <div id="bot-paste-preview" style="margin-top:12px"></div>
       <div class="form-actions">
         <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="bot-paste-ai"
+                onclick="App.previewBotPaste(true)" title="Force a re-read with Claude">✨ Read with AI</button>
         <button type="button" class="btn btn-secondary" onclick="App.previewBotPaste()">Preview</button>
         <button type="button" class="btn btn-primary" id="bot-paste-import"
                 onclick="App.importBotPaste()" disabled>Import</button>
       </div>`);
   }
 
-  async function previewBotPaste() {
+  async function previewBotPaste(useAi) {
     const text = document.getElementById("bot-paste").value;
     const btn = document.getElementById("bot-paste-import");
+    const ai = document.getElementById("bot-paste-ai");
+    if (useAi && ai) { ai.disabled = true; ai.textContent = "Reading…"; }
     try {
-      _botParsed = await api.post("/api/bot-income/parse", { text });
+      _botParsed = await api.post("/api/bot-income/parse",
+                                  useAi ? { text, use_ai: true } : { text });
       _renderBotPastePreview();
     } catch (e) {
       document.getElementById("bot-paste-preview").innerHTML =
         `<div class="banner">${esc(e.message)}</div>`;
       btn.disabled = true;
+    } finally {
+      if (ai) { ai.disabled = false; ai.textContent = "✨ Read with AI"; }
     }
   }
 
@@ -2587,6 +2715,8 @@ const App = (() => {
     // truth, they just need to see where it disagrees with itself.
     const warn = (r.warnings || []).length
       ? `<div class="banner" style="margin:10px 0">${r.warnings.map(esc).join("<br>")}</div>` : "";
+    const aiErr = r.ai_error
+      ? `<div class="banner" style="margin:10px 0">${esc(r.ai_error)}</div>` : "";
 
     const total = jobs.reduce((n, j) => n + (j.fee || 0), 0);
     const checkouts = jobs.reduce((n, j) => n + (j.checkouts || 0), 0);
@@ -2595,7 +2725,7 @@ const App = (() => {
     const mismatch = !r._edited && r.stated_total != null
                      && Math.abs(r.stated_total - total) > 0.02;
 
-    box.innerHTML = `${warn}
+    box.innerHTML = `${aiErr}${warn}
       <div class="card fetch-list">${rows ||
         '<div class="empty" style="padding:14px">Nothing left to import.</div>'}</div>
       <p style="margin:10px 0 0;font-size:13px">
@@ -2603,6 +2733,7 @@ const App = (() => {
         ${checkouts} checkout${checkouts === 1 ? "" : "s"} ·
         <strong>${fmtMoney(total)}</strong>
         ${mismatch ? ` <span class="red">(message says ${fmtMoney(r.stated_total)})</span>` : ""}
+        ${r.source === "claude" ? ` <span class="muted">· read by Claude</span>` : ""}
         ${r._edited ? ` <span class="muted">· ${r.jobs.length} of ${r._originalCount} sections kept</span>` : ""}
       </p>`;
     btn.disabled = !(r.client && jobs.length);
@@ -4974,6 +5105,7 @@ const App = (() => {
     toggleOrder, openOrderModal, deleteOrder, duplicateOrder,
     _onOrderSelect, clearOrderSelection, deleteSelectedOrders, bulkUpdateOrderStatus,
     openInventoryModal, deleteInventoryItem, switchInvSubtab, _pickSuggestion, _toggleOutOfStock,
+    openDuplicatesModal, _scanDuplicates, mergeDuplicate, rejectDuplicate, swapDuplicate,
     openSaleModal, deleteSale, fulfillPresale, _doFulfill,
     loadPreorders, openPreorderModal, duplicatePreorder, deletePreorder, markPreorderArrived,
     openPasteEmailModal, _extractPastedEmail,

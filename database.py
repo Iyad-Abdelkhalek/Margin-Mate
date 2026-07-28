@@ -389,6 +389,18 @@ def init_db():
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS ix_match_queue_status ON match_queue(status);
+
+        -- Whether two inventory rows are the same product. Cached both ways
+        -- (the key is the two normalised names sorted) so a rescan never
+        -- re-asks about a pair already judged different.
+        CREATE TABLE IF NOT EXISTS dedupe_verdicts (
+            pair_key TEXT PRIMARY KEY,
+            same INTEGER NOT NULL,
+            confidence REAL,
+            decided_by TEXT,                -- claude | user
+            reason TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
     """)
 
     # Reminders + subscriptions + the preorder payment ledger
@@ -1207,6 +1219,131 @@ def resolve_match(queue_id, inventory_id):
     )
     conn.commit()
     conn.close()
+    return True
+
+
+def get_dedupe_verdicts() -> dict:
+    """Every cached same/different decision, keyed by pair_key."""
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM dedupe_verdicts").fetchall()
+    conn.close()
+    return {r["pair_key"]: {"same": bool(r["same"]), "confidence": r["confidence"],
+                            "decided_by": r["decided_by"], "reason": r["reason"]}
+            for r in rows}
+
+
+def save_dedupe_verdict(key, same, confidence, decided_by, reason=None):
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR REPLACE INTO dedupe_verdicts "
+        "(pair_key, same, confidence, decided_by, reason) VALUES (?, ?, ?, ?, ?)",
+        (key, 1 if same else 0, confidence, decided_by, reason),
+    )
+    conn.commit()
+    conn.close()
+    return True
+
+
+# Everything that points at an inventory row. Kept as one list so a merge can
+# never silently miss a table: a new reference gets added here or the merge
+# leaves an orphan.
+_INVENTORY_REFS = (
+    ("inventory_batches", "inventory_id"),
+    ("sales", "inventory_id"),
+    ("presales", "inventory_id"),
+    ("ebay_listings", "inventory_id"),
+    ("product_matches", "inventory_id"),
+    ("match_queue", "suggested_inventory_id"),
+)
+
+
+def merge_inventory_items(keep_id, drop_id):
+    """Fold `drop_id` into `keep_id` — one product, one row.
+
+    Stock and batches move rather than being recreated, so FIFO cost basis and
+    sales history survive the merge. The dropped row's wording is remembered as
+    a resolved match, so the next order using it links to the survivor instead
+    of splitting the product again.
+    """
+    keep_id, drop_id = int(keep_id), int(drop_id)
+    if keep_id == drop_id:
+        raise ValueError("Cannot merge an item into itself")
+
+    conn = get_conn()
+    try:
+        keep = conn.execute("SELECT * FROM inventory WHERE id = ?", (keep_id,)).fetchone()
+        drop = conn.execute("SELECT * FROM inventory WHERE id = ?", (drop_id,)).fetchone()
+        if not keep or not drop:
+            raise ValueError("Item not found")
+        keep, drop = dict(keep), dict(drop)
+
+        for table, column in _INVENTORY_REFS:
+            conn.execute(f"UPDATE {table} SET {column} = ? WHERE {column} = ?",
+                         (keep_id, drop_id))
+
+        keep_qty = int(keep.get("quantity") or 0)
+        drop_qty = int(drop.get("quantity") or 0)
+        keep_cost = float(keep.get("cost_price") or 0)
+        drop_cost = float(drop.get("cost_price") or 0)
+        total_qty = keep_qty + drop_qty
+        # Weighted average by the units each row is carrying, matching how
+        # cost_price is maintained everywhere else. With no stock on either
+        # side there is nothing to weight by, so keep the survivor's figure.
+        if total_qty > 0:
+            cost = round((keep_cost * keep_qty + drop_cost * drop_qty) / total_qty, 4)
+        else:
+            cost = keep_cost or drop_cost
+
+        note = (f"Merged in #{drop_id} \"{drop.get('product_name')}\""
+                + (f" ({drop['retailer']})" if drop.get("retailer") else "")
+                + f" - {drop_qty} unit(s) @ {drop_cost:.2f}")
+        notes = "\n".join(x for x in [(keep.get("notes") or "").strip(), note] if x)
+
+        conn.execute(
+            """UPDATE inventory SET quantity = ?, cost_price = ?, notes = ?,
+                   sale_price = ?, release_date = ?, presale_status = ?,
+                   retailer_presale = ?, sku = ?, category = ?, updated_at = ?
+               WHERE id = ?""",
+            (total_qty, cost, notes,
+             keep.get("sale_price") or drop.get("sale_price") or 0,
+             keep.get("release_date") or drop.get("release_date"),
+             keep.get("presale_status") or drop.get("presale_status"),
+             keep.get("retailer_presale") or drop.get("retailer_presale"),
+             keep.get("sku") or drop.get("sku"),
+             keep.get("category") or drop.get("category"),
+             _now(), keep_id),
+        )
+        conn.execute("DELETE FROM inventory WHERE id = ?", (drop_id,))
+
+        import product_matcher
+        import inventory_dedupe
+        conn.execute(
+            "INSERT OR REPLACE INTO product_matches "
+            "(source_name, retailer, inventory_id, confidence, decided_by) "
+            "VALUES (?, ?, ?, 1.0, 'merge')",
+            (product_matcher.normalise(drop.get("product_name")),
+             drop.get("retailer") or "", keep_id),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO dedupe_verdicts "
+            "(pair_key, same, confidence, decided_by, reason) VALUES (?, 1, 1.0, 'user', ?)",
+            (inventory_dedupe.pair_key(keep.get("product_name"), drop.get("product_name")),
+             "merged by user"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"id": keep_id, "quantity": total_qty, "cost_price": cost,
+            "merged": drop.get("product_name")}
+
+
+def reject_duplicate(name_a, name_b):
+    """Record that two inventory names are NOT the same product, so the scan
+    stops suggesting them."""
+    import inventory_dedupe
+    save_dedupe_verdict(inventory_dedupe.pair_key(name_a, name_b),
+                        False, 1.0, "user", "marked different by user")
     return True
 
 

@@ -423,10 +423,14 @@ def api_parse_bot_message():
     """Preview a pasted cook report. Parses only — nothing is saved until the
     user confirms, so a misread can't quietly create income rows."""
     import bot_message
-    text = (request.json or {}).get("text", "")
+    data = request.json or {}
+    text = data.get("text", "")
     if not str(text).strip():
         return jsonify({"error": "Paste a message first"}), 400
-    return jsonify(bot_message.parse_bot_message(text))
+    # use_ai: None lets the rules parser win when it reads the message cleanly
+    # and only pays for a model call when it doesn't; True forces a re-read.
+    return jsonify(bot_message.parse_report(
+        text, cfg=load_config(), use_ai=data.get("use_ai")))
 
 
 @app.route("/api/bot-income/import", methods=["POST"])
@@ -570,6 +574,40 @@ def api_match_test():
             database, name, retailer=data.get("retailer"), cfg=load_config()))
     except Exception as e:
         return jsonify({"error": str(e)}), 502
+
+
+@app.route("/api/inventory/duplicates", methods=["GET"])
+def api_inventory_duplicates():
+    """Inventory rows that look like the same product split across two lines."""
+    import inventory_dedupe
+    try:
+        return jsonify(inventory_dedupe.find_duplicates(
+            database, cfg=load_config(),
+            recheck=request.args.get("recheck") == "1"))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route("/api/inventory/merge", methods=["POST"])
+def api_inventory_merge():
+    """Fold one inventory row into another. Destructive, so the UI confirms."""
+    data = request.json or {}
+    try:
+        return jsonify(database.merge_inventory_items(
+            data.get("keep_id"), data.get("drop_id")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/inventory/not-duplicate", methods=["POST"])
+def api_inventory_not_duplicate():
+    """Remember that two names are different products, so the scan drops them."""
+    data = request.json or {}
+    a, b = (data.get("name_a") or "").strip(), (data.get("name_b") or "").strip()
+    if not a or not b:
+        return jsonify({"error": "name_a and name_b are required"}), 400
+    database.reject_duplicate(a, b)
+    return jsonify({"success": True})
 
 
 # ── Fetcher: review order emails before importing ────────────────────────────
