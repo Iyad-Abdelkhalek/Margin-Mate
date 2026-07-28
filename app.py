@@ -418,6 +418,46 @@ def api_get_bot_income():
     return jsonify(database.get_bot_income(request.args.get("status")))
 
 
+@app.route("/api/bot-income/parse", methods=["POST"])
+def api_parse_bot_message():
+    """Preview a pasted cook report. Parses only — nothing is saved until the
+    user confirms, so a misread can't quietly create income rows."""
+    import bot_message
+    text = (request.json or {}).get("text", "")
+    if not str(text).strip():
+        return jsonify({"error": "Paste a message first"}), 400
+    return jsonify(bot_message.parse_bot_message(text))
+
+
+@app.route("/api/bot-income/import", methods=["POST"])
+def api_import_bot_message():
+    """Create one income row per job from a reviewed report."""
+    data = request.json or {}
+    client = (data.get("client") or "").strip()
+    if not client:
+        return jsonify({"error": "Client is required"}), 400
+    jobs = data.get("jobs") or []
+    if not jobs:
+        return jsonify({"error": "Nothing to import"}), 400
+
+    created, errors = [], []
+    for job in jobs:
+        try:
+            created.append(database.add_bot_income({
+                "client": client,
+                "drop_name": job.get("drop_name"),
+                "fee": job.get("fee"),
+                "checkouts": job.get("checkouts"),
+                "income_date": data.get("income_date"),
+                "status": data.get("status") or "unpaid",
+                # Keep the links: they're the proof behind the invoice.
+                "notes": "\n".join(job.get("urls") or []) or job.get("notes"),
+            }))
+        except ValueError as e:
+            errors.append(f"{job.get('drop_name', '?')}: {e}")
+    return jsonify({"success": True, "created": len(created), "errors": errors}), 201
+
+
 @app.route("/api/bot-income/stats", methods=["GET"])
 def api_bot_income_stats():
     return jsonify(database.get_bot_income_stats(

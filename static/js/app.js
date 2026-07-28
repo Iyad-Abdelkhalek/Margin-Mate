@@ -2514,6 +2514,103 @@ const App = (() => {
     };
   }
 
+  // ── Paste a cook report ─────────────────────────────────────────
+  let _botParsed = null;
+
+  function openBotPasteModal() {
+    _botParsed = null;
+    const today = new Date().toISOString().slice(0, 10);
+    showModal("Paste a cook report", `
+      <p class="muted" style="font-size:12px;margin:0 0 10px">
+        Paste the message you send the client. Each fee line becomes one entry, and
+        the maths is checked against the links before anything is saved.
+      </p>
+      <textarea id="bot-paste" class="input input-full" rows="10"
+                placeholder="ClientName&#10;Product x8&#10;  https://.../thank_you&#10;$30 x 8 = $240"></textarea>
+      <div class="form-row" style="margin-top:12px">
+        <div class="form-group">
+          <label class="label">Date</label>
+          <input id="bot-paste-date" class="input input-full" type="date" value="${today}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Status</label>
+          <select id="bot-paste-status" class="select input-full">
+            <option value="unpaid">Unpaid</option>
+            <option value="paid">Paid</option>
+          </select>
+        </div>
+      </div>
+      <div id="bot-paste-preview" style="margin-top:12px"></div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="button" class="btn btn-secondary" onclick="App.previewBotPaste()">Preview</button>
+        <button type="button" class="btn btn-primary" id="bot-paste-import"
+                onclick="App.importBotPaste()" disabled>Import</button>
+      </div>`);
+  }
+
+  async function previewBotPaste() {
+    const text = document.getElementById("bot-paste").value;
+    const box = document.getElementById("bot-paste-preview");
+    const btn = document.getElementById("bot-paste-import");
+    try {
+      const r = await api.post("/api/bot-income/parse", { text });
+      _botParsed = r;
+      const rows = (r.jobs || []).map(j => `
+        <div class="fetch-row" style="cursor:default">
+          <div class="fetch-row-info">
+            <div class="fetch-row-title">${esc(j.drop_name)}</div>
+            <div class="fetch-row-meta">
+              ${j.checkouts} checkout${j.checkouts === 1 ? "" : "s"} @ ${fmtMoney(j.rate)}
+              ${j.multiplier !== 1 ? " × " + j.multiplier + (j.multiplier_label ? " (" + esc(j.multiplier_label) + ")" : "") : ""}
+              · ${j.urls.length} link${j.urls.length === 1 ? "" : "s"}
+            </div>
+          </div>
+          <div class="fetch-row-amt green">${fmtMoney(j.fee)}</div>
+        </div>`).join("");
+
+      // Warnings are shown but never block: the message is the source of truth,
+      // the user just needs to see where it disagrees with itself.
+      const warn = (r.warnings || []).length
+        ? `<div class="banner" style="margin:10px 0">${r.warnings.map(esc).join("<br>")}</div>` : "";
+
+      const mismatch = r.stated_total != null && Math.abs(r.stated_total - r.total) > 0.02;
+      box.innerHTML = `${warn}
+        <div class="card fetch-list">${rows || '<div class="empty" style="padding:14px">Nothing recognised.</div>'}</div>
+        <p style="margin:10px 0 0;font-size:13px">
+          <strong>${esc(r.client || "No client")}</strong> ·
+          ${r.checkouts} checkout${r.checkouts === 1 ? "" : "s"} ·
+          <strong>${fmtMoney(r.total)}</strong>
+          ${mismatch ? ` <span class="red">(message says ${fmtMoney(r.stated_total)})</span>` : ""}
+        </p>`;
+      btn.disabled = !(r.client && (r.jobs || []).length);
+    } catch (e) {
+      box.innerHTML = `<div class="banner">${esc(e.message)}</div>`;
+      btn.disabled = true;
+    }
+  }
+
+  async function importBotPaste() {
+    if (!_botParsed) return;
+    const btn = document.getElementById("bot-paste-import");
+    btn.disabled = true; btn.textContent = "Importing…";
+    try {
+      const r = await api.post("/api/bot-income/import", {
+        client: _botParsed.client,
+        jobs: _botParsed.jobs,
+        income_date: document.getElementById("bot-paste-date").value || null,
+        status: document.getElementById("bot-paste-status").value,
+      });
+      _hideModal();
+      toast(`Imported ${r.created} entr${r.created === 1 ? "y" : "ies"}`, "success");
+      loadBotIncome();
+      loadStats();
+    } catch (e) {
+      toast(e.message, "error");
+      btn.disabled = false; btn.textContent = "Import";
+    }
+  }
+
   async function toggleBotPaid(id, current) {
     try {
       await api.put("/api/bot-income/" + id, { status: current === "paid" ? "unpaid" : "paid" });
@@ -4864,6 +4961,7 @@ const App = (() => {
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
     loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
     loadBotIncome, openBotIncomeModal, toggleBotPaid, deleteBotIncome,
+    openBotPasteModal, previewBotPaste, importBotPaste,
     runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,

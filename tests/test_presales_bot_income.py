@@ -206,3 +206,108 @@ def test_presales_and_bot_income_tabs_are_wired():
                "toggleBotPaid", "deleteBotIncome"):
         assert f"function {fn}" in js, f"{fn} missing"
         assert f"{fn}," in js, f"{fn} not exported"
+
+
+# ── pasting a cook report ────────────────────────────────────────────────────
+
+REPORT = """RedRobot
+Hot Wheels KPop Demon Hunters Porsche 911 GT3 R x8 (2 per order)
+  https://creations.mattel.com/checkouts/c/aaa/thank_you
+  https://creations.mattel.com/checkouts/c/bbb/thank_you
+  https://creations.mattel.com/checkouts/c/ccc/thank_you
+  https://creations.mattel.com/checkouts/c/ddd/thank_you
+  https://creations.mattel.com/checkouts/c/eee/thank_you
+  https://creations.mattel.com/checkouts/c/fff/thank_you
+  https://creations.mattel.com/checkouts/c/ggg/thank_you
+  https://creations.mattel.com/checkouts/c/hhh/thank_you
+$30 x 8 x 0.9 (Bulk Discount) = $216
+
+  Pokemon TCG - Mega Evolutions 2.5 x2
+  https://www.jbhifi.com.au/checkouts/c/iii/thank_you
+  https://www.jbhifi.com.au/checkouts/c/jjj/thank_you
+$25 x 2 = $50
+
+Total = $216 + $50
+= $266"""
+
+
+def test_report_parses_into_one_job_per_fee_line():
+    import bot_message
+    r = bot_message.parse_bot_message(REPORT)
+    assert r["client"] == "RedRobot"
+    assert len(r["jobs"]) == 2
+    assert r["total"] == 266.0 and r["stated_total"] == 266.0
+    assert r["checkouts"] == 10
+    assert r["warnings"] == []
+
+
+def test_bulk_discount_multiplier_is_applied():
+    import bot_message
+    job = bot_message.parse_bot_message(REPORT)["jobs"][0]
+    assert job["rate"] == 30.0
+    assert job["multiplier"] == 0.9
+    assert job["multiplier_label"] == "Bulk Discount"
+    assert job["fee"] == 216.0            # 30 x 8 x 0.9
+    assert len(job["urls"]) == 8
+
+
+def test_units_per_order_note_does_not_inflate_the_checkout_count():
+    """'(2 per order)' describes units inside each order — the fee is per
+    successful checkout, so 8 links is 8 checkouts, not 16."""
+    import bot_message
+    job = bot_message.parse_bot_message(REPORT)["jobs"][0]
+    assert job["checkouts"] == 8
+    assert "2 per order" in job["drop_name"]
+
+
+def test_arithmetic_that_does_not_multiply_out_is_flagged():
+    import bot_message
+    r = bot_message.parse_bot_message("Client\nThing x8\n$30 x 8 = $200\n")
+    assert any("$240.00" in w and "$200.00" in w for w in r["warnings"])
+
+
+def test_link_count_disagreeing_with_the_fee_is_flagged():
+    import bot_message
+    r = bot_message.parse_bot_message(
+        "Client\nThing x8\n  https://a/thank_you\n  https://b/thank_you\n$30 x 8 = $240\n")
+    assert any("2 checkout link" in w for w in r["warnings"])
+
+
+def test_grand_total_mismatch_is_flagged():
+    import bot_message
+    r = bot_message.parse_bot_message(
+        "Client\nA x2\n$10 x 2 = $20\nB x3\n$10 x 3 = $30\nTotal = $99\n")
+    assert any("add to $50.00" in w and "$99.00" in w for w in r["warnings"])
+
+
+def test_a_product_with_no_fee_line_is_reported_not_dropped(db):
+    import bot_message
+    r = bot_message.parse_bot_message("Client\nOrphan x3\n  https://a/thank_you\n")
+    assert any("Orphan" in w for w in r["warnings"])
+
+
+def test_import_creates_one_entry_per_job_and_keeps_the_links(db):
+    import bot_message
+    import app as flask_app
+
+    parsed = bot_message.parse_bot_message(REPORT)
+    client = flask_app.app.test_client()
+    res = client.post("/api/bot-income/import", json={
+        "client": parsed["client"], "jobs": parsed["jobs"],
+        "income_date": "2026-07-28", "status": "unpaid"})
+    assert res.status_code == 201 and res.get_json()["created"] == 2
+
+    rows = db.get_bot_income()
+    assert len(rows) == 2
+    assert sum(r["fee"] for r in rows) == 266.0
+    assert sum(r["checkouts"] for r in rows) == 10
+    # the checkout links are the proof behind the invoice, so they're kept
+    big = next(r for r in rows if r["fee"] == 216.0)
+    assert len([u for u in (big["notes"] or "").splitlines() if u]) == 8
+
+
+def test_import_rejects_a_report_with_no_client(db):
+    import app as flask_app
+    r = flask_app.app.test_client().post("/api/bot-income/import",
+                                         json={"jobs": [{"fee": 10}]})
+    assert r.status_code == 400
