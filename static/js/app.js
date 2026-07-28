@@ -107,7 +107,9 @@ const App = (() => {
   }
 
   // ── eBay AU fee engine (shared by fee calculator, sale modal, research) ──────
-  let _ebaySelling = { selling_plan: "pro", below_standard: false, abn_exempt: false };
+  // ad_rate is a FRACTION here (0.03); config stores ad_rate_pct (3) because
+  // that's the number eBay shows and the user types.
+  let _ebaySelling = { selling_plan: "pro", below_standard: false, abn_exempt: false, ad_rate: 0 };
   // Set when the user types their own selling fee; stops auto-fill overwriting it.
   let _saleFeesTouched = false;
   // eBay runs 'no final value fee' / '50% off' promos; percentage off the FVF.
@@ -127,9 +129,16 @@ const App = (() => {
         selling_plan:   e.selling_plan   || "pro",
         below_standard: !!e.below_standard,
         abn_exempt:     !!e.abn_exempt,
+        ad_rate:        _adRate(e.ad_rate_pct),
       };
     } catch(_) {}
     return _ebaySelling;
+  }
+
+  // Percent in config -> fraction for the engine. Clamped: an ad rate above
+  // 100% isn't a thing, and a negative one would pay the seller.
+  function _adRate(pct) {
+    return Math.min(1, Math.max(0, (parseFloat(pct) || 0) / 100));
   }
 
   // eBay AU fee structure, May 2026. Rates are GST-inclusive.
@@ -139,11 +148,17 @@ const App = (() => {
   const EBAY_RATE_HIGH = 0.025;   // above $4,000
 
   function calcEbayFees({ salePrice = 0, postage = 0, plan, belowStandard, intl, abnExempt,
-                          fvfDiscount = 0, severeBelowStandard }) {
+                          fvfDiscount = 0, severeBelowStandard, adRate, promoted }) {
     plan          = plan          ?? _ebaySelling.selling_plan;
     belowStandard = belowStandard ?? _ebaySelling.below_standard;
     abnExempt     = abnExempt     ?? _ebaySelling.abn_exempt;
     severeBelowStandard = severeBelowStandard ?? _ebaySelling.below_standard_severe;
+    // Promoted Listings Standard: the seller's ad rate off the whole sale.
+    // Defaults to the store-wide rate, since every listing is promoted, but a
+    // sale eBay didn't attribute to the ad carries no ad fee — hence the flag.
+    adRate        = adRate ?? _ebaySelling.ad_rate ?? 0;
+    adRate        = Math.min(1, Math.max(0, parseFloat(adRate) || 0));
+    promoted      = promoted ?? true;
     intl          = !!intl;
     // Promotions ("0% final value fees", "50% off FVF") discount the final
     // value fee only — the below-standard penalty and international surcharge
@@ -177,13 +192,18 @@ const App = (() => {
     const penalty = total * penaltyRate;
     const intlFee = intl ? total * 0.03 : 0;    // 3% incl GST, any tier
 
+    // The ad fee is charged on the whole sale, independent of the final value
+    // fee — an FVF promo doesn't discount it, and the free tier still pays it.
+    const adFee = promoted ? total * adRate : 0;
+
     const gst = 0;      // retained for callers/UI; rates above already include it
-    const totalFees = fixedFee + fvf + penalty + intlFee;
+    const totalFees = fixedFee + fvf + penalty + intlFee + adFee;
     const takeHome  = total - totalFees;
     return {
       total, plan, belowStandard, severeBelowStandard, intl, abnExempt,
       fixedFee, fvf1, fvf2, fvf, fvfCapped: false, penalty, penaltyRate, intlFee, gst,
       fvfDiscount, fvfBeforeDiscount, fvfDiscountAmount,
+      adRate, promoted, adFee,
       totalFees, takeHome,
     };
   }
@@ -1330,7 +1350,12 @@ const App = (() => {
     }
 
     const intl = !!document.getElementById("s-ebay-intl")?.checked;
-    const fees = calcEbayFees({ salePrice: totalSale, intl, fvfDiscount: _saleFeeDiscount / 100 });
+    // The toggle only exists once the box has rendered; before then fall back
+    // to the store default rather than reading `false` off a missing element.
+    const promotedEl = document.getElementById("s-ebay-promoted");
+    const promoted = promotedEl ? promotedEl.checked : _ebaySelling.ad_rate > 0;
+    const fees = calcEbayFees({ salePrice: totalSale, intl, promoted,
+                                fvfDiscount: _saleFeeDiscount / 100 });
 
     if (feesEl && !_saleFeesTouched) {
       feesEl.value = fees.totalFees.toFixed(2);
@@ -1356,6 +1381,12 @@ const App = (() => {
         <input type="checkbox" id="s-ebay-intl" ${intl ? "checked" : ""} onchange="App._saleTotalProfit()" />
         International sale (+3% fee)
       </label>
+      ${_ebaySelling.ad_rate > 0 ? `
+      <label class="sale-intl-toggle" style="margin-top:4px">
+        <input type="checkbox" id="s-ebay-promoted" ${promoted ? "checked" : ""}
+               onchange="App._saleTotalProfit()" />
+        Promoted sale (+${(_ebaySelling.ad_rate * 100).toFixed(2).replace(/\.?0+$/, "")}% ad fee)
+      </label>` : ""}
       <label class="sale-intl-toggle" style="margin-top:4px">
         Fee promo
         <select id="s-fee-discount" class="select" style="margin-left:8px;padding:2px 6px;font-size:12px"
@@ -1369,6 +1400,8 @@ const App = (() => {
         ${promo ? `
         <div class="sfr"><span>Final value fee</span><span>-${fmtMoney(fees.fvfBeforeDiscount)}</span></div>
         <div class="sfr"><span>Promo (${_saleFeeDiscount}% off)</span><span class="green">+${fmtMoney(fees.fvfDiscountAmount)}</span></div>` : ""}
+        ${fees.adFee > 0 && !_saleFeesTouched ? `
+        <div class="sfr"><span>Promoted Listings ad fee</span><span class="red">-${fmtMoney(fees.adFee)}</span></div>` : ""}
         <div class="sfr"><span>eBay Fees${_saleFeesTouched ? " (manual)" : ""}</span><span class="red">-${fmtMoney(applied)}</span></div>
         <div class="sfr"><span>Net Revenue</span><span class="green">${fmtMoney(netRevenue)}</span></div>
         <div class="sfr sfr-profit"><span>Profit</span><span class="${pcls}">${profit>=0?"+":""}${fmtMoney(profit)}</span></div>
@@ -3162,12 +3195,14 @@ const App = (() => {
       if (bsEl) bsEl.checked = !!ebay.below_standard;
       const sevEl = document.getElementById("ebay-below-standard-severe");
       if (sevEl) sevEl.checked = !!ebay.below_standard_severe;
+      _setVal("ebay-ad-rate", ebay.ad_rate_pct ?? "");
       // keep the shared fee engine in sync
       _ebaySelling = {
         selling_plan:          ebay.selling_plan || "pro",
         below_standard:        !!ebay.below_standard,
         below_standard_severe: !!ebay.below_standard_severe,
         abn_exempt:            !!ebay.abn_exempt,
+        ad_rate:               _adRate(ebay.ad_rate_pct),
       };
       _renderEbayTierStatus();
 
@@ -3233,9 +3268,11 @@ const App = (() => {
       data.selling_plan   = planEl.value;
       data.below_standard = !!document.getElementById("ebay-below-standard")?.checked;
       data.below_standard_severe = !!document.getElementById("ebay-below-standard-severe")?.checked;
+      data.ad_rate_pct    = parseFloat(document.getElementById("ebay-ad-rate")?.value) || 0;
       _ebaySelling = { selling_plan: data.selling_plan, below_standard: data.below_standard,
                        below_standard_severe: data.below_standard_severe,
-                       abn_exempt: !!_ebaySelling.abn_exempt };
+                       abn_exempt: !!_ebaySelling.abn_exempt,
+                       ad_rate: _adRate(data.ad_rate_pct) };
     }
     try {
       await api.post("/api/ebay/save-settings", data);
@@ -3890,7 +3927,8 @@ const App = (() => {
         <input type="checkbox" ${_researchIntl ? "checked" : ""} onchange="App._toggleResearchIntl(this.checked)" />
         International sale (+3% fee)
       </label>
-      <p class="research-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}</p>`;
+      <p class="research-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}${
+        fees.adFee > 0 ? ` · incl. ${(fees.adRate * 100).toFixed(2).replace(/\.?0+$/, "")}% ad fee` : ""}</p>`;
   }
 
   function _toggleResearchIntl(checked) {
@@ -3921,6 +3959,9 @@ const App = (() => {
     if (below) below.checked = _ebaySelling.below_standard;
     const abn = document.getElementById("fc-abn");
     if (abn) abn.checked = _ebaySelling.abn_exempt;
+    const ad = document.getElementById("fc-ad-rate");
+    if (ad && ad.value === "" && _ebaySelling.ad_rate > 0)
+      ad.value = +(_ebaySelling.ad_rate * 100).toFixed(2);
   }
 
   function _feeCalcInput() {
@@ -3937,6 +3978,7 @@ const App = (() => {
       el.innerHTML = `<div class="empty-state"><div class="empty-state-icon" style="font-size:40px">🧮</div><p>Enter a sale price to see your itemised eBay fee breakdown and take-home.</p></div>`;
       return;
     }
+    const adEl = document.getElementById("fc-ad-rate");
     const f = calcEbayFees({
       salePrice:     price,
       postage:       postage,
@@ -3944,6 +3986,8 @@ const App = (() => {
       intl:          !!document.getElementById("fc-intl")?.checked,
       belowStandard: !!document.getElementById("fc-below")?.checked,
       abnExempt:     !!document.getElementById("fc-abn")?.checked,
+      // Blank means "use my store rate"; a typed 0 means "not promoted".
+      adRate:        adEl && adEl.value !== "" ? _adRate(adEl.value) : undefined,
     });
     el.innerHTML = _feeBreakdownHtml(f, price, postage);
   }
@@ -3957,17 +4001,22 @@ const App = (() => {
     rows += line("Total Transaction Value", `<strong>${fmtMoney(f.total)}</strong>`);
     rows += `<div class="fc-divider"></div>`;
     if (f.plan === "pro") {
+      // Itemised without this the lines don't sum to the total shown below.
+      if (f.fixedFee > 0) rows += line("Fixed Fee (per order)", "-" + fmtMoney(f.fixedFee), "red");
       if (f.fvfCapped) {
         rows += line("Final Value Fee (capped at $440)", "-" + fmtMoney(f.fvf), "red");
       } else {
         rows += line("Final Value Fee (13.4%)", "-" + fmtMoney(f.fvf1), "red");
-        if (f.fvf2 > 0) rows += line("FVF Tier 2 (2.4%)", "-" + fmtMoney(f.fvf2), "red");
+        if (f.fvf2 > 0) rows += line("FVF Tier 2 (2.5%)", "-" + fmtMoney(f.fvf2), "red");
       }
     } else {
       rows += line("Transaction Fee (Free plan)", fmtMoney(0));
     }
     if (f.penalty > 0) rows += line("Below Standard Penalty (5.5%)", "-" + fmtMoney(f.penalty), "red");
     if (f.intlFee > 0) rows += line("International Fee (3%)", "-" + fmtMoney(f.intlFee), "red");
+    if (f.adFee > 0)
+      rows += line(`Promoted Listings (${(f.adRate * 100).toFixed(2).replace(/\.?0+$/, "")}%)`,
+                   "-" + fmtMoney(f.adFee), "red");
     if (f.gst > 0)     rows += line("GST on Fees (10%)", "-" + fmtMoney(f.gst), "red");
     rows += `<div class="fc-divider"></div>`;
     rows += line("Total Fees", "-" + fmtMoney(f.totalFees), "red");

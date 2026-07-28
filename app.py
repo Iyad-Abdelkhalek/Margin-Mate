@@ -1381,7 +1381,7 @@ def api_ebay_save_settings():
         ebay["app_token_client"] = ""
     for k in ("client_id", "client_secret", "ru_name", "environment", "marketplace",
               "selling_plan", "below_standard", "abn_exempt",
-              "below_standard_severe"):
+              "below_standard_severe", "ad_rate_pct"):
         if k in data:
             ebay[k] = data[k]
     cfg["ebay"] = ebay

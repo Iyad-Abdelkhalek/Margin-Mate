@@ -13,7 +13,7 @@ JS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
 
 
 def test_fee_engine_accepts_a_discount():
-    assert "fvfDiscount = 0, severeBelowStandard }" in JS
+    assert "fvfDiscount = 0, severeBelowStandard, adRate, promoted }" in JS
     # clamped to 0..1 so a stray value can't invert or over-credit the fee
     assert "Math.min(1, Math.max(0, parseFloat(fvfDiscount) || 0))" in JS
 
@@ -38,7 +38,8 @@ def test_rates_are_gst_inclusive_not_gst_on_top():
     assert "const gst = 0;" in body
     assert "(fvf + penalty + intlFee) * 0.10" not in body
     # the total is the sum of the components, with no GST uplift
-    assert "const totalFees = fixedFee + fvf + penalty + intlFee;" in body
+    assert "const totalFees = fixedFee + fvf + penalty + intlFee + adFee;" in body
+    assert "* 0.10" not in body
 
 
 def test_promo_options_cover_the_common_ebay_offers():
@@ -86,3 +87,52 @@ def test_free_tier_pays_no_final_value_fee():
 def test_below_standard_escalates_after_four_months():
     body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
     assert "severeBelowStandard ? 0.066 : 0.055" in body
+
+
+# ── Promoted Listings ad fee ────────────────────────────────────────────────
+# Every listing in the user's store is promoted, so the ad rate is a store-wide
+# setting rather than something typed per sale.
+
+def test_ad_rate_is_stored_as_a_percent_and_used_as_a_fraction():
+    """3 in settings, 0.03 in the engine - the classic place this goes wrong."""
+    assert "function _adRate(pct)" in JS
+    assert "Math.min(1, Math.max(0, (parseFloat(pct) || 0) / 100))" in JS
+    assert "ad_rate:        _adRate(e.ad_rate_pct)," in JS
+
+
+def test_ad_fee_is_charged_on_the_whole_sale():
+    body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
+    assert "const adFee = promoted ? total * adRate : 0;" in body
+
+
+def test_ad_fee_is_in_the_total_and_survives_an_fvf_promo():
+    """A '0% final value fees' promo doesn't touch the ad fee - it's a separate
+    charge, so it must be added after the discount and computed from `total`."""
+    body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
+    assert "const totalFees = fixedFee + fvf + penalty + intlFee + adFee;" in body
+    assert body.index("fvf -= fvfDiscountAmount;") < body.index("const adFee =")
+
+
+def test_the_free_tier_still_pays_the_ad_fee():
+    """The ad fee isn't part of the final value fee, so it isn't gated on isPro."""
+    body = JS[JS.index("function calcEbayFees"):JS.index("const planLabel")]
+    ad_line = body[body.index("const adFee ="):]
+    assert "isPro" not in ad_line.split("\n")[0]
+
+
+def test_a_sale_ebay_did_not_attribute_can_drop_the_ad_fee():
+    """Promoted Listings only bills when the sale came through the ad."""
+    assert 'id="s-ebay-promoted"' in JS
+    assert "const promoted = promotedEl ? promotedEl.checked : _ebaySelling.ad_rate > 0;" in JS
+
+
+def test_the_ad_rate_is_saved_with_the_selling_plan():
+    assert 'data.ad_rate_pct    = parseFloat(document.getElementById("ebay-ad-rate")?.value) || 0;' in JS
+    import pathlib as _p
+    app_py = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert '"below_standard_severe", "ad_rate_pct"' in app_py
+
+
+def test_the_fee_calculator_can_override_the_store_rate():
+    """A blank box means 'use my store rate'; a typed 0 means 'not promoted'."""
+    assert 'adRate:        adEl && adEl.value !== "" ? _adRate(adEl.value) : undefined,' in JS
