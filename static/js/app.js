@@ -2948,6 +2948,8 @@ const App = (() => {
   // ── Fetcher (review order emails before importing) ──────────────
   let _fetchCandidates = [];
   let _fetcherLoaded = false;
+  // True when the last fetch spanned more than one mailbox, so rows say which.
+  let _fetchMultiAccount = false;
 
   async function _initFetcher() {
     if (_fetcherLoaded) return;
@@ -2967,6 +2969,17 @@ const App = (() => {
         o.value = m; o.textContent = m; sel.appendChild(o);
       });
     } catch (e) { /* leave "All retailers" */ }
+    try {
+      const accounts = await api.get("/api/fetcher/accounts");
+      const sel = document.getElementById("fetch-account");
+      accounts.forEach(a => {
+        const o = document.createElement("option");
+        o.value = a.username; o.textContent = a.username; sel.appendChild(o);
+      });
+      // One mailbox: the picker is noise, so hide it rather than offer a
+      // choice of one.
+      if (accounts.length < 2) sel.closest(".form-group")?.style.setProperty("display", "none");
+    } catch (e) { /* leave "All accounts" */ }
   }
 
   async function runFetcher() {
@@ -2975,12 +2988,15 @@ const App = (() => {
     const since = document.getElementById("fetch-from").value || null;
     const before = document.getElementById("fetch-to").value || null;
     const merchant = document.getElementById("fetch-merchant").value || null;
+    const account = document.getElementById("fetch-account")?.value || null;
 
     btn.disabled = true; btn.textContent = "Fetching…";
-    box.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📨</div><p>Scanning your inbox…</p></div>`;
+    box.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📨</div>
+      <p>Scanning ${account ? esc(account) : "your inbox"}…</p></div>`;
     try {
-      const r = await api.post("/api/fetcher/fetch", { since, before, merchant });
+      const r = await api.post("/api/fetcher/fetch", { since, before, merchant, account });
       _fetchCandidates = r.candidates || [];
+      _fetchMultiAccount = new Set(_fetchCandidates.map(c => c.account).filter(Boolean)).size > 1;
       _renderFetcherResults();
     } catch (e) {
       box.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><p>${esc(e.message)}</p></div>`;
@@ -3007,6 +3023,10 @@ const App = (() => {
       if (c.already_imported) badges.push(`<span class="badge badge-cancelled">Already imported</span>`);
       if (c.needs_review) badges.push(`<span class="badge badge-shipped">Needs review</span>`);
       const dim = c.already_imported ? ' style="opacity:.55"' : "";
+      // Only worth showing when more than one mailbox is in play — otherwise
+      // it's the same string on every row.
+      const acct = _fetchMultiAccount && c.account
+        ? ` · <span class="muted">${esc(c.account)}</span>` : "";
       return `<label class="fetch-row"${dim}>
         <input type="checkbox" class="fetch-cb" data-id="${c._id}" ${c._selected ? "checked" : ""}
                onchange="App._onFetchSelect(${c._id}, this.checked)" />
@@ -3015,7 +3035,7 @@ const App = (() => {
           <div class="fetch-row-title">${esc(c.item_description || c.email_subject || "Untitled order")}</div>
           <div class="fetch-row-meta">
             ${c.order_number ? `<span class="order-num">${esc(c.order_number)}</span> · ` : ""}
-            ${c.status || "?"}${c.quantity ? ` · qty ${c.quantity}` : ""}${c.order_date ? ` · ${fmtDate(c.order_date)}` : ""}${c.email_count > 1 ? ` · ${c.email_count} emails` : ""}
+            ${c.status || "?"}${c.quantity ? ` · qty ${c.quantity}` : ""}${c.order_date ? ` · ${fmtDate(c.order_date)}` : ""}${c.email_count > 1 ? ` · ${c.email_count} emails` : ""}${acct}
             ${badges.length ? " · " + badges.join(" ") : ""}
           </div>
         </div>

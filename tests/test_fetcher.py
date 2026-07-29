@@ -151,3 +151,83 @@ def test_merchants_endpoint_lists_retailers(db, client):
     r = client.get("/api/fetcher/merchants")
     assert r.status_code == 200
     assert "Amazon" in r.get_json()
+
+
+# ── choosing which mailbox to scan ───────────────────────────────────────────
+
+TWO_ACCOUNTS = {"imap": {"accounts": [
+    {"host": "imap.gmail.com", "port": 993, "username": "a@example.com", "password": "x"},
+    {"host": "imap.gmail.com", "port": 993, "username": "b@example.com", "password": "y"},
+]}, "merchants": {}}
+
+
+def _stub_collect(monkeypatch, seen):
+    """Record which accounts _collect_account was asked for, and hand back one
+    candidate tagged with that mailbox."""
+    def fake(self, account, merchant_filter, since, before):
+        seen.append(account["username"])
+        return [{"email_uid": f"X:{account['username']}", "merchant": "Target",
+                 "order_number": account["username"][0].upper(), "order_date": "2026-07-01"}]
+    monkeypatch.setattr(ep.EmailChecker, "_collect_account", fake)
+
+
+def test_all_accounts_are_scanned_by_default(db, monkeypatch):
+    seen = []
+    _stub_collect(monkeypatch, seen)
+    ep.EmailChecker(TWO_ACCOUNTS).collect_candidates()
+    assert seen == ["a@example.com", "b@example.com"]
+
+
+def test_choosing_an_account_scans_only_that_one(db, monkeypatch):
+    seen = []
+    _stub_collect(monkeypatch, seen)
+    ep.EmailChecker(TWO_ACCOUNTS).collect_candidates(account_filter="b@example.com")
+    assert seen == ["b@example.com"]
+
+
+def test_the_account_choice_is_case_insensitive(db, monkeypatch):
+    seen = []
+    _stub_collect(monkeypatch, seen)
+    ep.EmailChecker(TWO_ACCOUNTS).collect_candidates(account_filter="B@Example.COM")
+    assert seen == ["b@example.com"]
+
+
+def test_an_unknown_account_is_refused_not_silently_widened(db, monkeypatch):
+    """Falling back to every mailbox would scan the one they didn't pick."""
+    seen = []
+    _stub_collect(monkeypatch, seen)
+    with pytest.raises(ValueError, match="No configured account"):
+        ep.EmailChecker(TWO_ACCOUNTS).collect_candidates(account_filter="nope@example.com")
+    assert seen == []
+
+
+def test_each_candidate_carries_the_mailbox_it_came_from(db, monkeypatch):
+    _stub_collect(monkeypatch, [])
+    got = ep.EmailChecker(TWO_ACCOUNTS).collect_candidates()
+    assert sorted(c["account"] for c in got) == ["a@example.com", "b@example.com"]
+
+
+def test_the_accounts_route_lists_usernames_without_passwords(client, monkeypatch):
+    monkeypatch.setattr(flask_app, "load_config", lambda: TWO_ACCOUNTS)
+    body = client.get("/api/fetcher/accounts").get_json()
+    assert [a["username"] for a in body] == ["a@example.com", "b@example.com"]
+    assert not any("password" in a for a in body)
+
+
+def test_the_fetch_route_passes_the_account_through(client, monkeypatch):
+    captured = {}
+
+    def fake(self, merchant_filter=None, since=None, before=None, account_filter=None):
+        captured["account"] = account_filter
+        return []
+
+    monkeypatch.setattr(flask_app, "load_config", lambda: TWO_ACCOUNTS)
+    monkeypatch.setattr(ep.EmailChecker, "collect_candidates", fake)
+    client.post("/api/fetcher/fetch", json={"account": "b@example.com"})
+    assert captured["account"] == "b@example.com"
+
+
+def test_a_bad_account_from_the_route_is_a_400(client, monkeypatch):
+    monkeypatch.setattr(flask_app, "load_config", lambda: TWO_ACCOUNTS)
+    r = client.post("/api/fetcher/fetch", json={"account": "nope@example.com"})
+    assert r.status_code == 400 and "No configured account" in r.get_json()["error"]

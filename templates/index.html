@@ -222,7 +222,7 @@
       <div class="page-head">
         <div class="page-head-left">
           <h1 class="page-title">Fetcher</h1>
-          <p class="page-sub">Pull order emails for a date and retailer, then pick which ones to add — nothing is imported until you say so.</p>
+          <p class="page-sub">Pull order emails for a date, mailbox and retailer, then pick which ones to add — nothing is imported until you say so.</p>
         </div>
       </div>
 
@@ -235,6 +235,10 @@
           <div class="form-group">
             <label class="label" for="fetch-to">To date <span style="color:var(--t4);font-weight:400;font-size:11px">— defaults to today</span></label>
             <input id="fetch-to" class="input input-full" type="date" />
+          </div>
+          <div class="form-group">
+            <label class="label" for="fetch-account">Account</label>
+            <select id="fetch-account" class="select input-full"><option value="">All accounts</option></select>
           </div>
           <div class="form-group">
             <label class="label" for="fetch-merchant">Retailer</label>

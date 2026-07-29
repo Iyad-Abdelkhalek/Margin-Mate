@@ -641,14 +641,24 @@ def api_fetcher_merchants():
     return jsonify(sorted(names))
 
 
+@app.route("/api/fetcher/accounts", methods=["GET"])
+def api_fetcher_accounts():
+    """The configured mailboxes, for the Fetcher's account picker. Usernames
+    only — passwords never leave the config."""
+    accounts = ep._get_imap_accounts(load_config().get("imap", {}))
+    return jsonify([{"username": a.get("username"), "host": a.get("host")}
+                    for a in accounts])
+
+
 @app.route("/api/fetcher/fetch", methods=["POST"])
 def api_fetcher_fetch():
-    """Dry-run: fetch + parse order emails for a date range / retailer and return
-    them for review. Writes nothing."""
+    """Dry-run: fetch + parse order emails for a date range / retailer / mailbox
+    and return them for review. Writes nothing."""
     data = request.json or {}
     since = data.get("since")
     before = data.get("before")
     merchant = data.get("merchant") or None
+    account = data.get("account") or None
     for label, val in (("since", since), ("before", before)):
         if val:
             try:
@@ -657,7 +667,9 @@ def api_fetcher_fetch():
                 return jsonify({"error": f"{label} must be YYYY-MM-DD"}), 400
     try:
         checker = ep.EmailChecker(load_config())
-        candidates = checker.collect_candidates(merchant_filter=merchant, since=since, before=before)
+        candidates = checker.collect_candidates(
+            merchant_filter=merchant, since=since, before=before,
+            account_filter=account)
         return jsonify({"candidates": candidates, "count": len(candidates)})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

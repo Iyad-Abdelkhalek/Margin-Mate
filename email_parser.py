@@ -838,17 +838,28 @@ class EmailChecker:
 
     # ── Dry-run fetch for the review-before-import ("Fetcher") flow ──────────
 
-    def collect_candidates(self, merchant_filter=None, since=None, before=None):
+    def collect_candidates(self, merchant_filter=None, since=None, before=None,
+                           account_filter=None):
         """Fetch + parse order emails WITHOUT writing anything.
 
         Returns a list of candidate dicts the user can review and cherry-pick,
         each carrying the full order/items payload needed to commit it later plus
         `already_imported` so re-fetching a range doesn't look like new orders.
-        `since`/`before` are YYYY-MM-DD; `merchant_filter` limits to one merchant.
+        `since`/`before` are YYYY-MM-DD; `merchant_filter` limits to one merchant
+        and `account_filter` (a username) to one mailbox.
         """
         accounts = _get_imap_accounts(self.imap_cfg)
         if not accounts:
             raise ValueError("No email accounts configured — go to Settings")
+
+        if account_filter:
+            wanted = str(account_filter).strip().lower()
+            accounts = [a for a in accounts
+                        if (a.get("username") or "").lower() == wanted]
+            if not accounts:
+                # Better to say so than to silently scan every mailbox — the
+                # user picked one deliberately.
+                raise ValueError(f"No configured account matches {account_filter}")
 
         candidates = []
         seen_uids = set()
@@ -858,6 +869,7 @@ class EmailChecker:
                     if cand["email_uid"] in seen_uids:
                         continue
                     seen_uids.add(cand["email_uid"])
+                    cand["account"] = account.get("username")
                     candidates.append(cand)
             except Exception as e:
                 logger.warning("fetcher: account %s failed: %s", account.get("username", "?"), e)
