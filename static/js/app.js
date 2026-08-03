@@ -2468,7 +2468,7 @@ const App = (() => {
           </div>
         </div>
         <div class="fetch-row-amt green">+${fmtMoney(p.profit)}</div>
-        <div class="ic-actions">
+        <div class="row-actions">
           <button class="btn btn-success btn-sm" onclick="App.markPresaleArrived(${p.id})">Mark arrived</button>
           <button class="btn-icon" title="Cancel this presale" onclick="App.deletePresale(${p.id})">🗑</button>
         </div>
@@ -2713,7 +2713,7 @@ const App = (() => {
           </div>
         </div>
         <div class="fetch-row-amt ${b.status === "paid" ? "green" : "red"}">${fmtMoney(b.fee)}</div>
-        <div class="ic-actions">
+        <div class="row-actions">
           <button class="btn btn-ghost btn-sm" onclick="App.toggleBotPaid(${b.id}, '${b.status}')">
             ${b.status === "paid" ? "Mark unpaid" : "Mark paid"}
           </button>
@@ -3535,7 +3535,9 @@ const App = (() => {
         ${e.notes ? `<p style="font-size:12px;color:var(--t3);line-height:1.4">${esc(e.notes)}</p>` : ""}
         <div style="display:flex;align-items:flex-end;justify-content:space-between;margin-top:auto">
           <p class="ic-amount">${fmtMoney(e.amount)}</p>
-          <div class="ic-actions" style="position:static;opacity:0">
+          <!-- no inline opacity: it beat the .ic:hover reveal rule, so these
+               two buttons were invisible even on hover -->
+          <div class="ic-actions" style="position:static">
             <button class="btn-icon" title="Edit"   onclick="App.openExpenseModal(${e.id})">✏</button>
             <button class="btn-icon" title="Delete" onclick="App.deleteExpense(${e.id})">🗑</button>
           </div>

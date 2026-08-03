@@ -1530,7 +1530,7 @@ textarea.input {
   border-left-color: var(--accent);
   box-shadow: var(--shadow);
 }
-.ic:hover .ic-actions { opacity: 1; }
+.ic:hover .ic-actions { opacity: 1; pointer-events: auto; }
 
 /* Profit-based left border on sales cards */
 .ic--profit-high { border-left-color: var(--green); }
@@ -1624,12 +1624,33 @@ textarea.input {
 }
 
 /* Actions */
+/* Card actions fade in on hover. Hidden means hidden: without pointer-events
+   they stayed clickable at opacity 0, so a stray click could delete a row the
+   user couldn't see. focus-within keeps them reachable by keyboard. */
 .ic-actions {
   display: flex;
   align-items: center;
   gap: 4px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--transition);
+  margin-left: auto;
+}
+.ic-actions:focus-within { opacity: 1; pointer-events: auto; }
+
+/* Touch devices have no hover, so the fade-in never fires and every card's
+   actions were permanently invisible on a phone. */
+@media (hover: none) {
+  .ic-actions { opacity: 1; pointer-events: auto; }
+}
+
+/* List rows are not hover-reveal cards — their actions are always visible.
+   These used .ic-actions, whose reveal rule only matches inside .ic, so they
+   sat at opacity 0 forever. */
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
 }
 
