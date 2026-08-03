@@ -2892,6 +2892,9 @@ const App = (() => {
         ${checkouts} checkout${checkouts === 1 ? "" : "s"} ·
         <strong>${fmtMoney(total)}</strong>
         ${mismatch ? ` <span class="red">(message says ${fmtMoney(r.stated_total)})</span>` : ""}
+        ${r.allocated_from_total
+          ? ` <span class="muted">· no per-line prices, so ${fmtMoney(r.stated_total)} split evenly
+              at ${fmtMoney(r.allocation_rate)} per ${esc(r.allocation_unit)}</span>` : ""}
         ${r.source === "claude" ? ` <span class="muted">· read by Claude</span>` : ""}
         ${r._edited ? ` <span class="muted">· ${r.jobs.length} of ${r._originalCount} sections kept</span>` : ""}
       </p>`;

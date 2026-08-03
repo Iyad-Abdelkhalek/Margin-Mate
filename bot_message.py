@@ -104,6 +104,87 @@ def _check_total(jobs: list, stated_total) -> list:
     return []
 
 
+def allocate_total(result: dict) -> dict:
+    """Spread a lump-sum total across sections that carry no fee of their own.
+
+    Some reports quote one figure for the whole cook and list the drops
+    underneath with only their checkout links. Nothing is wrong with the
+    message — there just isn't a per-line price to read, so every section
+    parses at $0 and the total looks unaccounted for.
+
+    The fee is charged per successful CHECKOUT, so that's the unit the total is
+    split by, not the line. Splitting per line would give a 3-checkout drop and
+    a 1-checkout drop the same fee, implying two different rates from one flat
+    price — which isn't how any of these are quoted.
+
+    Only runs when the whole report is unpriced: if some sections carry a fee
+    and others don't, which is real is ambiguous and inventing the rest would
+    be worse than leaving the warning up.
+    """
+    jobs = result.get("jobs") or []
+    total = result.get("stated_total")
+    if not jobs or not total or total <= 0:
+        return result
+    if round(sum(float(j.get("fee") or 0) for j in jobs), 2) != 0:
+        return result
+
+    units = [max(0, int(j.get("checkouts") or 0)) for j in jobs]
+    per_checkout = sum(units) > 0
+    if not per_checkout:
+        units = [1] * len(jobs)          # nothing to weight by: even per line
+
+    denom = sum(units)
+    rate = total / denom
+    running = 0.0
+    for i, (job, n) in enumerate(zip(jobs, units)):
+        if i == len(jobs) - 1:
+            fee = round(total - running, 2)     # residue lands here, so the
+        else:                                   # parts sum to the total exactly
+            fee = round(rate * n, 2)
+            running += fee
+        job["fee"] = fee
+        job["rate"] = round(rate, 4) if per_checkout else fee
+        job["multiplier"] = 1.0
+        job["allocated"] = True
+
+    result["jobs"] = jobs
+    result["total"] = round(sum(j["fee"] for j in jobs), 2)
+    result["allocated_from_total"] = True
+    result["allocation_rate"] = round(rate, 4)
+    result["allocation_unit"] = "checkout" if per_checkout else "section"
+    # The split reconciles by construction, so the "lines add to $0" complaint
+    # no longer describes anything.
+    result["warnings"] = [w for w in result.get("warnings", [])
+                          if "Lines add to" not in w]
+    return result
+
+
+def _flush_unpriced(jobs: list, pending, urls: list):
+    """Keep a section that named a product and its checkouts but quoted no fee.
+
+    These used to be dropped with a warning. Plenty of reports price the whole
+    cook once at the bottom instead of line by line, so the section is real —
+    it just has no price yet. Carried through at zero so `allocate_total` can
+    put a number on it.
+    """
+    # No checkouts means nothing was charged for, so there is no section here —
+    # just a line of prose. Emitting those turned rambling messages into piles
+    # of empty sections.
+    if not pending or not urls:
+        return
+    jobs.append({
+        "drop_name": pending,
+        "checkouts": len(urls),
+        "rate": 0.0,
+        "multiplier": 1.0,
+        "multiplier_label": None,
+        "fee": 0.0,
+        "urls": list(urls),
+        "link_count": len(urls),
+        "unpriced": True,
+    })
+
+
 def parse_bot_message(text: str) -> dict:
     """Turn a pasted cook report into {client, jobs, total, stated_total, warnings}.
 
@@ -165,8 +246,7 @@ def parse_bot_message(text: str) -> dict:
 
         product = _PRODUCT_RE.match(line)
         if product and client is not None:
-            if pending:
-                warnings.append(f"'{pending}' had no fee line and was skipped")
+            _flush_unpriced(jobs, pending, urls)
             pending = product.group("name").strip()
             note = (product.group("note") or "").strip()
             if note:
@@ -182,19 +262,36 @@ def parse_bot_message(text: str) -> dict:
         # following links/fee still attach to something nameable — unless it's
         # only a price, which is a stray "$25" rather than a product and would
         # otherwise be saved as the drop name.
+        if _BARE_PRICE_RE.match(line):
+            warnings.append(
+                f"Ignored a stray price line ('{line}') — it isn't a product name")
+            continue
+        if pending is not None and urls:
+            # A plain line after a section already collected its checkouts is
+            # the next product, not a continuation. Without this, reports that
+            # don't suffix names with "x8" collapsed into a single section
+            # holding every link in the message.
+            _flush_unpriced(jobs, pending, urls)
+            pending, urls = None, []
         if pending is None:
-            if _BARE_PRICE_RE.match(line):
-                warnings.append(
-                    f"Ignored a stray price line ('{line}') — it isn't a product name")
-                continue
             pending = line
 
-    if pending:
-        warnings.append(f"'{pending}' had no fee line and was skipped")
+    _flush_unpriced(jobs, pending, urls)
+
     if not client:
         warnings.append("No client name found — the first line should be the client")
     if not jobs:
-        warnings.append("No fee lines found (expected something like '$30 x 8 = $240')")
+        warnings.append("No charged sections found (expected something like "
+                        "'$30 x 8 = $240', or a total to split)")
+
+    # A section with no price of its own is only a problem when nothing can
+    # price it. If the whole report is unpriced and a total was quoted,
+    # allocate_total will split that across them, so don't cry wolf here.
+    unpriced = [j for j in jobs if j.get("unpriced")]
+    splittable = (len(unpriced) == len(jobs) and stated_total)
+    if not splittable:
+        for j in unpriced:
+            warnings.append(f"'{j['drop_name']}' had no fee line and was skipped")
 
     warnings.extend(_check_total(jobs, stated_total))
 
@@ -323,7 +420,10 @@ def parse_report(text: str, cfg: dict = None, use_ai=None) -> dict:
     a model rewrite of a report the rules already read perfectly would be a
     downgrade, not an upgrade.
     """
-    rules = parse_bot_message(text)
+    # Allocate before judging: a report that quotes one total instead of
+    # per-line prices is perfectly readable, and would otherwise look dirty and
+    # trigger a model call it doesn't need.
+    rules = allocate_total(parse_bot_message(text))
     clean = bool(rules["jobs"]) and not rules["warnings"]
 
     if use_ai is False or (use_ai is None and clean):
@@ -339,9 +439,21 @@ def parse_report(text: str, cfg: dict = None, use_ai=None) -> dict:
         rules["ai_error"] = f"Claude couldn't be reached: {e}"
         return rules
 
+    ai = allocate_total(ai)
     if use_ai:
         return ai
     # Automatic fallback: only take the AI read if it explains more of the
     # message than the rules did.
-    better = (len(ai["jobs"]), -len(ai["warnings"])) > (len(rules["jobs"]), -len(rules["warnings"]))
-    return ai if better else rules
+    return ai if _quality(ai) > _quality(rules) else rules
+
+
+def _quality(result: dict) -> tuple:
+    """Rank two reads of the same message.
+
+    Warnings dominate, then how much of the money is actually accounted for.
+    Section count alone is a bad proxy — an unreadable message can yield a pile
+    of sections that name nothing and price nothing.
+    """
+    jobs = result.get("jobs") or []
+    priced = sum(1 for j in jobs if float(j.get("fee") or 0) > 0)
+    return (-len(result.get("warnings") or []), priced, len(jobs))

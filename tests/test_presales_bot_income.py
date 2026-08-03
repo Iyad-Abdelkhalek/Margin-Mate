@@ -415,3 +415,109 @@ def test_the_dashboard_shows_how_net_profit_was_reached():
     assert 'fmtMoney(s.product_profit)} product' in js
     assert '" + fmtMoney(s.bot_income) + " bot"' in js
     assert '" − " + fmtMoney(s.expenses_total) + " expenses"' in js
+
+
+# ── reports that price the whole cook once, not line by line ────────────────
+# Real shape: each drop lists its checkout links, and one total sits at the
+# bottom. Every section parses at $0 and the total looks unaccounted for.
+
+LUMP_SUM = """ilovesample888
+Pokemon TCG - First Partner Illustration Collection Series 2
+  https://www.jbhifi.com.au/checkouts/c/a/thank_you
+  https://www.jbhifi.com.au/checkouts/c/b/thank_you
+  https://www.jbhifi.com.au/checkouts/c/c/thank_you
+Pokemon TCG - Mega Evolutions 2.5: Ascended Heroes ETB
+  https://www.jbhifi.com.au/checkouts/c/d/thank_you
+Pokemon TCG - 30th Celebration: Booster Bundle
+  https://www.jbhifi.com.au/checkouts/c/e/thank_you
+  https://www.jbhifi.com.au/checkouts/c/f/thank_you
+Total = $120
+"""
+
+
+def _lump():
+    import bot_message
+    return bot_message.parse_report(LUMP_SUM, use_ai=False)
+
+
+def test_each_drop_becomes_its_own_section():
+    """Names carry no 'x8' suffix here, so the whole report used to collapse
+    into one section holding every link in the message."""
+    r = _lump()
+    assert [j["drop_name"] for j in r["jobs"]] == [
+        "Pokemon TCG - First Partner Illustration Collection Series 2",
+        "Pokemon TCG - Mega Evolutions 2.5: Ascended Heroes ETB",
+        "Pokemon TCG - 30th Celebration: Booster Bundle",
+    ]
+    assert [j["checkouts"] for j in r["jobs"]] == [3, 1, 2]
+
+
+def test_the_total_is_split_per_checkout_not_per_section():
+    """The fee is charged per successful checkout, so a 3-checkout drop owes
+    three times a 1-checkout drop. Splitting per section would imply two
+    different rates from one flat price."""
+    r = _lump()
+    assert r["allocation_unit"] == "checkout"
+    assert r["allocation_rate"] == 20.0                  # 120 over 6 checkouts
+    assert [j["fee"] for j in r["jobs"]] == [60.0, 20.0, 40.0]
+
+
+def test_the_split_sums_to_the_quoted_total_exactly():
+    """Rounding must not lose or invent cents: 265 over 11 doesn't divide."""
+    import bot_message
+    r = bot_message.parse_report(LUMP_SUM.replace("$120", "$265"), use_ai=False)
+    assert round(sum(j["fee"] for j in r["jobs"]), 2) == 265.0
+    assert r["total"] == 265.0
+
+
+def test_splitting_clears_the_unaccounted_total_warning():
+    r = _lump()
+    assert r["warnings"] == []
+    assert r["total"] == r["stated_total"] == 120.0
+
+
+def test_this_shape_never_pays_for_a_model_call(monkeypatch):
+    """It's a normal report, just priced once — the rules read it fine."""
+    calls = []
+    bot_message = _stub(monkeypatch, _ai(), calls)
+    r = bot_message.parse_report(LUMP_SUM, cfg={"anthropic": {"api_key": "k"}})
+    assert r["source"] == "rules" and calls == []
+
+
+def test_a_partly_priced_report_is_not_guessed_at():
+    """If some sections carry a fee and others don't, which is real is
+    ambiguous — inventing the rest is worse than flagging it."""
+    import bot_message
+    mixed = ("Client\n"
+             "Priced drop x2\n  https://a/thank_you\n  https://b/thank_you\n"
+             "$30 x 2 = $60\n"
+             "Unpriced drop\n  https://c/thank_you\n"
+             "Total = $200\n")
+    r = bot_message.parse_report(mixed, use_ai=False)
+    assert not r.get("allocated_from_total")
+    assert any("Unpriced drop" in w for w in r["warnings"])
+
+
+def test_a_report_with_no_total_is_left_alone():
+    import bot_message
+    r = bot_message.parse_report(LUMP_SUM.replace("Total = $120", ""), use_ai=False)
+    assert not r.get("allocated_from_total")
+    assert r["total"] == 0.0
+
+
+def test_prose_lines_do_not_become_empty_sections():
+    """A section needs checkouts to exist; without that, a chatty message
+    turned every sentence into a $0 line."""
+    import bot_message
+    r = bot_message.parse_bot_message(
+        "Client\nhad a rough night sorry\nnot much stock around\n")
+    assert r["jobs"] == []
+
+
+def test_the_better_read_is_the_one_that_accounts_for_the_money(monkeypatch):
+    """Section count is a bad tiebreak: unpriced sections can outnumber a
+    correct read and lose to it."""
+    bot_message = _stub(monkeypatch, _ai())
+    worse = {"jobs": [{"fee": 0.0}, {"fee": 0.0}], "warnings": ["a"]}
+    better = {"jobs": [{"fee": 150.0}], "warnings": []}
+    assert bot_message._quality(better) > bot_message._quality(worse)
