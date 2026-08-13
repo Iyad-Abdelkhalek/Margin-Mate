@@ -2359,6 +2359,14 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
   font-size: 12px; color: var(--t2); cursor: pointer; margin-bottom: 10px;
 }
 .sale-intl-toggle input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
+/* The shared eBay fee options block, used by the presell and bundle modals. */
+.ebay-fee-opts {
+  border: 1px solid var(--b1);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  background: var(--bg2);
+}
 .sale-fee-rows { display: flex; flex-direction: column; gap: 5px; }
 .sfr { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--t2); }
 .sfr span:last-child { font-family: var(--mono); font-weight: 600; color: var(--text); }

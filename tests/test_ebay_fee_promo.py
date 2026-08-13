@@ -144,3 +144,75 @@ def test_the_ad_rate_is_saved_with_the_selling_plan():
 def test_the_fee_calculator_can_override_the_store_rate():
     """A blank box means 'use my store rate'; a typed 0 means 'not promoted'."""
     assert 'adRate:        adEl && adEl.value !== "" ? _adRate(adEl.value) : undefined,' in JS
+
+
+# ── Presales price the same way sales do ────────────────────────────────────
+# The sale modal grew international / promoted / fee-promo controls; the
+# presell and bundle modals only ever passed a price, so the same goods could
+# be priced one way as a presale and another as the sale it turns into.
+
+def _fn(name):
+    """A function body, up to the next top-level one."""
+    start = JS.index(f"function {name}(")
+    return JS[start:JS.index("\n  function ", start + 1)]
+
+
+def test_there_is_one_definition_of_the_fee_controls():
+    assert "function ebayFeeOptionsHtml(" in JS
+    assert "function readEbayFeeOptions(" in JS
+    block = _fn("ebayFeeOptionsHtml")
+    for control in ("-intl", "-promoted", "-discount"):
+        assert control in block, control
+    assert "FEE_DISCOUNTS.map" in block
+    assert "adRateLabel(_ebaySelling.ad_rate)" in block
+
+
+def test_both_presale_modals_render_the_controls():
+    for prefix, modal in (("ps-ebay", "openPresellModal"), ("bl-ebay", "openBundleModal")):
+        assert f'ebayFeeOptionsHtml("{prefix}"' in JS, prefix
+
+
+def test_both_presale_modals_feed_them_to_the_engine():
+    """Rendering the controls but not reading them would be worse than not
+    having them — the numbers would silently ignore the checkbox."""
+    for prefix, fn in (("ps-ebay", "_presellCalc"), ("bl-ebay", "_bundleCalc")):
+        body = _fn(fn)
+        assert f'readEbayFeeOptions("{prefix}")' in body, fn
+        assert "...readEbayFeeOptions" in body, fn
+
+
+def test_the_options_are_the_same_three_the_sale_modal_uses():
+    sale = _fn("_renderSaleEbayFees")
+    assert "intl" in sale and "promoted" in sale and "fvfDiscount" in sale
+    shared = _fn("readEbayFeeOptions")
+    for key in ("intl:", "promoted:", "fvfDiscount:"):
+        assert key in shared, key
+
+
+def test_a_missing_promoted_toggle_falls_back_to_the_store_default():
+    """Same guard the sale modal has: reading `false` off a control that hasn't
+    rendered yet would quietly drop the ad fee."""
+    body = _fn("readEbayFeeOptions")
+    assert "promotedEl ? promotedEl.checked : _ebaySelling.ad_rate > 0" in body
+
+
+def test_the_controls_hide_when_the_sale_is_not_on_ebay():
+    for fn, prefix in (("_presellCalc", "ps-ebay"), ("_bundleCalc", "bl-ebay")):
+        body = _fn(fn)
+        assert f'document.getElementById("{prefix}-wrap")' in body, fn
+        assert 'style.display = isEbay ? "" : "none"' in body, fn
+
+
+def test_the_bundle_fee_is_charged_on_the_whole_price_once():
+    """A bundle sells as one listing, so the fixed fee applies once — charging
+    per line would invent $0.30 per item."""
+    body = _fn("_bundleCalc")
+    assert "calcEbayFees({ salePrice: price," in body
+
+
+def test_an_auto_filled_fee_says_what_it_is_made_of():
+    assert "function ebayFeeSummary(" in JS
+    body = _fn("ebayFeeSummary")
+    assert "ad fee" in body and "international" in body and "off fees saves" in body
+    for fn in ("_presellCalc", "_bundleCalc"):
+        assert "ebayFeeSummary(f)" in _fn(fn), fn

@@ -218,6 +218,60 @@ const App = (() => {
 
   const planLabel = p => (p === "free" ? "Free Selling" : "Pro Plan");
 
+  // ── Shared eBay fee options ─────────────────────────────────────
+  // The sale modal grew international / promoted / fee-promo controls; the
+  // presale ones only ever passed a price, so a presale and the sale it turns
+  // into could price the same goods differently. One block, used by all of
+  // them, so they can't drift apart again.
+  function ebayFeeOptionsHtml(prefix, opts = {}) {
+    const onchange = opts.onchange || "";
+    const promoted = opts.promoted ?? (_ebaySelling.ad_rate > 0);
+    return `<div id="${prefix}-wrap" class="ebay-fee-opts">
+      <label class="sale-intl-toggle">
+        <input type="checkbox" id="${prefix}-intl" ${opts.intl ? "checked" : ""}
+               onchange="${onchange}" />
+        International sale (+3% fee)
+      </label>
+      ${_ebaySelling.ad_rate > 0 ? `
+      <label class="sale-intl-toggle" style="margin-top:4px">
+        <input type="checkbox" id="${prefix}-promoted" ${promoted ? "checked" : ""}
+               onchange="${onchange}" />
+        Promoted sale (${adRateLabel(_ebaySelling.ad_rate)} ad fee)
+      </label>` : ""}
+      <label class="sale-intl-toggle" style="margin-top:4px">
+        Fee promo
+        <select id="${prefix}-discount" class="select"
+                style="margin-left:8px;padding:2px 6px;font-size:12px" onchange="${onchange}">
+          ${FEE_DISCOUNTS.map(d =>
+            `<option value="${d.v}" ${(opts.discount || 0) === d.v ? "selected" : ""}>${d.label}</option>`).join("")}
+        </select>
+      </label>
+    </div>`;
+  }
+
+  function readEbayFeeOptions(prefix) {
+    // The toggle only exists once the block has rendered; before then fall
+    // back to the store default rather than reading `false` off nothing.
+    const promotedEl = document.getElementById(`${prefix}-promoted`);
+    return {
+      intl: !!document.getElementById(`${prefix}-intl`)?.checked,
+      promoted: promotedEl ? promotedEl.checked : _ebaySelling.ad_rate > 0,
+      fvfDiscount: (parseFloat(document.getElementById(`${prefix}-discount`)?.value) || 0) / 100,
+    };
+  }
+
+  // A one-line summary of what makes up an auto-filled fee, so the number
+  // isn't just asserted.
+  function ebayFeeSummary(f) {
+    const bits = [];
+    if (f.fvfDiscountAmount > 0)
+      bits.push(`${Math.round(f.fvfDiscount * 100)}% off fees saves ${fmtMoney(f.fvfDiscountAmount)}`);
+    if (f.adFee > 0) bits.push(`${fmtMoney(f.adFee)} ad fee`);
+    if (f.intlFee > 0) bits.push(`${fmtMoney(f.intlFee)} international`);
+    return bits.length ? ` (incl. ${bits.join(", ")})` : "";
+  }
+
+
   const MERCHANT_EMOJI  = { Amazon:"📦", Target:"🛒", Kmart:"🛍️", Shopify:"🏪", BigW:"🏬", eBay:"🏷️" };
   const MERCHANT_ABBREV = { Amazon:"AMZ", Target:"TGT", Kmart:"KMT", Shopify:"SHF", BigW:"BGW", eBay:"EBY" };
 
@@ -2579,6 +2633,7 @@ const App = (() => {
                  placeholder="0.00" oninput="App._presellCalc()" />
         </div>
       </div>
+      ${ebayFeeOptionsHtml("ps-ebay", { onchange: "App._presellCalc()" })}
       <div class="form-row">
         <div class="form-group">
           <label class="label">Selling fees <span id="ps-fees-auto" class="muted" style="font-size:11px"></span></label>
@@ -2687,6 +2742,7 @@ const App = (() => {
           </select>
         </div>
       </div>
+      ${ebayFeeOptionsHtml("bl-ebay", { onchange: "App._bundleCalc()" })}
       <div class="form-row">
         <div class="form-group">
           <label class="label">Selling fees <span id="bl-fees-auto" class="muted" style="font-size:11px"></span></label>
@@ -2759,9 +2815,15 @@ const App = (() => {
     // A bundle sells as ONE eBay listing, so the fee is charged on the whole
     // price once — not per line.
     const isEbay = (document.getElementById("bl-platform")?.value || "") === "eBay";
+    const optsWrap = document.getElementById("bl-ebay-wrap");
+    if (optsWrap) optsWrap.style.display = isEbay ? "" : "none";
+    let breakdown = "";
     if (feesEl && !_bundleFeesTouched) {
       if (isEbay && price > 0) {
-        feesEl.value = calcEbayFees({ salePrice: price }).totalFees.toFixed(2);
+        // Charged on the whole bundle price — it sells as one listing.
+        const f = calcEbayFees({ salePrice: price, ...readEbayFeeOptions("bl-ebay") });
+        feesEl.value = f.totalFees.toFixed(2);
+        breakdown = ebayFeeSummary(f);
         if (feeHint) feeHint.textContent = `— auto (${planLabel(_ebaySelling.selling_plan)})`;
       } else {
         feesEl.value = "";
@@ -2791,7 +2853,7 @@ const App = (() => {
     if (!el) return;
     el.innerHTML = `<strong>${fmtMoney(price)}</strong> for ${picked.length} lines ·
       profit <span class="${profit >= 0 ? "green" : "red"}">${fmtMoney(profit)}</span>
-      after ${fmtMoney(cost)} cost${fees ? " + " + fmtMoney(fees) + " fees" : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
+      after ${fmtMoney(cost)} cost${fees ? " + " + fmtMoney(fees) + " fees" + breakdown : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
       · ${fmtMoney(Math.max(price - paid, 0))} still owed
       <div style="margin-top:6px;line-height:1.6">${rows}</div>`;
   }
@@ -2813,9 +2875,14 @@ const App = (() => {
     // eBay commission is knowable from the price, so fill it in — the same
     // engine the sale modal uses, so a presale and a sale never disagree.
     const isEbay = (document.getElementById("ps-platform")?.value || "") === "eBay";
+    const optsWrap = document.getElementById("ps-ebay-wrap");
+    if (optsWrap) optsWrap.style.display = isEbay ? "" : "none";
+    let breakdown = "";
     if (feesEl && !_presellFeesTouched) {
       if (isEbay && sale > 0) {
-        feesEl.value = calcEbayFees({ salePrice: sale * qty }).totalFees.toFixed(2);
+        const f = calcEbayFees({ salePrice: sale * qty, ...readEbayFeeOptions("ps-ebay") });
+        feesEl.value = f.totalFees.toFixed(2);
+        breakdown = ebayFeeSummary(f);
         if (feeHint) feeHint.textContent = `— auto (${planLabel(_ebaySelling.selling_plan)})`;
       } else {
         feesEl.value = "";
@@ -2838,7 +2905,7 @@ const App = (() => {
     const profit = totalSale - totalCost - fees - ship;
     el.innerHTML = `${qty} × ${fmtMoney(sale)} = <strong>${fmtMoney(totalSale)}</strong>
       · profit <span class="${profit >= 0 ? "green" : "red"}">${fmtMoney(profit)}</span>
-      after ${fmtMoney(totalCost)} cost${fees ? " + " + fmtMoney(fees) + " fees" : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
+      after ${fmtMoney(totalCost)} cost${fees ? " + " + fmtMoney(fees) + " fees" + breakdown : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
       · ${fmtMoney(Math.max(totalSale - paid, 0))} still owed`;
   }
 
