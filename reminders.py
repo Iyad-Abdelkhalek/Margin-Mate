@@ -19,6 +19,9 @@ PRESELL_LEAD_BUSINESS_DAYS = 40
 SUBSCRIPTION_LEAD_DAYS = (7, 3)
 
 KIND_PRESELL = "preorder_presell"
+# Presale candidates are ORDERS, so they need their own kind — an order id and
+# a pre-order id can collide, and one would silently suppress the other.
+KIND_PRESALE = "presale_presell"
 KIND_SUBSCRIPTION = "subscription_due"
 
 
@@ -118,6 +121,90 @@ def due_presell_reminders(preorders, today=None):
                 "calendar_days": (release - today).days,
             })
     return due
+
+
+# ── Presale candidate reminders ──────────────────────────────────────────────
+# Same nudge as above, for the Presales section. That runs off orders rather
+# than pre-orders, so a Kmart or Toymate release landing soon was never
+# announced — only EB Games pre-orders were.
+
+_ARRIVAL_SOURCE_WORDS = {
+    "manual":   "date you set",
+    "courier":  "courier ETA",
+    "email":    "from the order email",
+    "preorder": "release date",
+}
+
+
+def presale_group_embed(group, notifier):
+    """One embed per drop, listing every line landing that day."""
+    items = group["candidates"]
+    arrival = group["arrival"]
+    lead = items[0]
+
+    lines = []
+    for c in items[:15]:                      # Discord caps a field at 1024 chars
+        left = c.get("available_quantity") or 0
+        unit = c.get("unit_cost") or 0
+        lines.append(f"• **{left}×** {(c.get('item_description') or 'Order')[:60]}"
+                     + (f" — {_money(unit)} ea" if unit else ""))
+    if len(items) > 15:
+        lines.append(f"…and {len(items) - 15} more")
+
+    units = sum(c.get("available_quantity") or 0 for c in items)
+    outlay = sum((c.get("quantity") or 0) * (c.get("unit_cost") or 0) for c in items)
+
+    fields = [
+        {"name": "Lands", "inline": True,
+         "value": f"{notifier.timestamp(arrival)}\n{notifier.timestamp(arrival, 'R')}"},
+        {"name": "Lead time", "inline": True,
+         "value": f"**{lead.get('business_days_to_arrival')}** business days\n"
+                  f"{lead.get('calendar_days_to_arrival')} calendar days"},
+        {"name": "To sell", "inline": True,
+         "value": f"**{units}** units\n{_money(outlay)} tied up"},
+    ]
+    source = _ARRIVAL_SOURCE_WORDS.get(lead.get("arrival_source"))
+    if source:
+        # Say where the date came from: a date you typed and a courier's live
+        # ETA deserve different amounts of trust.
+        fields.append({"name": "Arrival date", "inline": True, "value": source})
+    fields.append({"name": f"{len(items)} line{'s' if len(items) != 1 else ''}",
+                   "inline": False, "value": "\n".join(lines)[:1024]})
+
+    return {
+        "title": "Time to start preselling",
+        "description": f"**{group['merchant']}** — landing {arrival}",
+        "color": notifier.COLOURS["gold"],
+        "fields": fields,
+        "footer": {"text": f"Margin Mate · {group['merchant']}"},
+    }
+
+
+def due_presale_reminders(candidates, today=None):
+    """Presale candidates worth a nudge, grouped into drops.
+
+    The candidate list is already inside the window, so the filtering left to
+    do is: a known arrival date still in the future, and units nobody has
+    committed yet. A fully presold order needs no nudge, and one whose date has
+    passed is a chase, not a lead time.
+
+    Grouped by merchant and arrival date because that's what a drop is — six
+    Kmart lines from one release landing the same day is one thing to act on,
+    not six alerts a minute apart.
+    """
+    today = today or datetime.date.today()
+    groups = {}
+    for c in candidates:
+        arrival = _as_date(c.get("expected_arrival"))
+        if arrival is None or arrival < today:
+            continue
+        if (c.get("available_quantity") or 0) <= 0:
+            continue
+        groups.setdefault((c.get("merchant") or "Order", arrival.isoformat()), []).append(c)
+
+    return [{"merchant": merchant, "arrival": arrival, "candidates": items,
+             "dedupe_key": arrival}
+            for (merchant, arrival), items in sorted(groups.items(), key=lambda kv: kv[0][1])]
 
 
 # ── Subscription charge reminders ────────────────────────────────────────────
@@ -229,7 +316,7 @@ def run_daily_reminders(cfg, db, notifier, today=None):
     the reminder is retried tomorrow rather than silently lost.
     """
     today = today or datetime.date.today()
-    sent = {"presell": 0, "subscription": 0, "posted": 0, "failed": 0}
+    sent = {"presell": 0, "presale": 0, "subscription": 0, "posted": 0, "failed": 0}
 
     # Charges that have come due: log the expense and roll to the next cycle.
     # Done before the reminder sweep so a subscription that just charged isn't
@@ -251,6 +338,29 @@ def run_daily_reminders(cfg, db, notifier, today=None):
         if notifier.send(cfg, embed=embed):
             db.record_notification(KIND_PRESELL, p["id"], item["dedupe_key"])
             sent["presell"] += 1
+        else:
+            sent["failed"] += 1
+
+    # Same nudge for the Presales section, which runs off orders — a Kmart or
+    # Toymate release landing soon used to go unannounced.
+    try:
+        candidates = db.get_presale_candidates(cfg, today)
+    except Exception as e:
+        logger.error("loading presale candidates failed: %s", e)
+        candidates = []
+    for group in due_presale_reminders(candidates, today):
+        key = group["dedupe_key"]
+        # Only the lines nobody has been told about yet — an order added to a
+        # drop already announced still deserves its own mention.
+        fresh = [c for c in group["candidates"]
+                 if not db.notification_sent(KIND_PRESALE, c["id"], key)]
+        if not fresh:
+            continue
+        embed = presale_group_embed({**group, "candidates": fresh}, notifier)
+        if notifier.send(cfg, embed=embed):
+            for c in fresh:
+                db.record_notification(KIND_PRESALE, c["id"], key)
+            sent["presale"] += 1
         else:
             sent["failed"] += 1
 

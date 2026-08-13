@@ -368,3 +368,120 @@ def test_disabling_discord_removes_both_jobs():
     flask_app.reschedule_reminders({"discord": {"enabled": False}})
     ids = {j.id for j in flask_app.scheduler.get_jobs()}
     assert "daily_reminders" not in ids and "reminders_catchup" not in ids
+
+
+import json as _json
+
+
+# ── Presale candidates get the same nudge ───────────────────────────────────
+# The presell reminder only ran off pre-orders, so a Kmart or Toymate release
+# landing soon was never announced — Presales runs off orders, not pre-orders.
+
+def _cand(**kw):
+    base = {"id": 1, "merchant": "Kmart", "item_description": "30th Celebration Bundle",
+            "expected_arrival": "2026-09-16", "arrival_source": "email",
+            "business_days_to_arrival": 23, "calendar_days_to_arrival": 34,
+            "quantity": 5, "available_quantity": 5, "unit_cost": 27.0,
+            "order_number": "K-1"}
+    base.update(kw)
+    return base
+
+
+TODAY = datetime.date(2026, 7, 29)
+
+
+def test_a_candidate_landing_inside_the_window_is_due():
+    due = rm.due_presale_reminders([_cand()], TODAY)
+    assert len(due) == 1
+    assert due[0]["merchant"] == "Kmart" and due[0]["arrival"] == "2026-09-16"
+
+
+def test_a_fully_presold_order_is_not_nudged():
+    """Nothing left to sell means nothing to act on."""
+    assert rm.due_presale_reminders([_cand(available_quantity=0)], TODAY) == []
+
+
+def test_an_undated_candidate_is_skipped():
+    """A shipped order with no known arrival has no lead time to report."""
+    assert rm.due_presale_reminders([_cand(expected_arrival=None)], TODAY) == []
+
+
+def test_an_arrival_already_past_is_not_a_lead_time():
+    assert rm.due_presale_reminders([_cand(expected_arrival="2026-07-01")], TODAY) == []
+
+
+def test_one_drop_is_one_alert_not_one_per_line():
+    """Six Kmart lines from the same release landing the same day is one thing
+    to act on. Sending six alerts a minute apart is how a useful nudge becomes
+    noise you mute."""
+    lines = [_cand(id=i, item_description=f"Line {i}") for i in range(1, 7)]
+    due = rm.due_presale_reminders(lines, TODAY)
+    assert len(due) == 1
+    assert len(due[0]["candidates"]) == 6
+
+
+def test_different_dates_and_retailers_stay_separate():
+    due = rm.due_presale_reminders([
+        _cand(id=1),
+        _cand(id=2, expected_arrival="2026-10-02"),
+        _cand(id=3, merchant="JBHiFiNZ", expected_arrival="2026-10-02"),
+    ], TODAY)
+    assert len(due) == 3
+
+
+def test_the_embed_totals_the_whole_drop():
+    group = rm.due_presale_reminders(
+        [_cand(id=1, quantity=3, available_quantity=3, unit_cost=65.0),
+         _cand(id=2, quantity=5, available_quantity=5, unit_cost=27.0)], TODAY)[0]
+    embed = rm.presale_group_embed(group, _Notifier())
+    body = _json.dumps(embed)
+    assert "Time to start preselling" in embed["title"]
+    assert "Kmart" in embed["description"]
+    assert "8" in body and "$330.00" in body      # 3+5 units, 3x65 + 5x27
+    assert "23" in body                            # business days
+
+
+def test_the_sweep_sends_one_message_per_drop_and_remembers_each_line(db, monkeypatch):
+    """Recording every line, not just the group, means a line added to a drop
+    that was already announced still gets mentioned next time."""
+    notifier = _Notifier()
+    sends = notifier.sent
+    monkeypatch.setattr(db, "get_presale_candidates",
+                        lambda cfg=None, today=None: [_cand(id=1), _cand(id=2, item_description="Second")])
+    monkeypatch.setattr(db, "get_preorders", lambda *a, **k: [])
+    monkeypatch.setattr(db, "get_subscriptions", lambda *a, **k: [])
+    monkeypatch.setattr(db, "post_due_subscription_charges", lambda *a, **k: [])
+
+    sent = rm.run_daily_reminders({}, db, notifier, TODAY)
+    assert sent["presale"] == 1 and len(sends) == 1
+
+    # a second sweep says nothing new
+    sends.clear()
+    assert rm.run_daily_reminders({}, db, notifier, TODAY)["presale"] == 0
+    assert sends == []
+
+
+def test_a_new_line_on_an_announced_drop_still_gets_mentioned(db, monkeypatch):
+    notifier = _Notifier()
+    sends = notifier.sent
+    cands = [_cand(id=1)]
+    monkeypatch.setattr(db, "get_presale_candidates", lambda cfg=None, today=None: list(cands))
+    monkeypatch.setattr(db, "get_preorders", lambda *a, **k: [])
+    monkeypatch.setattr(db, "get_subscriptions", lambda *a, **k: [])
+    monkeypatch.setattr(db, "post_due_subscription_charges", lambda *a, **k: [])
+
+    rm.run_daily_reminders({}, db, notifier, TODAY)
+    sends.clear()
+    cands.append(_cand(id=2, item_description="Bought later"))
+    assert rm.run_daily_reminders({}, db, notifier, TODAY)["presale"] == 1
+    # only the new line, not the one already announced
+    assert "Bought later" in _json.dumps(sends[0])
+    assert "30th Celebration Bundle" not in _json.dumps(sends[0])
+
+
+def test_orders_and_preorders_cannot_suppress_each_other(db):
+    """Both dedupe on an integer id; sharing one kind would mean pre-order 7
+    silently swallowing the alert for order 7."""
+    assert rm.KIND_PRESALE != rm.KIND_PRESELL
+    db.record_notification(rm.KIND_PRESELL, 7, "2026-09-16")
+    assert not db.notification_sent(rm.KIND_PRESALE, 7, "2026-09-16")

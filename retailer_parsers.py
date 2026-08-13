@@ -867,3 +867,99 @@ class EbGamesParser(BaseRetailerParser):
         if not rec.order_number:
             rec.flag("no order number found")
         return rec
+
+
+# ── Toymate AU ────────────────────────────────────────────────────────────────
+
+@register
+class ToymateParser(BaseRetailerParser):
+    """Toymate confirmations are a single HTML table.
+
+    Worth having for pre-orders specifically: the item cell carries an
+    "Expected release date", which is the arrival date Presales works off — and
+    is the only place it appears, since the order and the release can be months
+    apart.
+    """
+    merchant = "Toymate"
+    sender_domains = ("toymate.com.au",)
+
+    _ORDER_RE   = re.compile(r"Order\s*#?\s*(\d{5,})", re.IGNORECASE)
+    _RELEASE_RE = re.compile(
+        r"Expected release date is\s*(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\s+(\d{4})",
+        re.IGNORECASE)
+    # "Grand total: $667.71" is what was charged, postage included — that's the
+    # landed cost. Subtotal is the fallback when postage was free.
+    _TOTAL_RE    = re.compile(r"Grand total:?\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE)
+    _SUBTOTAL_RE = re.compile(r"Subtotal:?\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE)
+    # Item cell: "<name> <sku> [Expected release date is ...] $<unit price>"
+    _ITEM_CELL_RE = re.compile(
+        r"^(?P<name>.+?)\s+(?P<sku>\d{6,})"
+        r"(?:\s+Expected release date is.*?)?"
+        r"\s+\$(?P<price>[\d,]+\.\d{2})\s*$",
+        re.IGNORECASE | re.DOTALL)
+    _QTY_RE = re.compile(r"^Qty:?\s*(\d+)$", re.IGNORECASE)
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        text = _clean(plain) + "\n" + (_clean(_html_to_text(html)) if html else "")
+
+        sl = subject.lower()
+        if "cancel" in sl or "refund" in sl:
+            rec.status = "cancelled"
+        elif "shipped" in sl or "on its way" in sl or "dispatch" in sl:
+            rec.status = "shipped"
+        else:
+            rec.status = "confirmed"
+
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._RELEASE_RE.search(text)
+        if m:
+            mo = _MONTHS.get(m.group(2)[:3].lower())
+            if mo:
+                rec.estimated_delivery = f"{m.group(3)}-{mo:02d}-{int(m.group(1)):02d}"
+                rec.is_preorder = True
+
+        m = self._TOTAL_RE.search(text) or self._SUBTOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
+
+        if html:
+            rec.items = self._extract_items(html)
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        if not rec.items:
+            rec.flag("no line items found")
+        return rec
+
+    def _extract_items(self, html: str) -> list:
+        """The item row is the one with exactly three cells: description,
+        "Qty: n", line total. The outer tables repeat the whole email in a
+        single cell, so anything wider is a wrapper, not a line item."""
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "lxml")
+        items = []
+        for tr in soup.find_all("tr"):
+            cells = [re.sub(r"\s+", " ", c.get_text(" ", strip=True))
+                     for c in tr.find_all(["td", "th"])]
+            cells = [c for c in cells if c]
+            if len(cells) != 3:
+                continue
+            qty_m = self._QTY_RE.match(cells[1])
+            if not qty_m:
+                continue
+            item_m = self._ITEM_CELL_RE.match(cells[0])
+            if not item_m:
+                continue
+            items.append(OrderItem(
+                name=_clean(item_m.group("name")),
+                sku=item_m.group("sku"),
+                quantity=int(qty_m.group(1)),
+                unit_price=float(item_m.group("price").replace(",", "")),
+            ))
+        return items

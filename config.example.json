@@ -118,6 +118,12 @@
         "premiumbandai.com.au",
         "bandai.com.au"
       ]
+    },
+    "Toymate": {
+      "enabled": true,
+      "sender_patterns": [
+        "toymate.com.au"
+      ]
     }
   },
   "discord": {
