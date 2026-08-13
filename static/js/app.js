@@ -2303,8 +2303,9 @@ const App = (() => {
   async function markPreorderArrived(id) {
     try {
       await api.put(`/api/preorders/${id}`, { status: "arrived" });
-      toast("Pre-order marked as arrived — stock added to inventory", "success");
-      loadPreorders(); loadInventory(); loadStats();
+      toast("Arrived — it's an order now, and the stock is in inventory", "success");
+      // Orders too: the pre-order leaves this tab and turns up there.
+      loadPreorders(); loadInventory(); loadOrders(); loadStats();
     } catch(e) { toast(e.message, "error"); }
   }
 

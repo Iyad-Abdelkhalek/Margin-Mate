@@ -133,6 +133,28 @@ def init_db():
     except sqlite3.OperationalError:
         pass  # column already exists
 
+    # An arrived pre-order becomes a real order; this links the two so the
+    # pre-order can drop out of the Pre-orders list without losing its history.
+    try:
+        conn.execute("ALTER TABLE preorders ADD COLUMN order_id INTEGER")
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+
+    # Anything that arrived before this existed has no order behind it and
+    # would vanish from both tabs, so give it one. add_stock=False: those goods
+    # already went into inventory the old way, and writing them again would
+    # double the stock. Runs on every start rather than only alongside the
+    # column, so an arrival that failed to link is repaired rather than stuck —
+    # idempotent, since linking is what takes a row out of the query.
+    for row in conn.execute(
+            "SELECT * FROM preorders WHERE status = 'arrived' AND order_id IS NULL"
+    ).fetchall():
+        oid = _preorder_to_order(conn, dict(row), add_stock=False)
+        if oid:
+            conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?", (oid, row["id"]))
+    conn.commit()
+
     # Migrate: add arrived_at column to preorders
     try:
         conn.execute("ALTER TABLE preorders ADD COLUMN arrived_at TEXT")
@@ -2191,12 +2213,17 @@ def fulfill_presale(sale_id, shipping_cost=None):
         preorder = c.execute("SELECT * FROM preorders WHERE id = ?", (sale["preorder_id"],)).fetchone()
         if preorder:
             if preorder["status"] != "arrived":
-                _preorder_arrived_to_inventory(conn, dict(preorder))
                 total_cost = round(int(preorder["quantity"] or 1) * float(preorder["unit_cost"] or 0), 2)
                 now = _now()
+                # Same route as marking it arrived by hand, so fulfilling a
+                # presale doesn't leave a pre-order with no order behind it.
+                arrived = dict(preorder)
+                arrived["arrived_at"] = now
+                order_id = _preorder_to_order(conn, arrived)
                 conn.execute(
-                    "UPDATE preorders SET status = 'arrived', amount_paid = ?, arrived_at = ?, updated_at = ? WHERE id = ?",
-                    (total_cost, now, now, preorder["id"]),
+                    "UPDATE preorders SET status = 'arrived', amount_paid = ?, arrived_at = ?, "
+                    "updated_at = ?, order_id = ? WHERE id = ?",
+                    (total_cost, now, now, order_id, preorder["id"]),
                 )
                 preorder_arrived = True
             # Resolve inventory item by product name
@@ -2351,10 +2378,15 @@ def delete_sale(sale_id):
 
 # ── Pre-orders ────────────────────────────────────────────────────────────────
 
-def get_preorders():
+def get_preorders(include_arrived=False):
+    """Open pre-orders. Arrived ones are excluded: they've become orders and
+    live in Orders now, so leaving them here would list the same goods twice.
+    The rows are kept (payment history), just not shown."""
     conn = get_conn()
+    where = "" if include_arrived else " WHERE status != 'arrived' OR order_id IS NULL"
     rows = conn.execute(
-        "SELECT * FROM preorders ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'arrived' THEN 1 ELSE 2 END, expected_date ASC, created_at DESC"
+        f"SELECT * FROM preorders{where} ORDER BY CASE status WHEN 'pending' THEN 0 "
+        "WHEN 'arrived' THEN 1 ELSE 2 END, expected_date ASC, created_at DESC"
     ).fetchall()
     conn.close()
     result = []
@@ -2400,6 +2432,48 @@ def duplicate_preorder(item_id):
     conn.commit()
     conn.close()
     return new_id
+
+
+def _preorder_to_order(conn, preorder: dict, add_stock=True):
+    """Turn an arrived pre-order into a real, delivered order.
+
+    A pre-order is a commitment; once it lands it is an order like any other,
+    so it belongs in Orders with everything else rather than lingering in a
+    separate list. The order then owns the stock — `_auto_add_inventory` writes
+    a FIFO batch carrying `order_id`, so the goods are traceable back to it,
+    which is not something the old pre-order path did.
+
+    `add_stock=False` is for reconstructing an order behind a pre-order that
+    already delivered its stock the old way; writing it again would count the
+    same goods twice.
+    """
+    product_name = (preorder.get("product_name") or "").strip()
+    if not product_name:
+        return None
+    qty = int(preorder.get("quantity") or 1)
+    amount = round(qty * float(preorder.get("unit_cost") or 0), 2)
+    when = (preorder.get("arrived_at") or _now())[:10]
+
+    order = {
+        "merchant": preorder.get("supplier") or "Pre-order",
+        "order_number": preorder.get("order_number") or "",
+        "status": "delivered",
+        "item_description": product_name,
+        "amount": amount,
+        "quantity": qty,
+        "order_date": (preorder.get("created_at") or when)[:10],
+        "notes": preorder.get("notes"),
+    }
+    cols = list(order)
+    c = conn.cursor()
+    c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+              [order[k] for k in cols])
+    order_id = c.lastrowid
+
+    if add_stock:
+        order["id"] = order_id
+        _auto_add_inventory(conn, order)
+    return order_id
 
 
 def _preorder_arrived_to_inventory(conn, preorder: dict):
@@ -2453,7 +2527,8 @@ def update_preorder(item_id, data: dict):
             data["arrived_at"]  = _now()
 
     data["updated_at"] = _now()
-    allowed = ["product_name", "supplier", "order_number", "quantity", "unit_cost", "amount_paid", "expected_date", "status", "notes", "updated_at", "arrived_at"]
+    allowed = ["product_name", "supplier", "order_number", "quantity", "unit_cost", "amount_paid",
+               "expected_date", "status", "notes", "updated_at", "arrived_at", "order_id"]
     fields = {k: v for k, v in data.items() if k in allowed}
     if not fields:
         conn.close()
@@ -2463,7 +2538,13 @@ def update_preorder(item_id, data: dict):
     conn.execute(f"UPDATE preorders SET {set_clause} WHERE id = ?", vals)
 
     if transitioning_to_arrived:
-        _preorder_arrived_to_inventory(conn, merged)
+        # Becomes a delivered order, which brings the stock in with it. The
+        # pre-order row is kept for its payment history but drops out of the
+        # Pre-orders list — the order carries it from here.
+        merged["arrived_at"] = data["arrived_at"]
+        order_id = _preorder_to_order(conn, merged)
+        if order_id:
+            conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?", (order_id, item_id))
 
     conn.commit()
     conn.close()
@@ -3071,11 +3152,14 @@ def get_summary(year: int, month: int):
     inv_in       = inv_in_row[0]
     inv_in_units = inv_in_row[1]
 
-    # Also include pre-orders that arrived this month
+    # Pre-orders that arrived this month, EXCEPT those that became an order —
+    # those are already in the delivered-orders figure above, and counting both
+    # would report the same goods coming in twice.
     preorder_in_row = c.execute("""
         SELECT COALESCE(SUM(unit_cost * quantity), 0), COALESCE(SUM(quantity), 0)
         FROM preorders
-        WHERE status = 'arrived' AND strftime('%Y-%m', arrived_at) = ?
+        WHERE status = 'arrived' AND order_id IS NULL
+          AND strftime('%Y-%m', arrived_at) = ?
     """, (ym,)).fetchone()
     inv_in       += preorder_in_row[0]
     inv_in_units += preorder_in_row[1]
