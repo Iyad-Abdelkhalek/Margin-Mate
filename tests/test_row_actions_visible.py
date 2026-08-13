@@ -40,15 +40,21 @@ def test_list_rows_use_a_class_that_is_always_visible():
     assert "display: flex" in body
 
 
+def _renderer(name):
+    """The body of a render function, up to the next top-level one. Anchored on
+    the function rather than on exact markup — the presale row was rewritten
+    for bundles and an exact-string assertion broke without anything being
+    wrong."""
+    start = JS.index(f"function {name}(")
+    end = JS.index("\n  function ", start + 1)
+    return JS[start:end]
+
+
 def test_presale_and_bot_income_rows_use_it():
-    for marker in ('<div class="row-actions">',):
-        assert JS.count(marker) >= 2, "both list rows should use row-actions"
-    # and no list row is left on the hover-reveal class
-    for row_amt in ('<div class="fetch-row-amt green">+${fmtMoney(p.profit)}</div>',
-                    '<div class="fetch-row-amt ${b.status === "paid" ? "green" : "red"}">${fmtMoney(b.fee)}</div>'):
-        after = JS[JS.index(row_amt):JS.index(row_amt) + 200]
-        assert 'class="row-actions"' in after
-        assert 'class="ic-actions"' not in after
+    for name in ("_renderPresaleList", "_renderBotList"):
+        body = _renderer(name)
+        assert 'class="row-actions"' in body, f"{name} lost its always-visible actions"
+        assert 'class="ic-actions"' not in body, f"{name} is back on the hover-reveal class"
 
 
 # ── 2. the inline override ───────────────────────────────────────────────────

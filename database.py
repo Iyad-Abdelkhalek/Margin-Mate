@@ -359,7 +359,7 @@ def init_db():
     # Where it sold and what that cost, so arrival can write a real sale rather
     # than a bare price; sale_id/arrived_at record what fulfilment produced.
     for col_def in ("platform TEXT", "fees REAL DEFAULT 0", "shipping_cost REAL DEFAULT 0",
-                    "sale_id INTEGER", "arrived_at TEXT"):
+                    "sale_id INTEGER", "arrived_at TEXT", "bundle_id TEXT"):
         try:
             conn.execute(f"ALTER TABLE presales ADD COLUMN {col_def}")
             conn.commit()
@@ -1105,7 +1105,139 @@ def get_presale_candidates(cfg=None, today=None):
 _PRESALE_FIELDS = ("inventory_id", "order_id", "customer", "product_name", "quantity",
                    "release_date", "retailer", "payment_type", "deposit_amount",
                    "cost_price", "sale_price", "expected_dispatch", "status", "notes",
-                   "platform", "fees", "shipping_cost")
+                   "platform", "fees", "shipping_cost", "bundle_id")
+
+
+def _prepare_presale_line(conn, payload: dict, claimed=None):
+    """Validate one line against its order and fill in what the order knows.
+
+    `claimed` accumulates units already promised earlier in this same call, so
+    two bundle lines drawing on one order can't jointly oversell it — each would
+    otherwise look fine on its own.
+    """
+    qty = payload["quantity"]
+    order_id = payload.get("order_id")
+    if not order_id:
+        return payload
+
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if not order:
+        raise ValueError("Order not found")
+    order = dict(order)
+
+    ordered = int(order.get("quantity") or 1)
+    already = int(conn.execute(
+        "SELECT IFNULL(SUM(quantity), 0) AS q FROM presales "
+        "WHERE order_id = ? AND status = 'presold'", (order_id,)).fetchone()["q"])
+    already += (claimed or {}).get(order_id, 0)
+    if qty + already > ordered:
+        raise ValueError(
+            f"Only {ordered - already} of {ordered} left to presell on "
+            f"{order.get('item_description') or 'this order'}")
+    if claimed is not None:
+        claimed[order_id] = claimed.get(order_id, 0) + qty
+
+    # Fill in from the order rather than trusting the client to echo it.
+    payload["product_name"] = payload.get("product_name") or order.get("item_description")
+    payload["retailer"] = payload.get("retailer") or order.get("merchant")
+    if not payload.get("cost_price"):
+        payload["cost_price"] = round(
+            float(order.get("amount") or 0) / ordered, 2) if ordered else 0
+    if not payload.get("release_date"):
+        arrival, _src = resolve_expected_arrival(conn, order)
+        payload["release_date"] = arrival
+    return payload
+
+
+def _split_by_cost(total: float, weights: list) -> list:
+    """Divide a bundle-wide figure across its lines in proportion to cost.
+
+    Cost, not line count: a $200 box and a $20 pack in one $250 bundle have not
+    each earned $125, and splitting evenly would report the cheap line as
+    hugely profitable and the expensive one as a loss. Falls back to an even
+    split only when nothing has a cost to weight by. The residue lands on the
+    last line so the parts add up to the total exactly.
+    """
+    total = round(float(total or 0), 2)
+    if not weights:
+        return []
+    denom = sum(weights)
+    if denom <= 0:
+        weights = [1] * len(weights)
+        denom = len(weights)
+    out, running = [], 0.0
+    for i, w in enumerate(weights):
+        if i == len(weights) - 1:
+            out.append(round(total - running, 2))
+        else:
+            part = round(total * w / denom, 2)
+            running += part
+            out.append(part)
+    return out
+
+
+def add_presale_bundle(data: dict):
+    """Sell several lines to one customer for one price.
+
+    Stored as ordinary presale rows sharing a `bundle_id` rather than as a new
+    kind of thing, so everything downstream — arrival, FIFO, profit — keeps
+    working per product. The bundle's price, fees and postage are split across
+    the lines by cost so each one remains a coherent little sale.
+    """
+    lines = data.get("lines") or []
+    if not lines:
+        raise ValueError("A bundle needs at least one item")
+    customer = str(data.get("customer") or "").strip()
+    if not customer:
+        raise ValueError("Customer is required")
+
+    import uuid
+    bundle_id = uuid.uuid4().hex[:12]
+
+    conn = get_conn()
+    try:
+        prepared, claimed = [], {}
+        for line in lines:
+            try:
+                qty = int(line.get("quantity") or 1)
+            except (TypeError, ValueError):
+                raise ValueError("Quantity must be a whole number")
+            if qty < 1:
+                raise ValueError("Quantity must be at least 1")
+            payload = {k: line.get(k) for k in _PRESALE_FIELDS}
+            payload.update({
+                "customer": customer, "quantity": qty, "status": "presold",
+                "bundle_id": bundle_id,
+                "payment_type": data.get("payment_type") or "deposit",
+                "platform": data.get("platform"),
+                "notes": data.get("notes"),
+                "cost_price": round(float(line.get("cost_price") or 0), 2),
+            })
+            prepared.append(_prepare_presale_line(conn, payload, claimed))
+
+        # Weight by what each line actually costs to supply.
+        weights = [(p["cost_price"] or 0) * p["quantity"] for p in prepared]
+        for key in ("sale_price", "fees", "shipping_cost", "deposit_amount"):
+            try:
+                total = round(float(data.get(key) or 0), 2)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key.replace('_', ' ').title()} must be a number")
+            for p, part in zip(prepared, _split_by_cost(total, weights)):
+                # sale_price is per unit everywhere else, so keep it that way.
+                p[key] = round(part / p["quantity"], 4) if key == "sale_price" else part
+
+        cols = list(_PRESALE_FIELDS)
+        c = conn.cursor()
+        ids = []
+        for p in prepared:
+            c.execute(
+                f"INSERT INTO presales ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                [p.get(col) for col in cols])
+            ids.append(c.lastrowid)
+        conn.commit()
+    finally:
+        conn.close()
+    return {"bundle_id": bundle_id, "ids": ids}
 
 
 def add_presale(data: dict):
@@ -1138,34 +1270,7 @@ def add_presale(data: dict):
 
     conn = get_conn()
     try:
-        order = None
-        if payload.get("order_id"):
-            order = conn.execute("SELECT * FROM orders WHERE id = ?",
-                                 (payload["order_id"],)).fetchone()
-            if not order:
-                raise ValueError("Order not found")
-            order = dict(order)
-
-            # Can't promise more units than the order is bringing in. Counted
-            # against other open presales on the same order, not just this one.
-            ordered = int(order.get("quantity") or 1)
-            already = conn.execute(
-                "SELECT IFNULL(SUM(quantity), 0) AS q FROM presales "
-                "WHERE order_id = ? AND status = 'presold'",
-                (payload["order_id"],)).fetchone()["q"]
-            if qty + int(already) > ordered:
-                raise ValueError(
-                    f"Only {ordered - int(already)} of {ordered} left to presell on this order")
-
-            # Fill in from the order rather than trusting the client to echo it.
-            payload["product_name"] = payload.get("product_name") or order.get("item_description")
-            payload["retailer"] = payload.get("retailer") or order.get("merchant")
-            if not payload.get("cost_price"):
-                payload["cost_price"] = round(
-                    float(order.get("amount") or 0) / ordered, 2) if ordered else 0
-            if not payload.get("release_date"):
-                arrival, _src = resolve_expected_arrival(conn, order)
-                payload["release_date"] = arrival
+        _prepare_presale_line(conn, payload)
 
         cols = list(_PRESALE_FIELDS)
         c = conn.cursor()
@@ -1209,6 +1314,10 @@ def get_presales(status=None):
 def mark_presale_arrived(presale_id, sale_date=None):
     """The goods landed: bring them into stock, then sell the presold units.
 
+    A bundled presale fulfils as a whole — you ship a bundle as one thing, so
+    arriving one line of it and leaving the rest open would misrepresent both
+    the stock and what the customer is owed.
+
     Both halves run on one connection so a presale can never end up half
     fulfilled — stock in with no sale recorded, or a sale with no cost basis.
 
@@ -1224,6 +1333,11 @@ def mark_presale_arrived(presale_id, sale_date=None):
         presale = dict(row)
         if presale["status"] == "arrived":
             return None, "This presale has already arrived"
+        siblings = []
+        if presale.get("bundle_id"):
+            siblings = [r["id"] for r in conn.execute(
+                "SELECT id FROM presales WHERE bundle_id = ? AND status = 'presold' "
+                "AND id != ? ORDER BY id", (presale["bundle_id"], presale_id)).fetchall()]
 
         qty = int(presale.get("quantity") or 1)
         inventory_id = presale.get("inventory_id")
@@ -1296,8 +1410,15 @@ def mark_presale_arrived(presale_id, sale_date=None):
     finally:
         conn.close()
 
-    return {"sale_id": sale_id, "inventory_id": inventory_id,
-            "quantity": qty, "unit_cost": round(unit_cost, 2)}, None
+    result = {"sale_id": sale_id, "inventory_id": inventory_id,
+              "quantity": qty, "unit_cost": round(unit_cost, 2), "lines": 1}
+    for sib in siblings:
+        more, err = mark_presale_arrived(sib, sale_date)
+        if err:
+            return result, err
+        result["quantity"] += more["quantity"]
+        result["lines"] += more["lines"]
+    return result, None
 
 
 def set_presale_status(presale_id, status):
@@ -1327,9 +1448,16 @@ def set_presale_status(presale_id, status):
 
 
 def delete_presale(presale_id):
+    """Cancel a commitment. A bundle goes as a whole — it was sold as one lot
+    for one price, so cancelling half of it would leave a customer owed an
+    amount that no longer corresponds to anything."""
     conn = get_conn()
-    row = conn.execute("SELECT inventory_id FROM presales WHERE id = ?", (presale_id,)).fetchone()
-    cur = conn.execute("DELETE FROM presales WHERE id = ?", (presale_id,))
+    row = conn.execute("SELECT inventory_id, bundle_id FROM presales WHERE id = ?",
+                       (presale_id,)).fetchone()
+    if row and row["bundle_id"]:
+        cur = conn.execute("DELETE FROM presales WHERE bundle_id = ?", (row["bundle_id"],))
+    else:
+        cur = conn.execute("DELETE FROM presales WHERE id = ?", (presale_id,))
     # Returning the stock to the Presales view is the point of deleting.
     if row and row["inventory_id"]:
         conn.execute("UPDATE inventory SET presale_status = NULL WHERE id = ?",

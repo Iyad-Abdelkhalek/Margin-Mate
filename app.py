@@ -545,6 +545,16 @@ def api_set_presale_status(presale_id):
     return jsonify({"success": True})
 
 
+@app.route("/api/presales/bundle", methods=["POST"])
+def api_add_presale_bundle():
+    """Several items sold to one customer for one price."""
+    try:
+        result = database.add_presale_bundle(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, **result}), 201
+
+
 @app.route("/api/presales/<int:presale_id>/arrived", methods=["POST"])
 def api_presale_arrived(presale_id):
     """The goods landed: stock comes in and the presold units become a sale."""

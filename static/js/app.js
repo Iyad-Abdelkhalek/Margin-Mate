@@ -2397,6 +2397,32 @@ const App = (() => {
         : d + " business day" + (d === 1 ? "" : "s") + " away"}</span>`;
   }
 
+  // Bundle selection: tick several candidates, sell them as one lot.
+  let _bundlePick = new Set();
+
+  function _bundleBar() {
+    const n = _bundlePick.size;
+    if (!n) return "";
+    const picked = _presaleCandidates.filter(c => _bundlePick.has(c.id));
+    const cost = picked.reduce((t, c) => t + (c.unit_cost || 0), 0);
+    return `<div class="fetch-toolbar" style="margin-bottom:14px">
+      <div><strong>${n}</strong> item${n === 1 ? "" : "s"} picked
+        <span class="muted">· ${fmtMoney(cost)} cost at one unit each</span></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost btn-sm" onclick="App.clearBundlePick()">Clear</button>
+        <button class="btn btn-primary btn-sm" ${n < 2 ? "disabled" : ""}
+                onclick="App.openBundleModal()">Presell as bundle</button>
+      </div>
+    </div>`;
+  }
+
+  function toggleBundlePick(orderId, on) {
+    if (on) _bundlePick.add(orderId); else _bundlePick.delete(orderId);
+    _renderPresaleCandidates();
+  }
+
+  function clearBundlePick() { _bundlePick.clear(); _renderPresaleCandidates(); }
+
   function _renderPresaleCandidates() {
     const el = document.getElementById("presale-candidates");
     if (!el) return;
@@ -2405,12 +2431,15 @@ const App = (() => {
         `Orders appear here once they ship, or once their arrival date is within ${_presaleWindow} business days.`);
       return;
     }
-    el.innerHTML = `<div class="ic-grid">${_presaleCandidates.map((c, i) => {
+    el.innerHTML = `${_bundleBar()}<div class="ic-grid">${_presaleCandidates.map((c, i) => {
       const sold = c.presold_quantity;
       const left = c.available_quantity;
       return `<div class="ic" style="animation-delay:${i * 0.04}s">
         <div class="ic-head">
           <div class="ic-head-left">
+            ${left ? `<label class="bundle-pick" title="Add to a bundle">
+              <input type="checkbox" ${_bundlePick.has(c.id) ? "checked" : ""}
+                     onchange="App.toggleBundlePick(${c.id}, this.checked)" /></label>` : ""}
             ${c.merchant ? `<span class="ic-badge ic-badge-src">${esc(c.merchant)}</span>` : ""}
             ${c.shipped ? `<span class="badge badge-shipped"><span class="badge-dot"></span>Shipped</span>` : ""}
           </div>
@@ -2456,25 +2485,48 @@ const App = (() => {
       el.innerHTML = `<div class="empty-state" style="padding:28px"><p>No open presales yet.</p></div>`;
       return;
     }
-    el.innerHTML = `<div class="card fetch-list">${open.map(p => `
+    // Bundle lines are one commitment, so show them as one row.
+    const groups = [];
+    const byBundle = {};
+    open.forEach(p => {
+      if (!p.bundle_id) { groups.push([p]); return; }
+      if (!byBundle[p.bundle_id]) { byBundle[p.bundle_id] = []; groups.push(byBundle[p.bundle_id]); }
+      byBundle[p.bundle_id].push(p);
+    });
+
+    el.innerHTML = `<div class="card fetch-list">${groups.map(g => {
+      const p = g[0];
+      const bundled = g.length > 1;
+      const sum = (k) => g.reduce((t, x) => t + (x[k] || 0), 0);
+      const total = g.reduce((t, x) => t + (x.sale_price || 0) * (x.quantity || 0), 0);
+      const title = bundled
+        ? `${esc(p.customer)} — <span class="badge badge-delivered">Bundle</span> ${g.length} items`
+        : `${esc(p.customer)}${p.product_name ? " — " + esc(p.product_name) : ""}`;
+      const meta = bundled
+        ? g.map(x => `${x.quantity}× ${esc((x.product_name || "").slice(0, 34))}`).join(" · ")
+        : `${p.quantity} × ${fmtMoney(p.sale_price)}${p.platform ? " · " + esc(p.platform) : ""}`;
+      return `
       <div class="fetch-row" style="cursor:default">
         <div class="fetch-row-info">
-          <div class="fetch-row-title">${esc(p.customer)}${p.product_name ? " — " + esc(p.product_name) : ""}</div>
+          <div class="fetch-row-title">${title}</div>
           <div class="fetch-row-meta">
-            ${p.quantity} × ${fmtMoney(p.sale_price)}
-            ${p.platform ? " · " + esc(p.platform) : ""}
+            ${meta}
+            ${bundled ? " · " + fmtMoney(total) + " total" : ""}
             ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
-            · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(p.deposit_amount)}
-            ${p.owed > 0 ? ` · <span class="red">${fmtMoney(p.owed)} owed</span>` : ""}
+            · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(sum("deposit_amount"))}
+            ${sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : ""}
           </div>
         </div>
-        <div class="fetch-row-amt green">+${fmtMoney(p.profit)}</div>
+        <div class="fetch-row-amt green">+${fmtMoney(sum("profit"))}</div>
         <div class="row-actions">
           <button class="btn btn-success btn-sm" onclick="App.markPresaleArrived(${p.id})">Mark arrived</button>
-          <button class="btn-icon" title="Cancel this presale" onclick="App.deletePresale(${p.id})">🗑</button>
+          <button class="btn-icon" title="${bundled ? "Cancel the whole bundle" : "Cancel this presale"}"
+                  onclick="App.deletePresale(${p.id})">🗑</button>
         </div>
-      </div>`).join("")}</div>`;
+      </div>`;
+    }).join("")}</div>`;
   }
+
 
   function openPresellModal(orderId) {
     const c = _presaleCandidates.find(o => o.id === orderId) || {};
@@ -2579,6 +2631,169 @@ const App = (() => {
         loadPresales();
       } catch (e) { toast(e.message, "error"); }
     };
+  }
+
+  function openBundleModal() {
+    const picked = _presaleCandidates.filter(c => _bundlePick.has(c.id));
+    if (picked.length < 2) return;
+    const platforms = ["eBay", "Facebook", "Discord", "Instagram", "In person", "Other"];
+    const latest = picked.map(c => c.expected_arrival).filter(Boolean).sort().pop();
+
+    showModal(`Presell a bundle — ${picked.length} items`, `<form id="bundle-form">
+      <p class="muted" style="font-size:12px;margin:0 0 12px">
+        One customer, one price. The price, fees and postage are split across the
+        lines by cost, so each product keeps a sensible margin of its own.
+        ${latest ? `Ships once everything lands — the last item is due ${fmtDate(latest)}.` : ""}
+      </p>
+      <div class="card fetch-list" style="margin-bottom:12px">
+        ${picked.map(c => `
+          <div class="fetch-row" style="cursor:default">
+            <div class="fetch-row-info">
+              <div class="fetch-row-title">${esc(c.item_description || "(no description)")}</div>
+              <div class="fetch-row-meta">
+                ${esc(c.merchant || "")} · ${fmtMoney(c.unit_cost)} each ·
+                ${c.available_quantity} available
+                ${c.expected_arrival ? " · lands " + fmtDate(c.expected_arrival) : ""}
+              </div>
+            </div>
+            <input type="number" class="input" style="width:74px" min="1"
+                   max="${c.available_quantity}" value="1"
+                   id="bl-qty-${c.id}" oninput="App._bundleCalc()" />
+          </div>`).join("")}
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Customer *</label>
+          <input id="bl-customer" class="input input-full" required placeholder="Name or @handle" />
+        </div>
+        <div class="form-group">
+          <label class="label">Sold on</label>
+          <select id="bl-platform" class="select input-full" onchange="App._bundleCalc()">
+            ${platforms.map(p => `<option value="${p}">${p}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Bundle price (total) *</label>
+          <input id="bl-price" class="input input-full" type="number" step="0.01" required
+                 placeholder="0.00" oninput="App._bundleCalc()" />
+        </div>
+        <div class="form-group">
+          <label class="label">Payment</label>
+          <select id="bl-payment" class="select input-full" onchange="App._bundleCalc()">
+            <option value="deposit">Deposit taken</option>
+            <option value="full">Paid in full</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Selling fees <span id="bl-fees-auto" class="muted" style="font-size:11px"></span></label>
+          <input id="bl-fees" class="input input-full" type="number" step="0.01"
+                 placeholder="0.00" oninput="App._bundleFeesEdited()" />
+        </div>
+        <div class="form-group">
+          <label class="label">Postage cost</label>
+          <input id="bl-shipping" class="input input-full" type="number" step="0.01"
+                 placeholder="0.00" oninput="App._bundleCalc()" />
+        </div>
+      </div>
+      <div class="form-group" id="bl-deposit-wrap">
+        <label class="label">Deposit taken</label>
+        <input id="bl-deposit" class="input input-full" type="number" step="0.01"
+               placeholder="0.00" oninput="App._bundleCalc()" />
+      </div>
+      <div id="bl-preview" class="muted" style="font-size:12px;margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="bl-notes" class="input input-full" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Mark bundle presold</button>
+      </div>
+    </form>`);
+    _bundleFeesTouched = false;
+    _bundleCalc();
+
+    document.getElementById("bundle-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        await api.post("/api/presales/bundle", {
+          customer: document.getElementById("bl-customer").value.trim(),
+          platform: document.getElementById("bl-platform").value,
+          payment_type: document.getElementById("bl-payment").value,
+          sale_price: parseFloat(document.getElementById("bl-price").value) || 0,
+          fees: parseFloat(document.getElementById("bl-fees").value) || 0,
+          shipping_cost: parseFloat(document.getElementById("bl-shipping").value) || 0,
+          deposit_amount: parseFloat(document.getElementById("bl-deposit").value) || 0,
+          notes: document.getElementById("bl-notes").value.trim() || null,
+          lines: picked.map(c => ({
+            order_id: c.id,
+            quantity: parseInt(document.getElementById(`bl-qty-${c.id}`).value) || 1,
+          })),
+        });
+        _hideModal();
+        _bundlePick.clear();
+        toast("Bundle presold — mark it arrived when everything lands", "success");
+        loadPresales();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  let _bundleFeesTouched = false;
+  function _bundleFeesEdited() { _bundleFeesTouched = true; _bundleCalc(); }
+
+  function _bundleCalc() {
+    const picked = _presaleCandidates.filter(c => _bundlePick.has(c.id));
+    if (!picked.length) return;
+    const price = parseFloat(document.getElementById("bl-price")?.value) || 0;
+    const ship = parseFloat(document.getElementById("bl-shipping")?.value) || 0;
+    const full = document.getElementById("bl-payment")?.value === "full";
+    const wrap = document.getElementById("bl-deposit-wrap");
+    const dep = document.getElementById("bl-deposit");
+    const feesEl = document.getElementById("bl-fees");
+    const feeHint = document.getElementById("bl-fees-auto");
+
+    // A bundle sells as ONE eBay listing, so the fee is charged on the whole
+    // price once — not per line.
+    const isEbay = (document.getElementById("bl-platform")?.value || "") === "eBay";
+    if (feesEl && !_bundleFeesTouched) {
+      if (isEbay && price > 0) {
+        feesEl.value = calcEbayFees({ salePrice: price }).totalFees.toFixed(2);
+        if (feeHint) feeHint.textContent = `— auto (${planLabel(_ebaySelling.selling_plan)})`;
+      } else {
+        feesEl.value = "";
+        if (feeHint) feeHint.textContent = "";
+      }
+    } else if (feeHint && _bundleFeesTouched) {
+      feeHint.textContent = "— manual";
+    }
+    const fees = parseFloat(feesEl?.value) || 0;
+
+    if (wrap) wrap.style.display = full ? "none" : "";
+    if (full && dep) dep.value = price.toFixed(2);
+
+    const qtyOf = (c) => parseInt(document.getElementById(`bl-qty-${c.id}`)?.value) || 1;
+    const cost = picked.reduce((t, c) => t + (c.unit_cost || 0) * qtyOf(c), 0);
+    const profit = price - cost - fees - ship;
+    const paid = full ? price : (parseFloat(dep?.value) || 0);
+
+    // Show the split, since that's what actually gets stored per product.
+    const rows = picked.map(c => {
+      const w = (c.unit_cost || 0) * qtyOf(c);
+      const share = cost > 0 ? w / cost : 1 / picked.length;
+      return `${qtyOf(c)}× ${esc((c.item_description || "").slice(0, 26))} → ${fmtMoney(price * share)}`;
+    }).join("<br>");
+
+    const el = document.getElementById("bl-preview");
+    if (!el) return;
+    el.innerHTML = `<strong>${fmtMoney(price)}</strong> for ${picked.length} lines ·
+      profit <span class="${profit >= 0 ? "green" : "red"}">${fmtMoney(profit)}</span>
+      after ${fmtMoney(cost)} cost${fees ? " + " + fmtMoney(fees) + " fees" : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
+      · ${fmtMoney(Math.max(price - paid, 0))} still owed
+      <div style="margin-top:6px;line-height:1.6">${rows}</div>`;
   }
 
   let _presellFeesTouched = false;
@@ -5242,6 +5457,7 @@ const App = (() => {
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
     loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
     markPresaleArrived, setExpectedArrival, _presellFeesEdited,
+    toggleBundlePick, clearBundlePick, openBundleModal, _bundleCalc, _bundleFeesEdited,
     loadBotIncome, openBotIncomeModal, toggleBotPaid, deleteBotIncome,
     openBotPasteModal, previewBotPaste, importBotPaste, removeBotPasteJob,
     runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,

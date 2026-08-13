@@ -8,6 +8,8 @@ basis), so most of what's tested here is that seam.
 """
 import datetime as dt
 
+import pytest
+
 
 TODAY = dt.date(2026, 7, 29)
 
@@ -362,3 +364,113 @@ def test_a_hand_entered_presale_still_records_a_sale_on_arrival(db):
     sale = db.get_sales()[0]
     assert sale["quantity_sold"] == 2 and sale["cost_price"] == 50.0
     assert sale["product_name"] == "Loose box" and sale["status"] == "completed"
+
+
+# ── Bundles: several items, one customer, one price ─────────────────────────
+
+def _bundle(db, **kw):
+    """A $65 line and a $20 line — deliberately far apart, so an even split
+    would be obviously wrong."""
+    a = _order(db, order_number="B-A", item_description="Binder Collection",
+               amount=195.0, quantity=3)                     # $65 each
+    b = _order(db, order_number="B-B", item_description="Booster Pack",
+               amount=100.0, quantity=5)                     # $20 each
+    data = {"customer": "Riley", "platform": "eBay", "sale_price": 250.0,
+            "lines": [{"order_id": a, "quantity": 1}, {"order_id": b, "quantity": 2}]}
+    data.update(kw)
+    return a, b, db.add_presale_bundle(data)
+
+
+def _lines(db, bundle_id):
+    return [p for p in db.get_presales() if p.get("bundle_id") == bundle_id]
+
+
+def test_a_bundle_is_ordinary_presale_rows_sharing_an_id(db):
+    """Not a new kind of thing, so arrival, FIFO and profit keep working."""
+    _a, _b, res = _bundle(db)
+    rows = _lines(db, res["bundle_id"])
+    assert len(rows) == 2 and all(r["customer"] == "Riley" for r in rows)
+    assert all(r["status"] == "presold" for r in rows)
+
+
+def test_the_price_is_split_by_cost_not_evenly(db):
+    """$65 of cost and $40 of cost sharing $250: an even split would report the
+    cheap line as wildly profitable and the dear one as a loss."""
+    _a, _b, res = _bundle(db)
+    rows = sorted(_lines(db, res["bundle_id"]), key=lambda r: -r["cost_price"])
+    dear, cheap = rows
+    assert round(dear["sale_price"] * dear["quantity"], 2) == 154.76     # 65/105
+    assert round(cheap["sale_price"] * cheap["quantity"], 2) == 95.24    # 40/105
+    assert round(sum(r["sale_price"] * r["quantity"] for r in rows), 2) == 250.0
+
+
+def test_fees_postage_and_deposit_are_split_the_same_way(db):
+    _a, _b, res = _bundle(db, fees=33.85, shipping_cost=12.0, deposit_amount=100.0)
+    rows = _lines(db, res["bundle_id"])
+    assert round(sum(r["fees"] for r in rows), 2) == 33.85
+    assert round(sum(r["shipping_cost"] for r in rows), 2) == 12.0
+    assert round(sum(r["deposit_amount"] for r in rows), 2) == 100.0
+
+
+def test_the_split_sums_exactly_even_when_it_does_not_divide(db):
+    _a, _b, res = _bundle(db, sale_price=100.0)
+    rows = _lines(db, res["bundle_id"])
+    assert round(sum(r["sale_price"] * r["quantity"] for r in rows), 2) == 100.0
+
+
+def test_two_bundle_lines_cannot_jointly_oversell_one_order(db):
+    """Each looks fine alone; together they'd promise more than exists."""
+    oid = _order(db, quantity=3, amount=300.0)
+    with pytest.raises(ValueError, match="left to presell"):
+        db.add_presale_bundle({"customer": "Riley", "sale_price": 10,
+                               "lines": [{"order_id": oid, "quantity": 2},
+                                         {"order_id": oid, "quantity": 2}]})
+    assert db.get_presales() == []          # nothing half-written
+
+
+def test_a_bundle_needs_a_customer_and_at_least_one_line(db):
+    with pytest.raises(ValueError):
+        db.add_presale_bundle({"customer": "Riley", "lines": []})
+    with pytest.raises(ValueError):
+        db.add_presale_bundle({"customer": "", "lines": [{"order_id": 1, "quantity": 1}]})
+
+
+def test_arriving_one_line_fulfils_the_whole_bundle(db):
+    """You ship a bundle as one thing; leaving half of it open would
+    misrepresent both the stock and what the customer is owed."""
+    _a, _b, res = _bundle(db)
+    rows = _lines(db, res["bundle_id"])
+
+    result, err = db.mark_presale_arrived(rows[0]["id"])
+    assert err is None and result["lines"] == 2
+
+    assert [p for p in db.get_presales() if p["status"] == "presold"] == []
+    sales = db.get_sales()
+    assert len(sales) == 2
+    # each product keeps its own cost basis
+    assert sorted(s["cost_price"] for s in sales) == [20.0, 65.0]
+
+
+def test_each_bundle_line_becomes_its_own_sale_at_its_share(db):
+    _a, _b, res = _bundle(db)
+    db.mark_presale_arrived(_lines(db, res["bundle_id"])[0]["id"])
+    revenue = sum(s["sale_price"] * s["quantity_sold"] for s in db.get_sales())
+    assert round(revenue, 2) == 250.0
+
+
+def test_cancelling_a_bundle_cancels_all_of_it(db):
+    """It was sold as one lot for one price — half a bundle owes an amount that
+    corresponds to nothing."""
+    _a, _b, res = _bundle(db)
+    rows = _lines(db, res["bundle_id"])
+    db.delete_presale(rows[0]["id"])
+    assert db.get_presales() == []
+
+
+def test_a_single_presale_is_unaffected_by_bundling(db):
+    """The one-line path shares the validation now, so it has to still work."""
+    oid = _order(db)
+    pid = _presell(db, oid, quantity=2, sale_price=95.0)
+    row = [p for p in db.get_presales() if p["id"] == pid][0]
+    assert row["bundle_id"] is None
+    assert row["cost_price"] == 45.0 and row["sale_price"] == 95.0

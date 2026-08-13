@@ -1647,6 +1647,10 @@ textarea.input {
 /* List rows are not hover-reveal cards — their actions are always visible.
    These used .ic-actions, whose reveal rule only matches inside .ic, so they
    sat at opacity 0 forever. */
+/* Bundle picker on a presale candidate card. */
+.bundle-pick { display: inline-flex; align-items: center; margin-right: 2px; }
+.bundle-pick input { width: 15px; height: 15px; cursor: pointer; }
+
 .row-actions {
   display: flex;
   align-items: center;
