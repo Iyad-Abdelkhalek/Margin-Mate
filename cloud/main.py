@@ -9,7 +9,7 @@ Point at Supabase:  set DATABASE_URL=postgresql+psycopg://... (see cloud/db.py)
 """
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from .db import Base, engine
 from .routers import (analytics, expenses, inventory, jobs, listings, orders,
@@ -49,6 +49,28 @@ app.include_router(settings.router)
 @app.get("/health", tags=["meta"])
 def health():
     return {"status": "ok", "service": "margin-mate-api", "version": app.version}
+
+
+@app.get("/health/db", tags=["meta"])
+def health_db():
+    """Health check that actually touches the database.
+
+    Supabase pauses a free project after 7 days without database activity, and
+    plain /health never opens a connection — so pinging that would keep the API
+    warm while the database quietly went to sleep underneath it. This runs a
+    trivial query, which is what a keep-alive has to do to count.
+    """
+    from sqlalchemy import text
+    from .db import SessionLocal
+    db = SessionLocal()
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "reachable"}
+    except Exception as e:                      # noqa: BLE001 - reported, not hidden
+        return JSONResponse(status_code=503,
+                            content={"status": "error", "database": str(e)[:200]})
+    finally:
+        db.close()
 
 
 @app.get("/", include_in_schema=False)

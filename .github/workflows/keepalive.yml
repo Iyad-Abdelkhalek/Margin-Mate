@@ -1,0 +1,41 @@
+# Keeps the free-tier hosting from going to sleep on us.
+#
+# Supabase pauses a free project after 7 days without database activity, and
+# restoring it is a manual click in their dashboard — so a quiet week would
+# mean opening Margin Mate on the Mac and finding it down. This pings an
+# endpoint that runs a real query, every three days, which is well inside the
+# window even if a run is skipped.
+#
+# GitHub disables scheduled workflows on a repo with no activity for 60 days;
+# if the repo goes quiet for that long, re-enable it in the Actions tab.
+name: keepalive
+
+on:
+  schedule:
+    - cron: "0 2 */3 * *"      # 02:00 UTC, every third day
+  workflow_dispatch:            # and on demand, for testing
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the API (and through it, the database)
+        env:
+          API_URL: ${{ secrets.API_URL }}
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "API_URL secret is not set — add it in Settings → Secrets → Actions."
+            exit 1
+          fi
+          # /health/db opens a connection; plain /health would keep the API warm
+          # while the database slept underneath it.
+          code=$(curl -sS -o body.txt -w '%{http_code}' --max-time 60 "$API_URL/health/db")
+          echo "HTTP $code"; cat body.txt
+          # A free instance scales to zero, so the first hit may be a cold start.
+          if [ "$code" != "200" ]; then
+            echo "Retrying after cold start…"
+            sleep 30
+            code=$(curl -sS -o body.txt -w '%{http_code}' --max-time 60 "$API_URL/health/db")
+            echo "HTTP $code"; cat body.txt
+          fi
+          [ "$code" = "200" ]

@@ -1,3 +1,7 @@
+# ⚠ REFERENCE ONLY — Fly.io removed its free tier in 2024. A new account gets
+# $5 of trial credit, then the smallest always-on machine is ~$1.94/month.
+# The live deployment is Koyeb (free instance) — see DEPLOY.md.
+#
 # Margin Mate cloud API — Fly.io, Sydney region.
 # Deploy:  fly launch --no-deploy   (first time, to create the app)
 #          fly secrets set ...       (see DEPLOY.md)
