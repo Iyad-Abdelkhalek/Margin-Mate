@@ -353,7 +353,7 @@ const App = (() => {
     if (name === "fetcher")   { _initFetcher(); }
     if (name === "presales")  { loadPresales(); }
     if (name === "botincome") { loadBotIncome(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); refreshDiscordStatus(); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); refreshDiscordStatus(); loadSyncStatus(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     // utilities tab shows kmart checker directly — no index needed
   }
@@ -5418,6 +5418,61 @@ const App = (() => {
     } catch (e) { if (st) st.textContent = "Failed: " + e.message; }
   }
 
+  // ── Database sync (two machines, one ledger) ────────────────────
+  async function loadSyncStatus() {
+    const el = document.getElementById("sync-status");
+    if (!el) return;
+    try {
+      const s = await api.get("/api/sync/status");
+      if (!s.configured) {
+        el.innerHTML = `<span class="muted">Not set up — add a <code>sync</code> block to config.json.</span>`;
+        return;
+      }
+      if (s.error) { el.innerHTML = `<span class="red">${esc(s.error)}</span>`; return; }
+
+      const where = `<span class="muted">${esc(s.target)}</span>`;
+      const last  = s.last_sync ? ` · last synced ${esc(s.last_sync)}` : " · never synced from here";
+      let line;
+      if (s.conflict) {
+        line = `<span class="red">Both copies have changed since the last sync.</span>
+                Pulling keeps ${esc(s.holder || "the other machine")}'s version and backs this one up.`;
+      } else if (!s.remote_exists) {
+        line = `Nothing uploaded yet — push to make this machine's copy the shared one.`;
+      } else if (s.up_to_date) {
+        line = `<span class="green">In sync</span> with ${esc(s.holder || "the shared copy")}.`;
+      } else if (s.remote_changed) {
+        line = `<span class="yellow">${esc(s.holder || "The other machine")} has newer changes</span> — pull them.`;
+      } else {
+        line = `<span class="yellow">This machine has unpushed changes</span> — push before switching.`;
+      }
+      el.innerHTML = `${line}<br>${where}${last}`;
+    } catch (e) { el.innerHTML = `<span class="red">${esc(e.message)}</span>`; }
+  }
+
+  async function _sync(action, force) {
+    try {
+      const r = await api.post(`/api/sync/${action}`, { force: !!force });
+      toast(r.reason, r.changed ? "success" : "info");
+      if (r.changed && action === "pull") location.reload();   // data underneath us changed
+      loadSyncStatus();
+    } catch (e) {
+      // A refusal is the safety net doing its job, so offer the override rather
+      // than just reporting failure.
+      const msg = e.message || "Sync failed";
+      if (/would (overwrite|discard)|never synced/i.test(msg)
+          && confirm(`${msg}
+
+Do it anyway? A backup of this machine's database is kept.`)) {
+        return _sync(action, true);
+      }
+      toast(msg, "error");
+      loadSyncStatus();
+    }
+  }
+
+  const syncPull = () => _sync("pull", false);
+  const syncPush = () => _sync("push", false);
+
   // ── PWA: service worker + install prompt ───────────────────────
   let _pwaPrompt = null;
   // null until the saved preference is known. The banner is never shown while
@@ -5507,6 +5562,7 @@ const App = (() => {
   // ── Public ─────────────────────────────────────────────────────
   return {
     installApp, dismissInstall,
+    loadSyncStatus, syncPull, syncPush,
     switchTab, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
     loadOrders, loadInventory, loadSalesTab,
     toggleOrder, openOrderModal, deleteOrder, duplicateOrder,

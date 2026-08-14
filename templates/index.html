@@ -419,6 +419,21 @@
       <div class="settings-grid">
 
         <div class="card">
+          <h3 class="card-title">Sync between machines</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
+            One ledger, two computers. Pull when you sit down, push when you finish —
+            the app pulls automatically on launch. Only one machine should have it
+            open at a time; if both have edited, you'll be warned rather than
+            silently overwritten.
+          </p>
+          <div id="sync-status" style="font-size:13px;margin-bottom:12px"></div>
+          <div class="form-actions" style="margin-top:4px">
+            <button class="btn btn-ghost" onclick="App.syncPull()">↓ Pull</button>
+            <button class="btn btn-primary" onclick="App.syncPush()">↑ Push</button>
+          </div>
+        </div>
+
+        <div class="card">
           <h3 class="card-title">Appearance</h3>
           <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Pick a theme. Your choice is saved on this device.</p>
           <div class="theme-swatches">

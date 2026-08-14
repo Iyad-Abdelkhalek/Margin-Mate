@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import socket
 import subprocess
 import time
@@ -312,6 +313,12 @@ def _port_open(port: int) -> bool:
 
 
 def _find_chrome():
+    if sys.platform == "darwin":
+        for c in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                  os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")):
+            if os.path.exists(c):
+                return c
+        return shutil.which("google-chrome") or shutil.which("chrome")
     for c in (
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",

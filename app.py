@@ -17,6 +17,7 @@ import ebay_listing
 import listing_ai
 import kmart_tracker
 import courier_tracker
+import db_sync
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -708,6 +709,32 @@ def api_fetcher_commit():
         except Exception:
             skipped += 1
     return jsonify({"success": True, "added": added, "skipped": skipped})
+
+
+
+# ── Database sync (two machines, one ledger) ──────────────────────────────────
+
+@app.route("/api/sync/status", methods=["GET"])
+def api_sync_status():
+    return jsonify(db_sync.status(database.DB_PATH, load_config()))
+
+
+@app.route("/api/sync/pull", methods=["POST"])
+def api_sync_pull():
+    """Bring the shared copy down. Refuses on a conflict unless forced; a
+    backup of the local database is taken either way."""
+    force = bool((request.json or {}).get("force"))
+    result = db_sync.pull(database.DB_PATH, load_config(), force=force)
+    if result.get("ok") and result.get("changed"):
+        database.init_db()      # a pulled file may predate a schema change
+    return jsonify(result), (200 if result.get("ok") else 409)
+
+
+@app.route("/api/sync/push", methods=["POST"])
+def api_sync_push():
+    force = bool((request.json or {}).get("force"))
+    result = db_sync.push(database.DB_PATH, load_config(), force=force)
+    return jsonify(result), (200 if result.get("ok") else 409)
 
 
 # ── Inventory API ─────────────────────────────────────────────────────────────
@@ -1809,6 +1836,18 @@ def api_kmart_stock():
 # ── Startup ───────────────────────────────────────────────────────────────────
 
 def _start():
+    # Pull before init_db, so schema migrations run against whatever the other
+    # machine last pushed rather than a stale local file. Never fatal: losing
+    # the network must not stop the app opening on the data you already have.
+    try:
+        boot = db_sync.pull(database.DB_PATH, load_config())
+        if boot.get("changed"):
+            logger.info("startup sync: %s", boot.get("reason"))
+        elif boot.get("conflict"):
+            logger.warning("startup sync held back: %s", boot.get("reason"))
+    except Exception as e:                      # noqa: BLE001 - logged, not fatal
+        logger.warning("startup sync failed: %s", e)
+
     database.init_db()
     fixed = database.rebuild_tracking_urls()
     if fixed:
@@ -1848,7 +1887,11 @@ if __name__ == "__main__":
 
         # ── Attempt 1: pywebview native window ────────────────────────────────
         _webview_ok = False
-        os.environ.setdefault("PYWEBVIEW_GUI", "edgechromium")
+        # edgechromium is a Windows-only backend; forcing it on macOS made
+        # pywebview fail and fall through to a browser list that was also
+        # Windows-only. Let pywebview pick Cocoa/WebKit there.
+        if sys.platform == "win32":
+            os.environ.setdefault("PYWEBVIEW_GUI", "edgechromium")
         try:
             import webview
             window = webview.create_window(
@@ -1865,13 +1908,20 @@ if __name__ == "__main__":
 
         # ── Attempt 2: Edge / Chrome in --app mode (no address bar) ──────────
         import subprocess
-        _edge_candidates = [
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            "msedge",
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            "chrome",
-        ]
+        if sys.platform == "darwin":
+            _edge_candidates = [
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            ]
+        else:
+            _edge_candidates = [
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                "msedge",
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                "chrome",
+            ]
         _app_opened = False
         for _browser in _edge_candidates:
             try:
