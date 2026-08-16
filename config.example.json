@@ -124,6 +124,13 @@
       "sender_patterns": [
         "toymate.com.au"
       ]
+    },
+    "Nike": {
+      "enabled": true,
+      "sender_patterns": [
+        "nike.com",
+        "notifications.nike.com"
+      ]
     }
   },
   "discord": {

@@ -963,3 +963,94 @@ class ToymateParser(BaseRetailerParser):
                 unit_price=float(item_m.group("price").replace(",", "")),
             ))
         return items
+
+
+# ── Nike AU ───────────────────────────────────────────────────────────────────
+
+@register
+class NikeParser(BaseRetailerParser):
+    """Nike order confirmations.
+
+    The item block is a run of single-cell table rows rather than a proper
+    table, so this reads the rendered text: name, an optional subtitle, the
+    size, then the price. `Size:` is the anchor — it's the one line that only
+    ever appears inside an item.
+
+    Size is folded into the product name on purpose. A 9.5 and an 11 of the
+    same shoe are different products to a reseller: different buyers, different
+    resale value. Left off, they'd merge into one inventory row and average
+    their cost together.
+    """
+    merchant = "Nike"
+    sender_domains = ("nike.com", "notifications.nike.com")
+
+    _ORDER_RE  = re.compile(r"Order\s*no\.?:?\s*([A-Z0-9]{8,})", re.IGNORECASE)
+    _DATE_RE   = re.compile(r"Order date\s*\n\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE)
+    _ARRIVE_RE = re.compile(r"Estimated Arrival:\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE)
+    # "Total:" is the charged amount; Subtotal is the fallback when it's absent.
+    _TOTAL_RE    = re.compile(r"Total:\s*\n?\s*\$\s*([\d,]+\.\d{2})", re.IGNORECASE)
+    _SUBTOTAL_RE = re.compile(r"Subtotal\s*\n?\s*\$\s*([\d,]+\.\d{2})", re.IGNORECASE)
+    _ITEM_RE = re.compile(
+        r"^(?P<name>[^\n$]+?)\s*\n"
+        r"(?:(?P<sub>[^\n$]+?)\s*\n)?"
+        r"Size:\s*(?P<size>[^\n]+?)\s*\n"
+        r"\$\s*(?P<price>[\d,]+\.\d{2})",
+        re.MULTILINE)
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        text = _clean(plain) + "\n" + (_clean(_html_to_text(html)) if html else "")
+        # Nike pads its markup with zero-width joiners, which otherwise land in
+        # the middle of product names.
+        text = text.replace("\u200c", "").replace("\u00a0", " ")
+
+        sl = subject.lower()
+        if "cancel" in sl or "refund" in sl:
+            rec.status = "cancelled"
+        elif "shipped" in sl or "on its way" in sl or "dispatch" in sl or "delivered" in sl:
+            rec.status = "shipped"
+        else:
+            rec.status = "confirmed"
+
+        m = self._ORDER_RE.search(text) or self._ORDER_RE.search(subject)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._DATE_RE.search(text)
+        if m:
+            rec.order_date = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+
+        m = self._ARRIVE_RE.search(text)
+        if m:
+            rec.estimated_delivery = f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+
+        m = self._TOTAL_RE.search(text) or self._SUBTOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
+
+        rec.items = self._extract_items(text)
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        if not rec.items:
+            rec.flag("no line items found")
+        return rec
+
+    def _extract_items(self, text: str) -> list:
+        items = []
+        for m in self._ITEM_RE.finditer(text):
+            name = _clean(m.group("name"))
+            size = _clean(m.group("size"))
+            if not name or name.lower().startswith(("estimated arrival", "order no")):
+                continue
+            if size:
+                name = f"{name} (Size {size})"
+            items.append(OrderItem(
+                name=name,
+                sku=None,
+                quantity=1,          # Nike's confirmation doesn't state one
+                unit_price=float(m.group("price").replace(",", "")),
+            ))
+        return items

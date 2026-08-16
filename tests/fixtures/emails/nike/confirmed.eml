@@ -1,0 +1,1131 @@
+Delivered-To: buyer@example.com
+Received: by 2002:a05:7022:110d:b0:141:3f3b:d92 with SMTP id ou13csp1046567dlb;
+        Sat, 15 Aug 2026 10:49:31 -0700 (PDT)
+X-Received: by 2002:a05:6214:4586:b0:8f4:4d6:8adb with SMTP id 6a1803df08f44-90a91d71fa1mr176014456d6.22.1786816171444;
+        Sat, 15 Aug 2026 10:49:31 -0700 (PDT)
+ARC-Seal: i=1; a=rsa-sha256; t=1786816171; cv=none;
+        d=google.com; s=arc-20260327;
+        b=REDACTED
+ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc-20260327;
+        h=feedback-id:date:pipe:mime-version:subject:message-id:to:from
+         :dkim-signature:dkim-signature;
+        bh=Iv3LHbFmas34wVHh3QfrbsE0xEKzho/2FvRO2HaT/TQ=;
+        fh=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=;
+        b=REDACTED;
+        dara=google.com
+ARC-Authentication-Results: i=1; mx.google.com;
+       dkim=pass header.i=@notifications.nike.com header.s=65m54o2mk55qjwv5ihmcrfgrcuqdjbqk header.b=ujtIPTE7;
+       dkim=pass header.i=@amazonses.com header.s=224i4yxa5dv7c2xz3womw6peuasteono header.b=KNGZ+ISP;
+       spf=pass (google.com: domain of 010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000000@mail-useast1.notifications.nike.com designates 24.110.104.173 as permitted sender) smtp.mailfrom=010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000000@mail-useast1.notifications.nike.com;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=nike.com
+Return-Path: <010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000000@mail-useast1.notifications.nike.com>
+Received: from i104-173.smtp-out.amazonses.com (i104-173.smtp-out.amazonses.com. [24.110.104.173])
+        by mx.google.com with ESMTPS id 6a1803df08f44-90a93572d9bsi43200056d6.402.2026.08.15.10.49.31
+        for <buyer@example.com>
+        (version=TLS1_3 cipher=TLS_AES_128_GCM_SHA256 bits=128/128);
+        Sat, 15 Aug 2026 10:49:31 -0700 (PDT)
+Received-SPF: pass (google.com: domain of 010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000000@mail-useast1.notifications.nike.com designates 24.110.104.173 as permitted sender) client-ip=24.110.104.173;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@notifications.nike.com header.s=65m54o2mk55qjwv5ihmcrfgrcuqdjbqk header.b=ujtIPTE7;
+       dkim=pass header.i=@amazonses.com header.s=224i4yxa5dv7c2xz3womw6peuasteono header.b=KNGZ+ISP;
+       spf=pass (google.com: domain of 010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000000@mail-useast1.notifications.nike.com designates 24.110.104.173 as permitted sender) smtp.mailfrom=010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000000@mail-useast1.notifications.nike.com;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=nike.com
+DKIM-Signature: v=1; a=rsa-sha256; q=dns/txt; c=relaxed/simple;
+	s=65m54o2mk55qjwv5ihmcrfgrcuqdjbqk; d=notifications.nike.com;
+	t=1786816171;
+	h=From:To:Message-ID:Subject:MIME-Version:Content-Type:Date;
+	bh=2QT/E8Fk6k1Sm9Fq5yORYg70L0f+B2aaEv5xfBvolSQ=;
+	b=REDACTED
+DKIM-Signature: v=1; a=rsa-sha256; q=dns/txt; c=relaxed/simple;
+	s=224i4yxa5dv7c2xz3womw6peuasteono; d=amazonses.com; t=1786816171;
+	h=From:To:Message-ID:Subject:MIME-Version:Content-Type:Date:Feedback-ID;
+	bh=2QT/E8Fk6k1Sm9Fq5yORYg70L0f+B2aaEv5xfBvolSQ=;
+	b=REDACTED
+From: Nike <nike@notifications.nike.com>
+To: buyer@example.com
+Message-ID: <010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000000@email.amazonses.com>
+Subject: We've just received your order
+MIME-Version: 1.0
+Content-Type: multipart/mixed; 
+	boundary="----=_Part_1378235_1039071324.1786816170852"
+X-campaignFileSrcDesc: SES
+X-segId: 
+X-commId: c77833
+X-cpCode: aplans_em_autoT_nike_OTHER_20240718_c77833_83c9a313-7251-4547-be10-0321ba62dc80_email_Orderconfirmation-email-astla_Unknown_CNT~AUS_en-GB_U_NCP-3fda7c5d-38f9-4ae0-976c-c35f901d6666_z
+X-sendId: 83c9a313-7251-4547-be10-0321ba62dc80
+X-notificationId: 5341a734-f71b-4d6f-86a8-013843bc38a3
+X-assemblyId: 1e5413ea-b766-4779-9203-dd7ec734155b
+pipe: p2
+Date: Sat, 15 Aug 2026 17:49:30 +0000
+Feedback-ID: ::1.us-east-1.qINWFTXg2n7MC20rTGBUOtMV8bf2zbLVb3Bxa43N/N0=:AmazonSES
+X-SES-Outgoing: 2026.08.15-24.110.104.173
+
+------=_Part_1378235_1039071324.1786816170852
+Content-Type: multipart/alternative; 
+	boundary="----=_Part_1378234_1337954342.1786816170852"
+
+------=_Part_1378234_1337954342.1786816170852
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org=
+/TR/xhtml1/DTD/xhtml1-strict.dtd"> <html xmlns=3D"http://www.w3.org/1999/xh=
+tml" xmlns:v=3D"urn:schemas-microsoft-com:vml" xmlns:o=3D"urn:schemas-micro=
+soft-com:office:office" style=3D"background-color: #FFF;"> <head> <style ty=
+pe=3D"text/css"> @font-face { font-family: "Nike Futura"; src: url("https:/=
+/www.nike.com/assets/ncss/2.2/dotcom/fonts/nike-futura-extra-bold-v200.woff=
+2") format("woff2"), url("https://www.nike.com/assets/ncss/2.2/dotcom/fonts=
+/nike-futura-extra-bold-v200.woff") format("woff"), url("https://www.nike.c=
+om/assets/ncss/2.2/dotcom/fonts/nike-futura-extra-bold-v200.ttf") format("t=
+ruetype"), url("https://www.nike.com/assets/ncss/2.2/dotcom/fonts/nike-futu=
+ra-extra-bold-v200.eot") , url("https://www.nike.com/assets/ncss/2.2/dotcom=
+/fonts/nike-futura-extra-bold-v200.eot?#iefix") format("embedded-opentype")=
+, url("https://www.nike.com/assets/ncss/2.2/dotcom/fonts/nike-futura-extra-=
+bold-v200.svg#nike-futura-extra-bold-v200") format("svg");} </style><style =
+type=3D"text/css"> @media only screen { html { min-height: 100%; } } @media=
+ only screen and (max-width:640px) { .small-float-center { margin: 0 auto!i=
+mportant; float: none!important; } .small-float-center, .small-text-center =
+{ text-align: center!important; } .small-text-left { text-align: left!impor=
+tant; } .small-text-right { text-align: right!important; } } a:active, a:ho=
+ver { color: #147dc2; } a:visited, h1 a, h1 a:visited, h2 a, h2 a:visited, =
+h3 a, h3 a:visited, h4 a, h4 a:visited, h5 a, h5 a:visited, h6 a, h6 a:visi=
+ted { color: #2199e8; } table.button.large:active table tr td a, table.butt=
+on.large:hover table tr td a, table.button.large table tr td a:visited, tab=
+le.button.small:active table tr td a, table.button.small:hover table tr td =
+a, table.button.small table tr td a:visited, table.button.tiny:active table=
+ tr td a, table.button.tiny:hover table tr td a, table.button.tiny table tr=
+ td a:visited, table.button:active table tr td a, table.button:hover table =
+tr td a, table.button table tr td a:visited { color: #fefefe; } @media only=
+ screen and (max-width:640px) { table.body img { width: auto; height: auto;=
+ } table.body center { min-width: 0!important; } table.body .container { wi=
+dth: 100%!important; } table.body .column, table.body .columns { height: au=
+to!important; box-sizing: border-box; padding-left: 0!important; padding-ri=
+ght: 0!important; } table.body .collapse .column, table.body .collapse .col=
+umns, table.body .column .column, table.body .column .columns, table.body .=
+columns .column, table.body .columns .columns { padding-left: 0!important; =
+padding-right: 0!important; } td.small-1, th.small-1 { display: inline-bloc=
+k!important; width: 8.33333%!important; } td.small-2, th.small-2 { display:=
+ inline-block!important; width: 16.66667%!important; } td.small-3, th.small=
+-3 { display: inline-block!important; width: 25%!important; } td.small-4, t=
+h.small-4 { display: inline-block!important; width: 33.33333%!important; } =
+td.small-5, th.small-5 { display: inline-block!important; width: 41.66667%!=
+important; } td.small-6, th.small-6 { width: 50%!important; } td.small-7, t=
+h.small-7 { display: inline-block!important; width: 58.33333%!important; } =
+td.small-8, th.small-8 { display: inline-block!important; width: 66.66667%!=
+important; } td.small-9, th.small-9 { display: inline-block!important; widt=
+h: 75%!important; } td.small-10, th.small-10 { display: inline-block!import=
+ant; width: 83.33333%!important; } td.small-11, th.small-11 { display: inli=
+ne-block!important; width: 91.66667%!important; } td.small-12, th.small-12 =
+{ width: 100%!important; } .columns td.small-12, .columns th.small-12, .col=
+umn td.small-12, .column th.small-12 { display: block!important; width: 100=
+%!important; } table.body td.small-offset-1, table.body th.small-offset-1 {=
+ margin-left: 8.33333%!important; Margin-left: 8.33333%!important; } table.=
+body td.small-offset-2, table.body th.small-offset-2 { margin-left: 16.6666=
+7%!important; Margin-left: 16.66667%!important; } table.body td.small-offse=
+t-3, table.body th.small-offset-3 { margin-left: 25%!important; Margin-left=
+: 25%!important; } table.body td.small-offset-4, table.body th.small-offset=
+-4 { margin-left: 33.33333%!important; Margin-left: 33.33333%!important; } =
+table.body td.small-offset-5, table.body th.small-offset-5 { margin-left: 4=
+1.66667%!important; Margin-left: 41.66667%!important; } table.body td.small=
+-offset-6, table.body th.small-offset-6 { margin-left: 50%!important; Margi=
+n-left: 50%!important; } table.body td.small-offset-7, table.body th.small-=
+offset-7 { margin-left: 58.33333%!important; Margin-left: 58.33333%!importa=
+nt; } table.body td.small-offset-8, table.body th.small-offset-8 { margin-l=
+eft: 66.66667%!important; Margin-left: 66.66667%!important; } table.body td=
+.small-offset-9, table.body th.small-offset-9 { margin-left: 75%!important;=
+ Margin-left: 75%!important; } table.body td.small-offset-10, table.body th=
+.small-offset-10 { margin-left: 83.33333%!important; Margin-left: 83.33333%=
+!important; } table.body td.small-offset-11, table.body th.small-offset-11 =
+{ margin-left: 91.66667%!important; Margin-left: 91.66667%!important; } tab=
+le.body table.columns td.expander, table.body table.columns th.expander { d=
+isplay: none!important; } table.body .right-text-pad, table.body .text-pad-=
+right { padding-left: 10px!important; } table.body .left-text-pad, table.bo=
+dy .text-pad-left { padding-right: 10px!important; } table.menu { width: 10=
+0%!important; } table.menu td, table.menu th { width: auto!important; displ=
+ay: inline-block!important; } table.menu.small-vertical td, table.menu.smal=
+l-vertical th, table.menu.vertical td, table.menu.vertical th { display: bl=
+ock!important; } table.menu.text-center { width: auto!important; } } .dynam=
+icProductContainer__link { display: block; } .text-link { display: inline-b=
+lock; text-decoration: none; margin: 16px 16px 0px 0px; } table.menu.footer=
+__links--primary, table.menu.footer__info { table-layout: fixed; } table.me=
+nu.footer__links--primary th.menu-item a { font-family: Helvetica Neue, Ari=
+al, sans-serif; font-size: 12px; text-align: left; color: #111111; text-dec=
+oration: none; word-break: break-all; word-wrap: normal; white-space: norma=
+l; max-width: 335px; hyphens: none; -moz-hyphens: none; -ms-hyphens: none; =
+-webkit-hyphens: none; } table.menu.footer__links--primary th.menu-item { p=
+adding: 0 20px 0 0 !important; display: inline-block; white-space: nowrap; =
+} table.menu.footer__links--primary table, table.menu.footer__info table { =
+table-layout: fixed; width: inherit !important; max-width: 375px; } table.m=
+enu.footer__links--primary table tr, table.menu.footer__info table tr { dis=
+play: block; } .text-link--solid-light { color: #fff; padding: 0; } .text-l=
+ink--transparent-light { color: #fff; text-decoration: underline; padding: =
+0px 0px 2px 0px; } .text-link--solid-dark { color: #111; padding: 0; } .tex=
+t-link--transparent-dark { color: #111; text-decoration: underline; padding=
+: 0px 0px 2px 0px; } </style><style type=3D"text/css"> @media only screen a=
+nd (max-width: 640px) { th.columns.product__image--padding-left { padding-l=
+eft: 2.5px !important; } th.columns.product__image--padding-right { padding=
+-right: 2.5px !important; } th.columns.product__image--inset-padding { padd=
+ing-right: 20px !important; padding-left: 20px !important; } .vertical-alig=
+n--start { padding-top: 40px !important; padding-bottom: 0px !important; } =
+.vertical-align--before { padding-top: 0px !important; padding-bottom: 20px=
+ !important; } .vertical-align--center { padding-top: 0px !important; paddi=
+ng-bottom: 0px !important; } .vertical-align--end { padding-top: 0px !impor=
+tant; padding-bottom: 0px !important; } .vertical-align--after { padding-to=
+p: 20px !important; padding-bottom: 0px !important; } .vertical-align--none=
+ { padding-top: 0px; padding-bottom: 0px; } .background__image--start { ver=
+tical-align: top; } .background__image--before { vertical-align: top; } .ba=
+ckground__image--center { vertical-align: center; } .background__image--end=
+ { vertical-align: bottom; } .background__image--after { vertical-align: bo=
+ttom; } .background__image--none { vertical-align: bottom; } table.body th.=
+columns.horizontal-align--left { padding-left: 20px !important; padding-rig=
+ht: 20px !important; } table.body th.columns.horizontal-align--center { pad=
+ding-left: 20px !important; padding-right: 20px !important; } table.body th=
+.columns.horizontal-align--right { padding-left: 20px !important; padding-r=
+ight: 20px !important; } table.body th.columns.horizontal-align--default { =
+padding-right: 20px !important; padding-left: 20px !important; } .button--n=
+o-margin { margin-left: 0 !important; margin-right: 0 !important; } .button=
+--margin-left-none { margin-left: 0 !important; } .button--margin-right-non=
+e { margin-right: 0 !important; } .button--margin-left { margin-left: 8px !=
+important; } .button--margin-right { margin-right: 8px !important; } .butto=
+n--margin-left-double { margin-left: 16px !important; } .button--margin-rig=
+ht-double { margin-right: 16px !important; } .button--margin-left-extra { m=
+argin: 0 0 0 20px; } .textCard .columns { padding-left: 20px !important; pa=
+dding-right: 20px !important; mso-padding-alt: 0 20px 0 20px; } .totals str=
+ong { color: #111; font-weight: 500 !important; } .totals .columns { paddin=
+g: 20px !important; } .totals .divider { display: block; margin: 20px 0 18p=
+x; width: 100%; } .totals .textCardBodyColumn { padding: 6px 0; color: #757=
+575; font-size: 14px; line-height: 20px; } .totals .textCardBodyColumns { p=
+adding: 5px 0px; } .totals .textCardBodyColumns:last-child .textCardBodyCol=
+umn { color: #000000; font-size: 18px; } .totals a { text-decoration: none =
+!important; } .gallery__title { margin: 0; font-size: 18px; line-height: 22=
+px; } .gallery__subtitle { margin: 0; font-size: 14px; line-height: 20px; }=
+ .padding-top--none { padding-top: 0px; } .padding-top--extra_small { paddi=
+ng-top: 12px; } .padding-top--small { padding-top: 16px; } .padding-top--me=
+dium { padding-top: 24px; } .padding-top--large { padding-top: 40px; } .pad=
+ding-top--extra_large { padding-top: 56px; } .list__wrapper { } .list__item=
+ { padding: 24px 0; display: flex; align-items: center; } .list__item__imag=
+e { margin-right: 18px; width: 30px; } .list__item__title { font-size: 16px=
+; line-height: 24px; margin: 0; } .list__item__subtitle { font-size: 12px; =
+line-height: 18px; margin: 0; } } </style> <!--[if gte mso 9]> <xml> <o:Off=
+iceDocumentSettings> <o:AllowPNG/> <o:PixelsPerInch>96</o:PixelsPerInch> </=
+o:OfficeDocumentSettings> </xml> <![endif]--> <base target=3D"_blank"> </he=
+ad><body style=3D"min-width: 100%; -webkit-text-size-adjust: 100%; -ms-text=
+-size-adjust: 100%; box-sizing: border-box; color: #0a0a0a; font-family: 'H=
+elvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0;=
+ Margin: 0; text-align: left; line-height: 1.3; background-color: #FFF; wid=
+th: 100%;"><table data-made-with-foundation=3D"true" class=3D"body" style=
+=3D"border-spacing: 0; border-collapse: collapse; vertical-align: top; back=
+ground-color: #FFF; height: 100%; width: 100%; color: #0a0a0a; font-family:=
+ 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin:=
+ 0; Margin: 0; text-align: left; line-height: 1.3;" width=3D"100%" height=
+=3D"100%" valign=3D"top" align=3D"left" bgcolor=3D"#FFF"><tr style=3D"paddi=
+ng: 0; vertical-align: top; text-align: left;" valign=3D"top" align=3D"left=
+"><td class=3D"float-center" align=3D"center" valign=3D"top" style=3D"word-=
+break: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font=
+-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0;=
+ line-height: 1.3; margin: 0 auto; Margin: 0 auto; float: none; text-align:=
+ center; border-collapse: collapse;"><div class=3D"center" style=3D"text-al=
+ign: center;"><div style=3D"margin-left: auto; margin-right: auto; display:=
+ none;" align=3D"center" class=3D"float-center"></div><div style=3D"margin-=
+left: auto; margin-right: auto; display: none;" align=3D"center" class=3D"f=
+loat-center">Order no.: C01607555795&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nb=
+sp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;=
+&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zw=
+nj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div><div s=
+tyle=3D"margin-left: auto; margin-right: auto; display: none;" align=3D"cen=
+ter" class=3D"float-center"><img alt=3D"" src=3D"https://k0qh97rw.r.us-east=
+-1.awstrack.me/I0/010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000=
+000/zGybvtx5QKyrYglfSq0oW_FObwk=3D473" style=3D"display: none; width: 1px; =
+height: 1px;">
+</div><table class=3D"wrapper emailContainer" style=3D"border-spacing: 0; b=
+order-collapse: collapse; padding: 0; vertical-align: top; width: 100%; mar=
+gin: 0 auto; text-align: inherit; margin-left: auto; margin-right: auto;" w=
+idth=3D"100%" valign=3D"top" align=3D"inherit"><tbody><tr style=3D"padding:=
+ 0; vertical-align: top; text-align: left;" valign=3D"top" align=3D"left"><=
+td class style=3D"word-break: break-word; hyphens: none; vertical-align: to=
+p; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-w=
+eight: 400; padding: 0; margin: 0; Margin: 0; text-align: left; line-height=
+: 1.3; border-collapse: collapse;" valign=3D"top" align=3D"left"><table cla=
+ss=3D"wrapper boundaryWrapper margin__top--md" style=3D"border-spacing: 0; =
+border-collapse: collapse; padding: 0; vertical-align: top; text-align: cen=
+ter; table-layout: fixed; margin: 24px auto auto auto; width: 375px; max-wi=
+dth: 375px;" width=3D"375" valign=3D"top" align=3D"center"><tbody><tr style=
+=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"top" alig=
+n=3D"left"><td class style=3D"word-break: break-word; hyphens: none; vertic=
+al-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-s=
+erif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: left;=
+ line-height: 1.3; border-collapse: collapse;" valign=3D"top" align=3D"left=
+"><div style=3D"margin:0 3px !important"><a data-id class=3D"no-underline" =
+href=3D"https://k0qh97rw.r.us-east-1.awstrack.me/L0/https:%2F%2Fwww.nike.co=
+m%2Flaunch%2F%3Fcp=3Daplans_em_autoT_nike_OTHER_20240718_c77833_83c9a313-72=
+51-4547-be10-0321ba62dc80_email_Orderconfirmation-email-astla_Unknown_CNT~A=
+US_en-GB_U_NCP-3fda7c5d-38f9-4ae0-976c-c35f901d6666_z/1/010001a0068b0b7c-6b=
+8c8221-1f27-4de4-ac5d-f2718d21407a-000000/zyr9dQBtjLkmvsI2h2TuVn4tCNw=3D473=
+" style=3D"font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 4=
+00; padding: 0; margin: 0; Margin: 0; text-align: left; line-height: 1.3; c=
+olor: #111; cursor: pointer; text-decoration: none;"><table class=3D"wrappe=
+r text-center" style=3D"border-spacing: 0; border-collapse: collapse; paddi=
+ng: 0; vertical-align: top; width: 100%; text-align: center;" width=3D"100%=
+" valign=3D"top" align=3D"center"><tbody><tr style=3D"padding: 0; vertical-=
+align: top; text-align: left;" valign=3D"top" align=3D"left"><td class=3D"i=
+mgCard__column" style=3D"word-break: break-word; hyphens: none; vertical-al=
+ign: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif;=
+ font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: left; line=
+-height: 1.3; border-collapse: collapse;" valign=3D"top" align=3D"left"><di=
+v class=3D"center" style=3D"text-align: center;"><img src=3D"https://static=
+.nike.com/a/images/h_144/b_rgb:FFFFFF,dpr_3.0,h_96,f_auto,q_auto:eco,w_375,=
+c_mpad,f_auto,q_auto:eco/c1cb4459-8184-476a-8481-8a1a92a94d71/snkrs.jpg" al=
+t=3D"SNKRS logo" width=3D"375" style=3D"outline: none; text-decoration: non=
+e; -ms-interpolation-mode: bicubic; max-width: 100%; clear: both; display: =
+block; border: none; margin: 0 auto; Margin: 0 auto; float: none; text-alig=
+n: center; width: 375px;" align=3D"center" class=3D"float-center"></div></t=
+d></tr></tbody></table></a></div></td></tr></tbody></table></td></tr><tr st=
+yle=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"top" a=
+lign=3D"left"><td class style=3D"word-break: break-word; hyphens: none; ver=
+tical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, san=
+s-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: le=
+ft; line-height: 1.3; border-collapse: collapse;" valign=3D"top" align=3D"l=
+eft"><table class=3D"wrapper boundaryWrapper margin__top--md" style=3D"bord=
+er-spacing: 0; border-collapse: collapse; padding: 0; vertical-align: top; =
+text-align: center; table-layout: fixed; margin: 24px auto auto auto; width=
+: 375px; max-width: 375px;" width=3D"375" valign=3D"top" align=3D"center"><=
+tbody><tr style=3D"padding: 0; vertical-align: top; text-align: left;" vali=
+gn=3D"top" align=3D"left"><td class style=3D"word-break: break-word; hyphen=
+s: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue'=
+, Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; te=
+xt-align: left; line-height: 1.3; border-collapse: collapse;" valign=3D"top=
+" align=3D"left"><div style=3D"margin:0 3px !important"><table class=3D"wra=
+pper textCard" style=3D"border-spacing: 0; border-collapse: collapse; paddi=
+ng: 0; vertical-align: top; text-align: left; width: 375px; max-width: 375p=
+x; min-width: 375px;" width=3D"375" valign=3D"top" align=3D"left"><tbody><t=
+r style=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"to=
+p" align=3D"left"><td class=3D"textCard__column text-left" style=3D"word-br=
+eak: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-f=
+amily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; m=
+argin: 0; Margin: 0; line-height: 1.3; padding-left: 20px; padding-right: 2=
+0px; text-align: left; border-collapse: collapse;" valign=3D"top" align=3D"=
+left"><p class=3D"headline text-left font-size--xs font-family--base font-w=
+eight--medium" style=3D"margin: 0; Margin: 0; Margin-bottom: 10px; margin-b=
+ottom: 0; padding: 0; line-height: 1.0; color: #111111; word-break: break-w=
+ord; font-family: Helvetica Neue, Arial, sans-serif; font-weight: 500; text=
+-align: left; font-size: 24px;">Thanks for your order, Sample! We&#x27;re on =
+it.</p><table class=3D"spacer" style=3D"border-spacing: 0; border-collapse:=
+ collapse; padding: 0; vertical-align: top; text-align: left; width: 100%;"=
+ width=3D"100%" valign=3D"top" align=3D"left"><tbody><tr style=3D"padding: =
+0; vertical-align: top; text-align: left;" valign=3D"top" align=3D"left"><t=
+d height=3D"24px" style=3D"word-break: break-word; hyphens: none; vertical-=
+align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-seri=
+f; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: left; li=
+ne-height: 1.3; mso-line-height-rule: exactly; border-collapse: collapse;" =
+valign=3D"top" align=3D"left"></td></tr></tbody></table><div class=3D"copy =
+s text-left font-size--sm font-family--base font-weight--regular" style=3D"=
+line-height: 1.75; word-break: break-word; font-family: Helvetica Neue, Ari=
+al, sans-serif; font-weight: 400; font-size: 14px;"><p style=3D"font-weight=
+: 400; padding: 0; margin: 0; Margin: 0; text-align: left; Margin-bottom: 1=
+0px; color: #111111; margin-bottom: 0; line-height: 1.75; word-break: break=
+-word; font-family: Helvetica Neue, Arial, sans-serif;">Your order's in and=
+ we're working to get it packed up and out the door. If we send your order =
+in more than one package, we'll email a confirmation for each.</p><br /><p =
+style=3D"font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: le=
+ft; Margin-bottom: 10px; color: #111111; margin-bottom: 0; line-height: 1.7=
+5; word-break: break-word; font-family: Helvetica Neue, Arial, sans-serif;"=
+>If you have a question about something else related to your order, please =
+visit our <a target=3D"_blank" data-id=3D"https://www.nike.com/au/en/help" =
+href=3D"https://k0qh97rw.r.us-east-1.awstrack.me/L0/https:%2F%2Fwww.nike.co=
+m%2Fau%2Fen%2Fhelp%3Fcp=3Daplans_em_autoT_nike_OTHER_20240718_c77833_83c9a3=
+13-7251-4547-be10-0321ba62dc80_email_7be28a82-3b7e-4da4-b5c9-542ba10b14e0_O=
+rderconfirmation-email-astla_Unknown_CNT~AUS_en-GB_U_NCP-3fda7c5d-38f9-4ae0=
+-976c-c35f901d6666_z/1/010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407=
+a-000000/yfC_Oo-dVIYJTGVdu4j4-QozY70=3D473" style=3D"font-family: 'Helvetic=
+a Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin=
+: 0; text-align: left; line-height: 1.3; color: #111; cursor: pointer; text=
+-decoration: underline;">Help Centre</a>.</p></div><table class=3D"spacer" =
+style=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertical=
+-align: top; text-align: left; width: 100%;" width=3D"100%" valign=3D"top" =
+align=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; text-al=
+ign: left;" valign=3D"top" align=3D"left"><td height=3D"40px" style=3D"word=
+-break: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; fon=
+t-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0=
+; margin: 0; Margin: 0; text-align: left; line-height: 1.3; mso-line-height=
+-rule: exactly; border-collapse: collapse;" valign=3D"top" align=3D"left"><=
+/td></tr></tbody></table></td></tr></tbody></table></div></td></tr></tbody>=
+</table></td></tr><tr style=3D"padding: 0; vertical-align: top; text-align:=
+ left;" valign=3D"top" align=3D"left"><td class style=3D"word-break: break-=
+word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Hel=
+vetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; M=
+argin: 0; text-align: left; line-height: 1.3; border-collapse: collapse;" v=
+align=3D"top" align=3D"left"><table class=3D"wrapper boundaryWrapper margin=
+__top--none" style=3D"border-spacing: 0; border-collapse: collapse; padding=
+: 0; vertical-align: top; text-align: center; table-layout: fixed; margin: =
+0 auto; width: 375px; max-width: 375px;" width=3D"375" valign=3D"top" align=
+=3D"center"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align=
+: left;" valign=3D"top" align=3D"left"><td class style=3D"word-break: break=
+-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'He=
+lvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; =
+Margin: 0; text-align: left; line-height: 1.3; border-collapse: collapse;" =
+valign=3D"top" align=3D"left"><div class=3D"divider-wrapper" style=3D"margi=
+n:0 3px !important"><table class=3D"text-center" style=3D"border-spacing: 0=
+; border-collapse: collapse; padding: 0; vertical-align: top; text-align: c=
+enter; width: 100%;" width=3D"100%" valign=3D"top" align=3D"center"><tbody>=
+<tr style=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"=
+top" align=3D"left"><td class=3D"divider" style=3D"word-break: break-word; =
+hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica=
+ Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin:=
+ 0; text-align: left; line-height: 1.3; border-top: 1px solid #DDDDDD; heig=
+ht: 1; width: 375px; border-collapse: collapse;" width=3D"375" valign=3D"to=
+p" align=3D"left"></td></tr></tbody></table></div></td></tr></tbody></table=
+></td></tr><tr style=3D"padding: 0; vertical-align: top; text-align: left;"=
+ valign=3D"top" align=3D"left"><td class style=3D"word-break: break-word; h=
+yphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica =
+Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: =
+0; text-align: left; line-height: 1.3; border-collapse: collapse;" valign=
+=3D"top" align=3D"left"><table class=3D"wrapper boundaryWrapper margin__top=
+--lg" style=3D"border-spacing: 0; border-collapse: collapse; padding: 0; ve=
+rtical-align: top; text-align: center; table-layout: fixed; margin: 40px au=
+to auto auto; width: 375px; max-width: 375px;" width=3D"375" valign=3D"top"=
+ align=3D"center"><tbody><tr style=3D"padding: 0; vertical-align: top; text=
+-align: left;" valign=3D"top" align=3D"left"><td class style=3D"word-break:=
+ break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-famil=
+y: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margi=
+n: 0; Margin: 0; text-align: left; line-height: 1.3; border-collapse: colla=
+pse;" valign=3D"top" align=3D"left"><table class=3D"wrapper boundaryWrapper=
+ dynamicProductsList" style=3D"border-spacing: 0; border-collapse: collapse=
+; padding: 0; vertical-align: top; text-align: center; table-layout: fixed;=
+ width: 375px; max-width: 375px;" width=3D"375" valign=3D"top" align=3D"cen=
+ter"><tbody><tr class=3D"dynamicProductsList__item" style=3D"padding: 0; ve=
+rtical-align: top; text-align: left; overflow: hidden;" valign=3D"top" alig=
+n=3D"left"><td class style=3D"word-break: break-word; hyphens: none; vertic=
+al-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-s=
+erif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: left;=
+ line-height: 1.3; border-collapse: collapse;" valign=3D"top" align=3D"left=
+"><table class=3D"wrapper textCard" style=3D"border-spacing: 0; border-coll=
+apse: collapse; padding: 0; vertical-align: top; text-align: left; width: 3=
+75px; max-width: 375px; min-width: 375px;" width=3D"375" valign=3D"top" ali=
+gn=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align=
+: left;" valign=3D"top" align=3D"left"><td class=3D"textCard__column text-l=
+eft" style=3D"word-break: break-word; hyphens: none; vertical-align: top; c=
+olor: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weigh=
+t: 400; padding: 0; margin: 0; Margin: 0; line-height: 1.3; padding-left: 2=
+0px; padding-right: 20px; text-align: left; border-collapse: collapse;" val=
+ign=3D"top" align=3D"left"><p class=3D"eyebrow text-left font-size--sm font=
+-weight--medium" style=3D"font-family: 'Helvetica Neue', Arial, sans-serif;=
+ Margin: 0; Margin-bottom: 10px; margin-bottom: 0; margin: 0; padding: 0; c=
+olor: #111111; line-height: 1.45; word-break: break-word; font-weight: 500;=
+ text-align: left; font-size: 16px;"> Delivery address </p><table class=3D"=
+spacer" style=3D"border-spacing: 0; border-collapse: collapse; padding: 0; =
+vertical-align: top; text-align: left; width: 100%;" width=3D"100%" valign=
+=3D"top" align=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top=
+; text-align: left;" valign=3D"top" align=3D"left"><td height=3D"12px" styl=
+e=3D"word-break: break-word; hyphens: none; vertical-align: top; color: #0a=
+0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; p=
+adding: 0; margin: 0; Margin: 0; text-align: left; line-height: 1.3; mso-li=
+ne-height-rule: exactly; border-collapse: collapse;" valign=3D"top" align=
+=3D"left"></td></tr></tbody></table><div class=3D"copy s text-left font-siz=
+e--sm font-family--base font-weight--regular" style=3D"line-height: 1.75; w=
+ord-break: break-word; font-family: Helvetica Neue, Arial, sans-serif; font=
+-weight: 400; font-size: 14px; color: #757575;"><p style=3D"font-weight: 40=
+0; padding: 0; margin: 0; Margin: 0; text-align: left; Margin-bottom: 10px;=
+ margin-bottom: 0; line-height: 1.75; word-break: break-word; font-family: =
+Helvetica Neue, Arial, sans-serif; color: #757575;">Sample Buyer<br>1 Example Street<br>SAMPLETOWN  AU-VIC  3000<br>AUSTRALIA<br style=3D"color: =
+#757575;"><br style=3D"color: #757575;"></p></div><table class=3D"spacer" s=
+tyle=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertical-=
+align: top; text-align: left; width: 100%;" width=3D"100%" valign=3D"top" a=
+lign=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; text-ali=
+gn: left;" valign=3D"top" align=3D"left"><td height=3D"40px" style=3D"word-=
+break: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font=
+-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0;=
+ margin: 0; Margin: 0; text-align: left; line-height: 1.3; mso-line-height-=
+rule: exactly; border-collapse: collapse;" valign=3D"top" align=3D"left"></=
+td></tr></tbody></table></td></tr></tbody></table><table class=3D"wrapper d=
+ynamicProductsContainer dynamicProductContainer__wrapper" style=3D"border-s=
+pacing: 0; border-collapse: collapse; padding: 0; vertical-align: top; text=
+-align: left; width: 100%; margin: 0 20px; overflow: hidden; max-width: cal=
+c(100% - 40px);" width=3D"100%" valign=3D"top" align=3D"left"><tbody><tr cl=
+ass=3D"dynamicProductContainer__row" style=3D"padding: 0; vertical-align: t=
+op; text-align: left; overflow: hidden;" valign=3D"top" align=3D"left"><td =
+class style=3D"word-break: break-word; hyphens: none; vertical-align: top; =
+color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weig=
+ht: 400; padding: 0; margin: 0; Margin: 0; text-align: left; line-height: 1=
+.3; border-collapse: collapse;" valign=3D"top" align=3D"left"><div class=3D=
+"dynamicProductContainer__base dynamicProductContainer__date" style=3D"font=
+-family: Helvetica Neue, Arial, sans-serif; text-decoration: none; margin-b=
+ottom: 24px; line-height: 20px; font-size: 14px; color: #128A09;">Estimated=
+ Arrival: 20/08/2026</div></td></tr><tr class=3D"dynamicProductContainer__r=
+ow" style=3D"padding: 0; vertical-align: top; text-align: left; overflow: h=
+idden;" valign=3D"top" align=3D"left"><td class style=3D"word-break: break-=
+word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Hel=
+vetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; M=
+argin: 0; text-align: left; line-height: 1.3; border-collapse: collapse;" v=
+align=3D"top" align=3D"left"><a href=3D"https://k0qh97rw.r.us-east-1.awstra=
+ck.me/L0/https:%2F%2Fnike.sng.link%2FAstn5%2Fesj97%3F_dl=3Dmynike:%2F%2Fx-c=
+allback-url%2Fproduct-details%3Fstyle-color=3DDM7866-202%26_fallback_redire=
+ct=3Dhttps:%2F%2Fwww.nike.com%2Fau%2Ft%2Fair-jordan-1-low-og-sp-mens-shoes-=
+hf0SoWTh%2FDM7866-202%26_ios_redirect=3Dhttps:%2F%2Fwww.nike.com%2Fau%2Ft%2=
+Fair-jordan-1-low-og-sp-mens-shoes-hf0SoWTh%2FDM7866-202%26_android_redirec=
+t=3Dhttps:%2F%2Fwww.nike.com%2Fau%2Ft%2Fair-jordan-1-low-og-sp-mens-shoes-h=
+f0SoWTh%2FDM7866-202%26_forward_params=3D1/1/010001a0068b0b7c-6b8c8221-1f27=
+-4de4-ac5d-f2718d21407a-000000/-slSR28EA7SG9EedwU9OXIudK8s=3D473" class=3D"=
+dynamicProductContainer__link" style=3D"font-family: 'Helvetica Neue', Aria=
+l, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-ali=
+gn: left; line-height: 1.3; color: #111; cursor: pointer; text-decoration: =
+underline; display: block;"><img style=3D"outline: none; text-decoration: n=
+one; -ms-interpolation-mode: bicubic; max-width: 100%; clear: both; display=
+: block; border: none; width: 375px;" src=3D"https://static.nike.com/a/imag=
+es/t_default/u_126ab356-44d8-4a06-89b4-fcdcc8df0245,c_scale,fl_relative,w_1=
+.0,h_1.0,fl_layer_apply/d04a34a0-f36d-4b75-bdb7-ae4196796efb/AIR+JORDAN+1+L=
+OW+OG+SP.png" alt=3D"product" width=3D"375"></a><table class=3D"spacer" sty=
+le=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertical-al=
+ign: top; text-align: left; width: 100%;" width=3D"100%" valign=3D"top" ali=
+gn=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align=
+: left;" valign=3D"top" align=3D"left"><td height=3D"12px" style=3D"word-br=
+eak: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-f=
+amily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; m=
+argin: 0; Margin: 0; text-align: left; line-height: 1.3; mso-line-height-ru=
+le: exactly; border-collapse: collapse;" valign=3D"top" align=3D"left"></td=
+></tr></tbody></table></td></tr><tr class=3D"dynamicProductContainer__row" =
+style=3D"padding: 0; vertical-align: top; text-align: left; overflow: hidde=
+n;" valign=3D"top" align=3D"left"><td class style=3D"word-break: break-word=
+; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helveti=
+ca Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margi=
+n: 0; text-align: left; line-height: 1.3; border-collapse: collapse;" valig=
+n=3D"top" align=3D"left"><div class=3D"dynamicProductContainer__base dynami=
+cProductContainer__name" style=3D"font-size: 16px; line-height: 24px; font-=
+family: Helvetica Neue, Arial, sans-serif; text-decoration: none; font-weig=
+ht: 500; color: #111111;">Air Jordan 1 Low OG SP</div></td></tr><tr class=
+=3D"dynamicProductContainer__row" style=3D"padding: 0; vertical-align: top;=
+ text-align: left; overflow: hidden;" valign=3D"top" align=3D"left"><td cla=
+ss style=3D"word-break: break-word; hyphens: none; vertical-align: top; col=
+or: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight:=
+ 400; padding: 0; margin: 0; Margin: 0; text-align: left; line-height: 1.3;=
+ border-collapse: collapse;" valign=3D"top" align=3D"left"><div class=3D"dy=
+namicProductContainer__base" style=3D"font-size: 16px; line-height: 24px; f=
+ont-family: Helvetica Neue, Arial, sans-serif; text-decoration: none; color=
+: #757575;">Men&#x27;s Shoes</div></td></tr><tr class=3D"dynamicProductCont=
+ainer__row" style=3D"padding: 0; vertical-align: top; text-align: left; ove=
+rflow: hidden;" valign=3D"top" align=3D"left"><td class style=3D"word-break=
+: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-fami=
+ly: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; marg=
+in: 0; Margin: 0; text-align: left; line-height: 1.3; border-collapse: coll=
+apse;" valign=3D"top" align=3D"left"><div class=3D"dynamicProductContainer_=
+_base" style=3D"font-size: 16px; line-height: 24px; font-family: Helvetica =
+Neue, Arial, sans-serif; text-decoration: none; color: #757575;">Size: 9.5<=
+/div></td></tr><tr class=3D"dynamicProductContainer__row" style=3D"padding:=
+ 0; vertical-align: top; text-align: left; overflow: hidden;" valign=3D"top=
+" align=3D"left"><td class style=3D"word-break: break-word; hyphens: none; =
+vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, =
+sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align:=
+ left; line-height: 1.3; border-collapse: collapse;" valign=3D"top" align=
+=3D"left"><div class=3D"dynamicProductContainer__base dynamicProductContain=
+er__price" style=3D"font-size: 16px; line-height: 24px; font-family: Helvet=
+ica Neue, Arial, sans-serif; text-decoration: none; font-weight: 500; color=
+: #111111;">$220.00</div></td></tr><tr class=3D"dynamicProductContainer__ro=
+w" style=3D"padding: 0; vertical-align: top; text-align: left; overflow: hi=
+dden;" valign=3D"top" align=3D"left"><td class style=3D"word-break: break-w=
+ord; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helv=
+etica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Ma=
+rgin: 0; text-align: left; line-height: 1.3; border-collapse: collapse;" va=
+lign=3D"top" align=3D"left"><table class=3D"spacer" style=3D"border-spacing=
+: 0; border-collapse: collapse; padding: 0; vertical-align: top; text-align=
+: left; width: 100%;" width=3D"100%" valign=3D"top" align=3D"left"><tbody><=
+tr style=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"t=
+op" align=3D"left"><td height=3D"48px" style=3D"word-break: break-word; hyp=
+hens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Ne=
+ue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0;=
+ text-align: left; line-height: 1.3; mso-line-height-rule: exactly; border-=
+collapse: collapse;" valign=3D"top" align=3D"left"></td></tr></tbody></tabl=
+e></td></tr></tbody></table></td></tr></tbody></table></td></tr></tbody></t=
+able></td></tr><tr style=3D"padding: 0; vertical-align: top; text-align: le=
+ft;" valign=3D"top" align=3D"left"><td class style=3D"word-break: break-wor=
+d; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvet=
+ica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Marg=
+in: 0; text-align: left; line-height: 1.3; border-collapse: collapse;" vali=
+gn=3D"top" align=3D"left"><table class=3D"wrapper boundaryWrapper margin__t=
+op--md" style=3D"border-spacing: 0; border-collapse: collapse; padding: 0; =
+vertical-align: top; text-align: center; table-layout: fixed; margin: 24px =
+auto auto auto; width: 375px; max-width: 375px;" width=3D"375" valign=3D"to=
+p" align=3D"center"><tbody><tr style=3D"padding: 0; vertical-align: top; te=
+xt-align: left;" valign=3D"top" align=3D"left"><td class style=3D"word-brea=
+k: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-fam=
+ily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; mar=
+gin: 0; Margin: 0; text-align: left; line-height: 1.3; border-collapse: col=
+lapse;" valign=3D"top" align=3D"left"><div class=3D"divider-wrapper" style=
+=3D"margin:0 3px !important"><table class=3D"text-center" style=3D"border-s=
+pacing: 0; border-collapse: collapse; padding: 0; vertical-align: top; text=
+-align: center; width: 100%;" width=3D"100%" valign=3D"top" align=3D"center=
+"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align: left;" v=
+align=3D"top" align=3D"left"><td class=3D"divider" style=3D"word-break: bre=
+ak-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: '=
+Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0=
+; Margin: 0; text-align: left; line-height: 1.3; border-top: 1px solid #DDD=
+DDD; height: 1; width: 375px; border-collapse: collapse;" width=3D"375" val=
+ign=3D"top" align=3D"left"></td></tr></tbody></table></div></td></tr></tbod=
+y></table></td></tr><tr style=3D"padding: 0; vertical-align: top; text-alig=
+n: left;" valign=3D"top" align=3D"left"><td class style=3D"word-break: brea=
+k-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'H=
+elvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0;=
+ Margin: 0; text-align: left; line-height: 1.3; border-collapse: collapse;"=
+ valign=3D"top" align=3D"left"><table class=3D"wrapper boundaryWrapper marg=
+in__top--lg" style=3D"border-spacing: 0; border-collapse: collapse; padding=
+: 0; vertical-align: top; text-align: center; table-layout: fixed; margin: =
+40px auto auto auto; width: 375px; max-width: 375px;" width=3D"375" valign=
+=3D"top" align=3D"center"><tbody><tr style=3D"padding: 0; vertical-align: t=
+op; text-align: left;" valign=3D"top" align=3D"left"><td class style=3D"wor=
+d-break: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; fo=
+nt-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: =
+0; margin: 0; Margin: 0; text-align: left; line-height: 1.3; border-collaps=
+e: collapse;" valign=3D"top" align=3D"left"><div style=3D"margin:0 3px !imp=
+ortant"><table class=3D"wrapper textCard" style=3D"border-spacing: 0; borde=
+r-collapse: collapse; padding: 0; vertical-align: top; text-align: left; wi=
+dth: 375px; max-width: 375px; min-width: 375px;" width=3D"375" valign=3D"to=
+p" align=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; text=
+-align: left;" valign=3D"top" align=3D"left"><td class=3D"textCard__column =
+text-left" style=3D"word-break: break-word; hyphens: none; vertical-align: =
+top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font=
+-weight: 400; padding: 0; margin: 0; Margin: 0; line-height: 1.3; padding-l=
+eft: 20px; padding-right: 20px; text-align: left; border-collapse: collapse=
+;" valign=3D"top" align=3D"left"><p class=3D"eyebrow text-left font-size--s=
+m font-family--base font-weight--medium" style=3D"Margin: 0; Margin-bottom:=
+ 10px; margin-bottom: 0; margin: 0; padding: 0; color: #111111; line-height=
+: 1.45; word-break: break-word; font-family: Helvetica Neue, Arial, sans-se=
+rif; font-weight: 500; text-align: left; font-size: 16px;">Order number</p>=
+<table class=3D"spacer" style=3D"border-spacing: 0; border-collapse: collap=
+se; padding: 0; vertical-align: top; text-align: left; width: 100%;" width=
+=3D"100%" valign=3D"top" align=3D"left"><tbody><tr style=3D"padding: 0; ver=
+tical-align: top; text-align: left;" valign=3D"top" align=3D"left"><td heig=
+ht=3D"12px" style=3D"word-break: break-word; hyphens: none; vertical-align:=
+ top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; fon=
+t-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: left; line-hei=
+ght: 1.3; mso-line-height-rule: exactly; border-collapse: collapse;" valign=
+=3D"top" align=3D"left"></td></tr></tbody></table><div class=3D"copy s text=
+-left font-size--sm font-family--base font-weight--regular" style=3D"line-h=
+eight: 1.75; word-break: break-word; font-family: Helvetica Neue, Arial, sa=
+ns-serif; font-weight: 400; font-size: 14px; color: #757575;"><p style=3D"f=
+ont-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: left; Margin=
+-bottom: 10px; margin-bottom: 0; line-height: 1.75; word-break: break-word;=
+ font-family: Helvetica Neue, Arial, sans-serif; color: #757575;">C01607555=
+795</p></div><table class=3D"spacer" style=3D"border-spacing: 0; border-col=
+lapse: collapse; padding: 0; vertical-align: top; text-align: left; width: =
+100%;" width=3D"100%" valign=3D"top" align=3D"left"><tbody><tr style=3D"pad=
+ding: 0; vertical-align: top; text-align: left;" valign=3D"top" align=3D"le=
+ft"><td height=3D"40px" style=3D"word-break: break-word; hyphens: none; ver=
+tical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, san=
+s-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: le=
+ft; line-height: 1.3; mso-line-height-rule: exactly; border-collapse: colla=
+pse;" valign=3D"top" align=3D"left"></td></tr></tbody></table></td></tr></t=
+body></table></div></td></tr></tbody></table></td></tr><tr style=3D"padding=
+: 0; vertical-align: top; text-align: left;" valign=3D"top" align=3D"left">=
+<td class style=3D"word-break: break-word; hyphens: none; vertical-align: t=
+op; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-=
+weight: 400; padding: 0; margin: 0; Margin: 0; text-align: left; line-heigh=
+t: 1.3; border-collapse: collapse;" valign=3D"top" align=3D"left"><table cl=
+ass=3D"wrapper boundaryWrapper margin__top--none product__image--inset-padd=
+ing" style=3D"border-spacing: 0; border-collapse: collapse; padding: 0; ver=
+tical-align: top; text-align: center; table-layout: fixed; margin: 0 auto; =
+width: 375px; max-width: 375px;" width=3D"375" valign=3D"top" align=3D"cent=
+er"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align: left;"=
+ valign=3D"top" align=3D"left"><td class style=3D"word-break: break-word; h=
+yphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica =
+Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: =
+0; text-align: left; line-height: 1.3; border-collapse: collapse;" valign=
+=3D"top" align=3D"left"><div class=3D"divider-wrapper" style=3D"margin:0 20=
+px !important"><table class=3D"text-center" style=3D"border-spacing: 0; bor=
+der-collapse: collapse; padding: 0; vertical-align: top; text-align: center=
+; width: 100%;" width=3D"100%" valign=3D"top" align=3D"center"><tbody><tr s=
+tyle=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"top" =
+align=3D"left"><td class=3D"divider" style=3D"word-break: break-word; hyphe=
+ns: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue=
+', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; t=
+ext-align: left; line-height: 1.3; border-top: 1px solid #DDDDDD; height: 1=
+; width: 375px; border-collapse: collapse;" width=3D"375" valign=3D"top" al=
+ign=3D"left"></td></tr></tbody></table></div></td></tr></tbody></table></td=
+></tr><tr style=3D"padding: 0; vertical-align: top; text-align: left;" vali=
+gn=3D"top" align=3D"left"><td class style=3D"word-break: break-word; hyphen=
+s: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue'=
+, Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; te=
+xt-align: left; line-height: 1.3; border-collapse: collapse;" valign=3D"top=
+" align=3D"left"><table class=3D"wrapper boundaryWrapper margin__top--md" s=
+tyle=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertical-=
+align: top; text-align: center; table-layout: fixed; margin: 24px auto auto=
+ auto; width: 375px; max-width: 375px;" width=3D"375" valign=3D"top" align=
+=3D"center"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align=
+: left;" valign=3D"top" align=3D"left"><td class style=3D"word-break: break=
+-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'He=
+lvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; =
+Margin: 0; text-align: left; line-height: 1.3; border-collapse: collapse;" =
+valign=3D"top" align=3D"left"><div style=3D"margin:0 3px !important"><table=
+ class=3D"wrapper textCard" style=3D"border-spacing: 0; border-collapse: co=
+llapse; padding: 0; vertical-align: top; text-align: left; width: 375px; ma=
+x-width: 375px; min-width: 375px;" width=3D"375" valign=3D"top" align=3D"le=
+ft"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align: left;"=
+ valign=3D"top" align=3D"left"><td class=3D"textCard__column text-left" sty=
+le=3D"word-break: break-word; hyphens: none; vertical-align: top; color: #0=
+a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; =
+padding: 0; margin: 0; Margin: 0; line-height: 1.3; padding-left: 20px; pad=
+ding-right: 20px; text-align: left; border-collapse: collapse;" valign=3D"t=
+op" align=3D"left"><p class=3D"eyebrow text-left font-size--sm font-family-=
+-base font-weight--medium" style=3D"Margin: 0; Margin-bottom: 10px; margin-=
+bottom: 0; margin: 0; padding: 0; color: #111111; line-height: 1.45; word-b=
+reak: break-word; font-family: Helvetica Neue, Arial, sans-serif; font-weig=
+ht: 500; text-align: left; font-size: 16px;">Order date</p><table class=3D"=
+spacer" style=3D"border-spacing: 0; border-collapse: collapse; padding: 0; =
+vertical-align: top; text-align: left; width: 100%;" width=3D"100%" valign=
+=3D"top" align=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top=
+; text-align: left;" valign=3D"top" align=3D"left"><td height=3D"12px" styl=
+e=3D"word-break: break-word; hyphens: none; vertical-align: top; color: #0a=
+0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; p=
+adding: 0; margin: 0; Margin: 0; text-align: left; line-height: 1.3; mso-li=
+ne-height-rule: exactly; border-collapse: collapse;" valign=3D"top" align=
+=3D"left"></td></tr></tbody></table><div class=3D"copy s text-left font-siz=
+e--sm font-family--base font-weight--regular" style=3D"line-height: 1.75; w=
+ord-break: break-word; font-family: Helvetica Neue, Arial, sans-serif; font=
+-weight: 400; font-size: 14px; color: #757575;"><p style=3D"font-weight: 40=
+0; padding: 0; margin: 0; Margin: 0; text-align: left; Margin-bottom: 10px;=
+ margin-bottom: 0; line-height: 1.75; word-break: break-word; font-family: =
+Helvetica Neue, Arial, sans-serif; color: #757575;">15/08/2026</p></div><ta=
+ble class=3D"spacer" style=3D"border-spacing: 0; border-collapse: collapse;=
+ padding: 0; vertical-align: top; text-align: left; width: 100%;" width=3D"=
+100%" valign=3D"top" align=3D"left"><tbody><tr style=3D"padding: 0; vertica=
+l-align: top; text-align: left;" valign=3D"top" align=3D"left"><td height=
+=3D"8px" style=3D"word-break: break-word; hyphens: none; vertical-align: to=
+p; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-w=
+eight: 400; padding: 0; margin: 0; Margin: 0; text-align: left; line-height=
+: 1.3; mso-line-height-rule: exactly; border-collapse: collapse;" valign=3D=
+"top" align=3D"left"></td></tr></tbody></table><div style=3D"text-align:lef=
+t"><a data-id=3D"https://www.nike.com/au/en/orders/details/C01607555795/" t=
+arget=3D"_blank" class=3D"rounded action button--solid-dark button--no-marg=
+in" href=3D"https://k0qh97rw.r.us-east-1.awstrack.me/L0/https:%2F%2Fwww.nik=
+e.com%2Fau%2Fen%2Forders%2Fdetails%2FC01607555795%2F%3Fcp=3Daplans_em_autoT=
+_nike_OTHER_20240718_c77833_83c9a313-7251-4547-be10-0321ba62dc80_email_31cb=
+5618-194d-4ce1-a3be-ddf38b954c0b_Orderconfirmation-email-astla_Unknown_CNT~=
+AUS_en-GB_U_NCP-3fda7c5d-38f9-4ae0-976c-c35f901d6666_z/1/010001a0068b0b7c-6=
+b8c8221-1f27-4de4-ac5d-f2718d21407a-000000/5ZF09GFU3YmhmoR1P6KT4EUralE=3D47=
+3" rel=3D"noreferrer" style=3D"margin: 0; Margin: 0; text-align: left; curs=
+or: pointer; border-collapse: separate; margin-top: 16px; margin-bottom: 0p=
+x; display: inline-block; font-family: Helvetica Neue, Arial, sans-serif; f=
+ont-size: 14px; font-weight: 500; line-height: 1.5; text-decoration: none; =
+text-transform: none; padding: 10px 25px; border-radius: 500px; word-break:=
+ break-word; color: #FFF; background: #111111; border: 1px solid #111111; m=
+argin-left: 0; margin-right: 0;">Order details</a><table class=3D"spacer" s=
+tyle=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertical-=
+align: top; text-align: left; width: 100%;" width=3D"100%" valign=3D"top" a=
+lign=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; text-ali=
+gn: left;" valign=3D"top" align=3D"left"><td height=3D"40px" style=3D"word-=
+break: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font=
+-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0;=
+ margin: 0; Margin: 0; text-align: left; line-height: 1.3; mso-line-height-=
+rule: exactly; border-collapse: collapse;" valign=3D"top" align=3D"left"></=
+td></tr></tbody></table></div></td></tr></tbody></table></div></td></tr></t=
+body></table></td></tr><tr style=3D"padding: 0; vertical-align: top; text-a=
+lign: left;" valign=3D"top" align=3D"left"><td class style=3D"word-break: b=
+reak-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family:=
+ 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin:=
+ 0; Margin: 0; text-align: left; line-height: 1.3; border-collapse: collaps=
+e;" valign=3D"top" align=3D"left"><table class=3D"wrapper boundaryWrapper m=
+argin__top--md" style=3D"border-spacing: 0; border-collapse: collapse; padd=
+ing: 0; vertical-align: top; text-align: center; table-layout: fixed; margi=
+n: 24px auto auto auto; width: 375px; max-width: 375px;" width=3D"375" vali=
+gn=3D"top" align=3D"center"><tbody><tr style=3D"padding: 0; vertical-align:=
+ top; text-align: left;" valign=3D"top" align=3D"left"><td class style=3D"w=
+ord-break: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; =
+font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding=
+: 0; margin: 0; Margin: 0; text-align: left; line-height: 1.3; border-colla=
+pse: collapse;" valign=3D"top" align=3D"left"><div class=3D"divider-wrapper=
+" style=3D"margin:0 3px !important"><table class=3D"text-center" style=3D"b=
+order-spacing: 0; border-collapse: collapse; padding: 0; vertical-align: to=
+p; text-align: center; width: 100%;" width=3D"100%" valign=3D"top" align=3D=
+"center"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align: l=
+eft;" valign=3D"top" align=3D"left"><td class=3D"divider" style=3D"word-bre=
+ak: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-fa=
+mily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; ma=
+rgin: 0; Margin: 0; text-align: left; line-height: 1.3; border-top: 1px sol=
+id #DDDDDD; height: 1; width: 375px; border-collapse: collapse;" width=3D"3=
+75" valign=3D"top" align=3D"left"></td></tr></tbody></table></div></td></tr=
+></tbody></table></td></tr><tr style=3D"padding: 0; vertical-align: top; te=
+xt-align: left;" valign=3D"top" align=3D"left"><td class style=3D"word-brea=
+k: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-fam=
+ily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; mar=
+gin: 0; Margin: 0; text-align: left; line-height: 1.3; border-collapse: col=
+lapse;" valign=3D"top" align=3D"left"><table class=3D"wrapper boundaryWrapp=
+er margin__top--md" style=3D"border-spacing: 0; border-collapse: collapse; =
+padding: 0; vertical-align: top; text-align: center; table-layout: fixed; m=
+argin: 24px auto auto auto; width: 375px; max-width: 375px;" width=3D"375" =
+valign=3D"top" align=3D"center"><tbody><tr style=3D"padding: 0; vertical-al=
+ign: top; text-align: left;" valign=3D"top" align=3D"left"><td class style=
+=3D"word-break: break-word; hyphens: none; vertical-align: top; color: #0a0=
+a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; pa=
+dding: 0; margin: 0; Margin: 0; text-align: left; line-height: 1.3; border-=
+collapse: collapse;" valign=3D"top" align=3D"left"><div style=3D"margin:0 3=
+px !important"><div class=3D"totals"><table class=3D"wrapper textCard" styl=
+e=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertical-ali=
+gn: top; text-align: left; width: 375px; max-width: 375px; min-width: 375px=
+;" width=3D"375" valign=3D"top" align=3D"left"><tbody><tr style=3D"padding:=
+ 0; vertical-align: top; text-align: left;" valign=3D"top" align=3D"left"><=
+td class=3D"textCard__column text-left" style=3D"word-break: break-word; hy=
+phens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica N=
+eue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0=
+; line-height: 1.3; padding-left: 20px; padding-right: 20px; text-align: le=
+ft; border-collapse: collapse;" valign=3D"top" align=3D"left"><div class=3D=
+"copy s text-left font-size--none" style=3D"line-height: 1.75; word-break: =
+break-word; font-size: 14px;"><p style=3D"font-family: 'Helvetica Neue', Ar=
+ial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-a=
+lign: left; Margin-bottom: 10px; color: #111111; margin-bottom: 0; line-hei=
+ght: 1.75; word-break: break-word;"><strong style=3D"color: #111; font-weig=
+ht: 500;">Payment</strong></p><p style=3D"font-family: 'Helvetica Neue', Ar=
+ial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-a=
+lign: left; Margin-bottom: 10px; color: #111111; margin-bottom: 0; line-hei=
+ght: 1.75; word-break: break-word;"></p><div class=3D"paymentWrapper" style=
+=3D"overflow: hidden;"><table class=3D"textCardBodyColumns" style=3D"border=
+-spacing: 0; border-collapse: collapse; vertical-align: top; text-align: le=
+ft; overflow: hidden; width: 335px; padding: 5px 0px;" width=3D"335" valign=
+=3D"top" align=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top=
+; text-align: left;" valign=3D"top" align=3D"left"><td class=3D"textCardBod=
+yColumn textCardBodyColumn--left paymentColumn" style=3D"word-break: break-=
+word; hyphens: none; vertical-align: top; font-family: 'Helvetica Neue', Ar=
+ial, sans-serif; font-weight: 400; margin: 0; Margin: 0; width: 167.5px; te=
+xt-align: left; padding: 6px 0; border-collapse: collapse; font-size: 14px;=
+ line-height: 20px; color: #757575;" width=3D"167.5" valign=3D"top" align=
+=3D"left"><span class=3D"iconWrapper paymentIcon" style=3D"display: inline-=
+block; vertical-align: inherit; overflow: hidden; margin: 0 8px 0 0;"><img =
+alt=3D"icon" class=3D"iconImg" src=3D"https://www.nike.com/assets/experienc=
+e/membership/orders/assets/visa.png" style=3D"outline: none; text-decoratio=
+n: none; -ms-interpolation-mode: bicubic; width: auto; clear: both; display=
+: inline-block; max-width: 100%; vertical-align: inherit; height: 20px;" he=
+ight=3D"20"></span><span>0000</span><!-- --><!-- --></td><td class=3D"textC=
+ardBodyColumn textCardBodyColumn--right paymentColumn" style=3D"word-break:=
+ break-word; hyphens: none; vertical-align: top; font-family: 'Helvetica Ne=
+ue', Arial, sans-serif; font-weight: 400; margin: 0; Margin: 0; width: 167.=
+5px; text-align: right; padding: 6px 0; border-collapse: collapse; font-siz=
+e: 14px; line-height: 20px; color: #757575;" width=3D"167.5" valign=3D"top"=
+ align=3D"right"><span>$220.00</span></td></tr></tbody></table></div><p sty=
+le=3D"font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; p=
+adding: 0; margin: 0; Margin: 0; text-align: left; Margin-bottom: 10px; col=
+or: #111111; margin-bottom: 0; line-height: 1.75; word-break: break-word;">=
+</p><p style=3D"font-family: 'Helvetica Neue', Arial, sans-serif; font-weig=
+ht: 400; padding: 0; margin: 0; Margin: 0; text-align: left; Margin-bottom:=
+ 10px; color: #111111; margin-bottom: 0; line-height: 1.75; word-break: bre=
+ak-word;"></p><table class=3D"text-center" style=3D"border-spacing: 0; bord=
+er-collapse: collapse; padding: 0; vertical-align: top; text-align: center;=
+ width: 100%;" width=3D"100%" valign=3D"top" align=3D"center"><tbody><tr st=
+yle=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"top" a=
+lign=3D"left"><td class=3D"divider" style=3D"word-break: break-word; hyphen=
+s: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue'=
+, Arial, sans-serif; font-weight: 400; padding: 0; Margin: 0; text-align: l=
+eft; line-height: 1.3; border-top: 1px solid #DDDDDD; height: 1; display: b=
+lock; margin: 20px 0 18px; width: 100%; border-collapse: collapse;" width=
+=3D"100%" valign=3D"top" align=3D"left"></td></tr></tbody></table><p style=
+=3D"font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; pad=
+ding: 0; margin: 0; Margin: 0; text-align: left; Margin-bottom: 10px; color=
+: #111111; margin-bottom: 0; line-height: 1.75; word-break: break-word;"></=
+p><table class=3D"textCardBodyColumns" style=3D"border-spacing: 0; border-c=
+ollapse: collapse; vertical-align: top; text-align: left; overflow: hidden;=
+ width: 335px; padding: 5px 0px;" width=3D"335" valign=3D"top" align=3D"lef=
+t"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align: left;" =
+valign=3D"top" align=3D"left"><td class=3D"textCardBodyColumn textCardBodyC=
+olumn--left" style=3D"word-break: break-word; hyphens: none; vertical-align=
+: top; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; =
+margin: 0; Margin: 0; width: 167.5px; text-align: left; padding: 6px 0; col=
+or: #757575; font-size: 14px; line-height: 20px; border-collapse: collapse;=
+" width=3D"167.5" valign=3D"top" align=3D"left">Subtotal</td><td style=3D"w=
+ord-break: break-word; hyphens: none; vertical-align: top; font-family: 'He=
+lvetica Neue', Arial, sans-serif; font-weight: 400; margin: 0; Margin: 0; w=
+idth: 167.5px; padding: 6px 0; color: #757575; font-size: 14px; line-height=
+: 20px; text-align: right; border-collapse: collapse;" class=3D"textCardBod=
+yColumn textCardBodyColumn--right" width=3D"167.5" align=3D"right" valign=
+=3D"top">$220.00</td></tr></tbody></table><table class=3D"textCardBodyColum=
+ns" style=3D"border-spacing: 0; border-collapse: collapse; vertical-align: =
+top; text-align: left; overflow: hidden; width: 335px; padding: 5px 0px;" w=
+idth=3D"335" valign=3D"top" align=3D"left"><tbody><tr style=3D"padding: 0; =
+vertical-align: top; text-align: left;" valign=3D"top" align=3D"left"><td c=
+lass=3D"textCardBodyColumn textCardBodyColumn--left" style=3D"word-break: b=
+reak-word; hyphens: none; vertical-align: top; font-family: 'Helvetica Neue=
+', Arial, sans-serif; font-weight: 400; margin: 0; Margin: 0; width: 167.5p=
+x; text-align: left; padding: 6px 0; color: #757575; font-size: 14px; line-=
+height: 20px; border-collapse: collapse;" width=3D"167.5" valign=3D"top" al=
+ign=3D"left">Delivery &amp; handling</td><td style=3D"word-break: break-wor=
+d; hyphens: none; vertical-align: top; font-family: 'Helvetica Neue', Arial=
+, sans-serif; font-weight: 400; margin: 0; Margin: 0; width: 167.5px; paddi=
+ng: 6px 0; color: #757575; font-size: 14px; line-height: 20px; text-align: =
+right; border-collapse: collapse;" class=3D"textCardBodyColumn textCardBody=
+Column--right" width=3D"167.5" align=3D"right" valign=3D"top">$0.00</td></t=
+r></tbody></table><table class=3D"textCardBodyColumns" style=3D"border-spac=
+ing: 0; border-collapse: collapse; vertical-align: top; text-align: left; o=
+verflow: hidden; width: 335px; padding: 5px 0px;" width=3D"335" valign=3D"t=
+op" align=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; tex=
+t-align: left;" valign=3D"top" align=3D"left"><td class=3D"textCardBodyColu=
+mn textCardBodyColumn--left" style=3D"word-break: break-word; hyphens: none=
+; vertical-align: top; font-family: 'Helvetica Neue', Arial, sans-serif; fo=
+nt-weight: 400; margin: 0; Margin: 0; width: 167.5px; text-align: left; pad=
+ding: 6px 0; color: #757575; font-size: 14px; line-height: 20px; border-col=
+lapse: collapse;" width=3D"167.5" valign=3D"top" align=3D"left">Inclusive o=
+f 10% GST</td><td style=3D"word-break: break-word; hyphens: none; vertical-=
+align: top; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: =
+400; margin: 0; Margin: 0; width: 167.5px; padding: 6px 0; color: #757575; =
+font-size: 14px; line-height: 20px; text-align: right; border-collapse: col=
+lapse;" class=3D"textCardBodyColumn textCardBodyColumn--right" width=3D"167=
+.5" align=3D"right" valign=3D"top">$0.00</td></tr></tbody></table><p style=
+=3D"font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; pad=
+ding: 0; margin: 0; Margin: 0; text-align: left; Margin-bottom: 10px; color=
+: #111111; margin-bottom: 0; line-height: 1.75; word-break: break-word;"></=
+p><table class=3D"text-center" style=3D"border-spacing: 0; border-collapse:=
+ collapse; padding: 0; vertical-align: top; text-align: center; width: 100%=
+;" width=3D"100%" valign=3D"top" align=3D"center"><tbody><tr style=3D"paddi=
+ng: 0; vertical-align: top; text-align: left;" valign=3D"top" align=3D"left=
+"><td class=3D"divider" style=3D"word-break: break-word; hyphens: none; ver=
+tical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, san=
+s-serif; font-weight: 400; padding: 0; Margin: 0; text-align: left; line-he=
+ight: 1.3; border-top: 1px solid #DDDDDD; height: 1; display: block; margin=
+: 20px 0 18px; width: 100%; border-collapse: collapse;" width=3D"100%" vali=
+gn=3D"top" align=3D"left"></td></tr></tbody></table><p style=3D"font-family=
+: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin=
+: 0; Margin: 0; text-align: left; Margin-bottom: 10px; color: #111111; marg=
+in-bottom: 0; line-height: 1.75; word-break: break-word;"></p><table class=
+=3D"textCardBodyColumns" style=3D"border-spacing: 0; border-collapse: colla=
+pse; vertical-align: top; text-align: left; overflow: hidden; width: 335px;=
+ padding: 5px 0px;" width=3D"335" valign=3D"top" align=3D"left"><tbody><tr =
+style=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"top"=
+ align=3D"left"><td class=3D"textCardBodyColumn textCardBodyColumn--left" s=
+tyle=3D"word-break: break-word; hyphens: none; vertical-align: top; font-fa=
+mily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; margin: 0; Mar=
+gin: 0; width: 167.5px; text-align: left; padding: 6px 0; line-height: 20px=
+; color: #000000; font-size: 18px; border-collapse: collapse;" width=3D"167=
+.5" valign=3D"top" align=3D"left"><strong style=3D"color: #111; font-weight=
+: 500;">Total:</strong></td><td style=3D"word-break: break-word; hyphens: n=
+one; vertical-align: top; font-family: 'Helvetica Neue', Arial, sans-serif;=
+ font-weight: 400; margin: 0; Margin: 0; width: 167.5px; padding: 6px 0; li=
+ne-height: 20px; color: #000000; font-size: 18px; text-align: right; border=
+-collapse: collapse;" class=3D"textCardBodyColumn textCardBodyColumn--right=
+" width=3D"167.5" align=3D"right" valign=3D"top"><strong style=3D"color: #1=
+11; font-weight: 500;">$220.00</strong></td></tr></tbody></table></div></td=
+></tr></tbody></table></div></div></td></tr></tbody></table></td></tr><tr s=
+tyle=3D"padding: 0; vertical-align: top; text-align: left;" valign=3D"top" =
+align=3D"left"><td class style=3D"word-break: break-word; hyphens: none; ve=
+rtical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sa=
+ns-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align: l=
+eft; line-height: 1.3; border-collapse: collapse;" valign=3D"top" align=3D"=
+left"><table class=3D"wrapper boundaryWrapper margin__top--md" style=3D"bor=
+der-spacing: 0; border-collapse: collapse; padding: 0; vertical-align: top;=
+ text-align: center; table-layout: fixed; margin: 24px auto auto auto; widt=
+h: 375px; max-width: 375px;" width=3D"375" valign=3D"top" align=3D"center">=
+<tbody><tr style=3D"padding: 0; vertical-align: top; text-align: left;" val=
+ign=3D"top" align=3D"left"><td class style=3D"word-break: break-word; hyphe=
+ns: none; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue=
+', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; t=
+ext-align: left; line-height: 1.3; border-collapse: collapse;" valign=3D"to=
+p" align=3D"left"><table class=3D"boundary fixed" style=3D"border-spacing: =
+0; border-collapse: collapse; padding: 0; vertical-align: top; text-align: =
+center; table-layout: fixed; width: 375px; max-width: 375px;" width=3D"375"=
+ valign=3D"top" align=3D"center"><tbody><tr style=3D"padding: 0; vertical-a=
+lign: top; text-align: left;" valign=3D"top" align=3D"left"><th style=3D"co=
+lor: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight=
+: 400; padding: 0; margin: 0; Margin: 0; text-align: left; line-height: 1.3=
+; padding-bottom: 0;" align=3D"left"><table align=3D"left" class=3D"wrapper=
+" style=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertic=
+al-align: top; text-align: left; width: 100%;" width=3D"100%" valign=3D"top=
+"><tr style=3D"padding: 0; vertical-align: top; text-align: left;" valign=
+=3D"top" align=3D"left"><td class=3D"wrapper-inner" style=3D"word-break: br=
+eak-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: =
+'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: =
+0; Margin: 0; text-align: left; line-height: 1.3; border-collapse: collapse=
+;" valign=3D"top" align=3D"left"><table class=3D"row static" style=3D"borde=
+r-spacing: 0; border-collapse: collapse; vertical-align: top; text-align: l=
+eft; padding: 0; position: relative; width: 100%;" width=3D"100%" valign=3D=
+"top" align=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; t=
+ext-align: left;" valign=3D"top" align=3D"left"><th class=3D"columns small-=
+12 large-12" style=3D"color: #0a0a0a; font-family: 'Helvetica Neue', Arial,=
+ sans-serif; font-weight: 400; padding: 0; text-align: left; line-height: 1=
+.3; margin: 0 auto; Margin: 0 auto; width: 564px; padding-left: 0; padding-=
+right: 0; padding-bottom: 0;" width=3D"564" align=3D"left"><table style=3D"=
+border-spacing: 0; border-collapse: collapse; padding: 0; vertical-align: t=
+op; text-align: left; width: 100%;" width=3D"100%" valign=3D"top" align=3D"=
+left"><tr style=3D"padding: 0; vertical-align: top; text-align: left;" vali=
+gn=3D"top" align=3D"left"><th style=3D"color: #0a0a0a; font-family: 'Helvet=
+ica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Marg=
+in: 0; text-align: left; line-height: 1.3; padding-bottom: 0;" align=3D"lef=
+t"><div style=3D"margin:0 20px"><table class=3D"spacer" style=3D"border-spa=
+cing: 0; border-collapse: collapse; padding: 0; vertical-align: top; text-a=
+lign: left; width: 100%;" width=3D"100%" valign=3D"top" align=3D"left"><tbo=
+dy><tr style=3D"padding: 0; vertical-align: top; text-align: left;" valign=
+=3D"top" align=3D"left"><td height=3D"40px" style=3D"word-break: break-word=
+; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'Helveti=
+ca Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0; Margi=
+n: 0; text-align: left; mso-line-height-rule: exactly; font-size: 40px; lin=
+e-height: 40px; border-collapse: collapse;" valign=3D"top" align=3D"left">=
+=C2=A0</td></tr></tbody></table><a target=3D"_blank" class=3D"footer__headl=
+ine" href=3D"https://k0qh97rw.r.us-east-1.awstrack.me/L0/https:%2F%2Fwww.ni=
+ke.com%2Fau%2F%3Fcp=3Daplans_em_autoT_nike_OTHER_20240718_c77833_83c9a313-7=
+251-4547-be10-0321ba62dc80_email_Orderconfirmation-email-astla_Unknown_CNT~=
+AUS_en-GB_U_NCP-3fda7c5d-38f9-4ae0-976c-c35f901d6666_z/1/010001a0068b0b7c-6=
+b8c8221-1f27-4de4-ac5d-f2718d21407a-000000/fsEAwRgw5D8gFv2JpZ3MoQoe0v4=3D47=
+3" rel=3D"noreferrer" style=3D"padding: 0; margin: 0; Margin: 0; text-align=
+: left; line-height: 1.3; cursor: pointer; display: inline; font-family: He=
+lvetica Neue, Arial, sans-serif; font-size: 24px; font-weight: 500; text-de=
+coration: none; color: #111111;">Nike.com</a><table class=3D"spacer" style=
+=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertical-alig=
+n: top; text-align: left; width: 100%;" width=3D"100%" valign=3D"top" align=
+=3D"left"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align: =
+left;" valign=3D"top" align=3D"left"><td height=3D"40px" style=3D"word-brea=
+k: break-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-fam=
+ily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; mar=
+gin: 0; Margin: 0; text-align: left; mso-line-height-rule: exactly; font-si=
+ze: 40px; line-height: 40px; border-collapse: collapse;" valign=3D"top" ali=
+gn=3D"left">=C2=A0</td></tr></tbody></table><table class=3D"text-center" st=
+yle=3D"border-spacing: 0; border-collapse: collapse; padding: 0; vertical-a=
+lign: top; text-align: center; width: 100%;" width=3D"100%" valign=3D"top" =
+align=3D"center"><tbody><tr style=3D"padding: 0; vertical-align: top; text-=
+align: left;" valign=3D"top" align=3D"left"><td class=3D"divider" style=3D"=
+word-break: break-word; hyphens: none; vertical-align: top; color: #0a0a0a;=
+ font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; paddin=
+g: 0; margin: 0; Margin: 0; text-align: left; line-height: 1.3; border-top:=
+ 1px solid #DDDDDD; height: 1; width: 375px; border-collapse: collapse;" wi=
+dth=3D"375" valign=3D"top" align=3D"left"></td></tr></tbody></table><table =
+class=3D"spacer" style=3D"border-spacing: 0; border-collapse: collapse; pad=
+ding: 0; vertical-align: top; text-align: left; width: 100%;" width=3D"100%=
+" valign=3D"top" align=3D"left"><tbody><tr style=3D"padding: 0; vertical-al=
+ign: top; text-align: left;" valign=3D"top" align=3D"left"><td height=3D"40=
+px" style=3D"word-break: break-word; hyphens: none; vertical-align: top; co=
+lor: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight=
+: 400; padding: 0; margin: 0; Margin: 0; text-align: left; mso-line-height-=
+rule: exactly; font-size: 40px; line-height: 40px; border-collapse: collaps=
+e;" valign=3D"top" align=3D"left">=C2=A0</td></tr></tbody></table><div clas=
+s=3D"footer__info" style=3D"display: block; color: #ABABAB; font-family: He=
+lvetica Neue, Arial, sans-serif; font-size: 12px; font-weight: normal; text=
+-decoration: none; text-transform: none;">=C2=A9 2026 Nike,  Inc. All Right=
+s Reserved.</div><table class=3D"spacer" style=3D"border-spacing: 0; border=
+-collapse: collapse; padding: 0; vertical-align: top; text-align: left; wid=
+th: 100%;" width=3D"100%" valign=3D"top" align=3D"left"><tbody><tr style=3D=
+"padding: 0; vertical-align: top; text-align: left;" valign=3D"top" align=
+=3D"left"><td height=3D"16px" style=3D"word-break: break-word; hyphens: non=
+e; vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Aria=
+l, sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-ali=
+gn: left; mso-line-height-rule: exactly; font-size: 16px; line-height: 16px=
+; border-collapse: collapse;" valign=3D"top" align=3D"left">=C2=A0</td></tr=
+></tbody></table><div class=3D"footer__info" style=3D"display: block; color=
+: #ABABAB; font-family: Helvetica Neue, Arial, sans-serif; font-size: 12px;=
+ font-weight: normal; text-decoration: none; text-transform: none;">Nike Au=
+stralia Pty. Ltd. Level 3, 161 Collins Street Melbourne VIC 3000</div><tabl=
+e class=3D"spacer" style=3D"border-spacing: 0; border-collapse: collapse; p=
+adding: 0; vertical-align: top; text-align: left; width: 100%;" width=3D"10=
+0%" valign=3D"top" align=3D"left"><tbody><tr style=3D"padding: 0; vertical-=
+align: top; text-align: left;" valign=3D"top" align=3D"left"><td height=3D"=
+40px" style=3D"word-break: break-word; hyphens: none; vertical-align: top; =
+color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-serif; font-weig=
+ht: 400; padding: 0; margin: 0; Margin: 0; text-align: left; mso-line-heigh=
+t-rule: exactly; font-size: 40px; line-height: 40px; border-collapse: colla=
+pse;" valign=3D"top" align=3D"left">=C2=A0</td></tr></tbody></table><table =
+class=3D"menu footer__info" style=3D"border-spacing: 0; border-collapse: co=
+llapse; padding: 0; vertical-align: top; text-align: left; display: block; =
+color: #ABABAB; font-family: Helvetica Neue, Arial, sans-serif; font-size: =
+12px; font-weight: normal; text-decoration: none; text-transform: none; tab=
+le-layout: fixed; width: 100%;" width=3D"100%" valign=3D"top" align=3D"left=
+"><tr style=3D"padding: 0; vertical-align: top; text-align: left;" valign=
+=3D"top" align=3D"left"><td style=3D"word-break: break-word; hyphens: none;=
+ vertical-align: top; color: #0a0a0a; font-family: 'Helvetica Neue', Arial,=
+ sans-serif; font-weight: 400; padding: 0; margin: 0; Margin: 0; text-align=
+: left; line-height: 1.3; border-collapse: collapse;" valign=3D"top" align=
+=3D"left"><table style=3D"border-spacing: 0; border-collapse: collapse; pad=
+ding: 0; vertical-align: top; text-align: left; table-layout: fixed; max-wi=
+dth: 375px; width: inherit;" valign=3D"top" align=3D"left"><tr style=3D"pad=
+ding: 0; vertical-align: top; text-align: left; display: block;" valign=3D"=
+top" align=3D"left"><th class=3D"menu-item" style=3D"color: #0a0a0a; font-f=
+amily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; margin: 0; Ma=
+rgin: 0; text-align: left; line-height: 1.3; display: inline-block; white-s=
+pace: nowrap; padding-bottom: 0; padding: 0 15px 0 0;" align=3D"left"><a hr=
+ef=3D"https://k0qh97rw.r.us-east-1.awstrack.me/L0/https:%2F%2Fagreementserv=
+ice.svs.nike.com%2Fau%2Fen_gb%2Frest%2Fagreement%3FagreementType=3DprivacyP=
+olicy%26uxId=3Dcom.nike.commerce.nikedotcom.web%26country=3Dau%26language=
+=3Den%26requestType=3Dredirect%26cp=3Daplans_em_autoT_nike_OTHER_20240718_c=
+77833_83c9a313-7251-4547-be10-0321ba62dc80_email_Orderconfirmation-email-as=
+tla_Unknown_CNT~AUS_en-GB_U_NCP-3fda7c5d-38f9-4ae0-976c-c35f901d6666_z/1/01=
+0001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d21407a-000000/lDV8ijRA9zp_cdte=
+gptqTIfPFV8=3D473" style=3D"padding: 0; margin: 0; Margin: 0; text-align: l=
+eft; line-height: 1.3; cursor: pointer; color: #ABABAB; font-family: Helvet=
+ica Neue, Arial, sans-serif; font-size: 12px; font-weight: normal; text-dec=
+oration: none; text-transform: none; word-break: break-all; word-wrap: norm=
+al; white-space: normal; max-width: 335px; hyphens: none; -moz-hyphens: non=
+e; -ms-hyphens: none; -webkit-hyphens: none;">Privacy Policy</a></th><th cl=
+ass=3D"menu-item" style=3D"color: #0a0a0a; font-family: 'Helvetica Neue', A=
+rial, sans-serif; font-weight: 400; margin: 0; Margin: 0; text-align: left;=
+ line-height: 1.3; display: inline-block; white-space: nowrap; padding-bott=
+om: 0; padding: 0 15px 0 0;" align=3D"left"><a href=3D"https://k0qh97rw.r.u=
+s-east-1.awstrack.me/L0/https:%2F%2Fwww.nike.com%2Fau%2Fhelp%3Fcp=3Daplans_=
+em_autoT_nike_OTHER_20240718_c77833_83c9a313-7251-4547-be10-0321ba62dc80_em=
+ail_Orderconfirmation-email-astla_Unknown_CNT~AUS_en-GB_U_NCP-3fda7c5d-38f9=
+-4ae0-976c-c35f901d6666_z/1/010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d=
+21407a-000000/QVwCzb89njIShy-BOk_UTABE9-o=3D473" style=3D"padding: 0; margi=
+n: 0; Margin: 0; text-align: left; line-height: 1.3; cursor: pointer; color=
+: #ABABAB; font-family: Helvetica Neue, Arial, sans-serif; font-size: 12px;=
+ font-weight: normal; text-decoration: none; text-transform: none; word-bre=
+ak: break-all; word-wrap: normal; white-space: normal; max-width: 335px; hy=
+phens: none; -moz-hyphens: none; -ms-hyphens: none; -webkit-hyphens: none;"=
+>Get Help</a></th><th class=3D"menu-item" style=3D"color: #0a0a0a; font-fam=
+ily: 'Helvetica Neue', Arial, sans-serif; font-weight: 400; margin: 0; Marg=
+in: 0; text-align: left; line-height: 1.3; display: inline-block; white-spa=
+ce: nowrap; padding-bottom: 0; padding: 0 15px 0 0;" align=3D"left"><a href=
+=3D"https://k0qh97rw.r.us-east-1.awstrack.me/L0/https:%2F%2Fvawp.nike.com%2=
+FREDACTED/1/010001a0068b0b7c-6b8c8221-1f27-4de4-ac5d-f2718d2140=
+7a-000000/V6BoRQ7f1l63Z2VNA4e_uyKLOKQ=3D473" style=3D"padding: 0; margin: 0=
+; Margin: 0; text-align: left; line-height: 1.3; cursor: pointer; color: #A=
+BABAB; font-family: Helvetica Neue, Arial, sans-serif; font-size: 12px; fon=
+t-weight: normal; text-decoration: none; text-transform: none; word-break: =
+break-all; word-wrap: normal; white-space: normal; max-width: 335px; hyphen=
+s: none; -moz-hyphens: none; -ms-hyphens: none; -webkit-hyphens: none;">Web=
+ Version</a></th></tr></table></td></tr></table></div></th><th class=3D"exp=
+ander" style=3D"color: #0a0a0a; font-family: 'Helvetica Neue', Arial, sans-=
+serif; font-weight: 400; margin: 0; Margin: 0; text-align: left; line-heigh=
+t: 1.3; visibility: hidden; width: 0; padding-bottom: 0; padding: 0;" align=
+=3D"left"></th></tr></table></th></tr></tbody></table></td></tr></table></t=
+h></tr></tbody></table></td></tr></tbody></table></td></tr></tbody></table>=
+<table class=3D"spacer" style=3D"border-spacing: 0; border-collapse: collap=
+se; padding: 0; vertical-align: top; text-align: left; width: 100%; margin-=
+left: auto; margin-right: auto;" width=3D"100%" valign=3D"top" align=3D"lef=
+t"><tbody><tr style=3D"padding: 0; vertical-align: top; text-align: left;" =
+valign=3D"top" align=3D"left"><td height=3D"90px" style=3D"word-break: brea=
+k-word; hyphens: none; vertical-align: top; color: #0a0a0a; font-family: 'H=
+elvetica Neue', Arial, sans-serif; font-weight: 400; padding: 0; margin: 0;=
+ Margin: 0; text-align: left; line-height: 1.3; mso-line-height-rule: exact=
+ly; border-collapse: collapse;" valign=3D"top" align=3D"left"></td></tr></t=
+body></table></div></td></tr></table><div style=3D"display:none;white-space=
+:nowrap;font:15px courier;line-height:0"> </div></body></html>
+------=_Part_1378234_1337954342.1786816170852--
+
+------=_Part_1378235_1039071324.1786816170852--

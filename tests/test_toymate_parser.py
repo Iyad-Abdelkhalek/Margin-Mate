@@ -91,10 +91,18 @@ def test_status_follows_the_subject(subject, expected):
 
 
 def test_the_fixture_carries_no_personal_details():
-    """It's committed to the repo, so it must not hold a real address or phone."""
+    """It's committed to the repo, so it must not hold a real address or phone.
+
+    Checked after unwrapping quoted-printable as well: those soft line breaks
+    can fall mid-word, and a literal search then misses the very strings that
+    matter (the Nike fixture kept its address that way through a first scrub).
+    """
+    import re
     body = (FIXTURES / "confirmed.eml").read_text(encoding="utf-8", errors="replace")
+    unwrapped = re.sub(r"=\r?\n", "", body)
     for leak in ("REDACTED",):
-        assert leak not in body, f"{leak} left in the fixture"
+        assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
+        assert leak.lower() not in unwrapped.lower(), f"{leak} left, hidden by line wrapping"
 
 
 def test_toymate_is_registered_for_email_scanning():
