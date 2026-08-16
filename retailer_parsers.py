@@ -1054,3 +1054,102 @@ class NikeParser(BaseRetailerParser):
                 unit_price=float(m.group("price").replace(",", "")),
             ))
         return items
+
+
+# ── Mattel Creations ──────────────────────────────────────────────────────────
+
+@register
+class MattelCreationsParser(BaseRetailerParser):
+    """Mattel Creations (Hot Wheels RLC and friends) order confirmations.
+
+    The plain-text part is cleaner than the HTML here, so this reads that.
+
+    The trap is the "You May Also Like" block at the bottom: four or five other
+    products, each a link with a name, sitting in the same document. Items are
+    matched on the `Item # / Quantity: / Price:` run instead, which only ever
+    appears in something actually bought.
+
+    Prices carry an explicit currency code. Mattel bills Australian customers in
+    AUD but the store is American, so the code is read rather than assumed —
+    a USD order needs the FX conversion, and silently treating it as AUD would
+    understate the cost by a third.
+    """
+    merchant = "Mattel Creations"
+    sender_domains = ("mattel.com", "send.mattel.com", "creations.mattel.com")
+
+    _ORDER_RE = re.compile(r"Order\s*#\s*([A-Z0-9]{6,})", re.IGNORECASE)
+    _DATE_RE  = re.compile(r"^([A-Za-z]{3,9})\s+(\d{1,2}),\s*(\d{4})\s*$", re.MULTILINE)
+    _TOTAL_RE = re.compile(
+        r"Order Total\s*\n+\s*([A-Z]{3})?\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE)
+    _TOTAL_FALLBACK_RE = re.compile(
+        r"^Total\s*\n+\s*([A-Z]{3})?\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE | re.MULTILINE)
+    _SHIPPING_RE = re.compile(
+        r"Shipping:[^\n]*\n+\s*([A-Z]{3})?\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE)
+    # The name repeats — once as link text, once plain. The plain one sits
+    # directly above "Item #", so anchoring there avoids the markdown.
+    _ITEM_RE = re.compile(
+        r"^(?P<name>[^\n\[\]]+?)\s*\n+"
+        r"Item\s*#\s*(?P<sku>\S+)\s*\n+"
+        r"Quantity:\s*(?P<qty>\d+)\s*\n+"
+        r"Price:\s*(?P<cur>[A-Z]{3})?\s*\$?\s*(?P<price>[\d,]+\.\d{2})",
+        re.MULTILINE)
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        text = (plain or "") or (_html_to_text(html) if html else "")
+        text = text.replace("\u200c", "").replace("\u00a0", " ")
+
+        sl = subject.lower()
+        if "cancel" in sl or "refund" in sl:
+            rec.status = "cancelled"
+        elif "shipped" in sl or "on its way" in sl or "on the way" in sl:
+            rec.status = "shipped"
+        else:
+            rec.status = "confirmed"
+
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._DATE_RE.search(text)
+        if m:
+            mo = _MONTHS.get(m.group(1)[:3].lower())
+            if mo:
+                rec.order_date = f"{m.group(3)}-{mo:02d}-{int(m.group(2)):02d}"
+
+        m = self._TOTAL_RE.search(text) or self._TOTAL_FALLBACK_RE.search(text)
+        if m:
+            rec.total = float(m.group(2).replace(",", ""))
+            if m.group(1):
+                rec.currency = m.group(1).upper()
+
+        rec.items, item_currency = self._extract_items(text)
+        # The line prices are what the cost basis is built from, so their
+        # currency wins over the summary's if the two ever disagree.
+        if item_currency:
+            rec.currency = item_currency
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        if not rec.items:
+            rec.flag("no line items found")
+        return rec
+
+    def _extract_items(self, text: str):
+        """(items, currency) — the currency comes off the line prices."""
+        items, currency = [], None
+        for m in self._ITEM_RE.finditer(text):
+            name = _clean(m.group("name"))
+            if not name or name.lower().startswith(("your order", "order #", "item")):
+                continue
+            if m.group("cur"):
+                currency = m.group("cur").upper()
+            items.append(OrderItem(
+                name=name,
+                sku=m.group("sku"),
+                quantity=int(m.group("qty")),
+                unit_price=float(m.group("price").replace(",", "")),
+            ))
+        return items, currency

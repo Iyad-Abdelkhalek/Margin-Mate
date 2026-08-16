@@ -131,6 +131,14 @@
         "nike.com",
         "notifications.nike.com"
       ]
+    },
+    "Mattel Creations": {
+      "enabled": true,
+      "sender_patterns": [
+        "mattel.com",
+        "send.mattel.com",
+        "creations.mattel.com"
+      ]
     }
   },
   "discord": {
