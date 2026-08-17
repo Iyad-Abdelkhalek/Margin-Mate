@@ -2,6 +2,7 @@ import os
 import sqlite3
 import json
 import logging
+import sys
 from datetime import datetime, timezone, timedelta, date
 
 import paths
@@ -352,6 +353,19 @@ def init_db():
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (inventory_id) REFERENCES inventory(id)
         );
+        -- Where each product's picture lives, taken from the retailer's own
+        -- confirmation email. `file` is filled in on first use; source_url is
+        -- kept so a lost file can be re-fetched.
+        CREATE TABLE IF NOT EXISTS product_images (
+            key TEXT PRIMARY KEY,
+            product_name TEXT,
+            retailer TEXT,
+            sku TEXT,
+            source_url TEXT,
+            file TEXT,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
         CREATE INDEX IF NOT EXISTS ix_presales_status ON presales(status);
         CREATE INDEX IF NOT EXISTS ix_presales_order ON presales(order_id);
     """)
@@ -1889,6 +1903,7 @@ def save_order_record(order: dict, items: list):
         if order.get("status") == "delivered":
             _auto_add_inventory(conn, {**order, "id": order_id})
 
+    images = []
     if items:
         c.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
         for it in items:
@@ -1896,8 +1911,32 @@ def save_order_record(order: dict, items: list):
                 "INSERT INTO order_items (order_id, name, sku, quantity, unit_price) VALUES (?,?,?,?,?)",
                 (order_id, it.get("name"), it.get("sku"), it.get("quantity", 1), it.get("unit_price")),
             )
+            if it.get("image_url"):
+                images.append((it.get("name"), it["image_url"], it.get("sku")))
     conn.commit()
     conn.close()
+
+    # After the commit, and on its own connection: remembering a picture must
+    # never be able to roll back an order that parsed fine. Nothing is
+    # downloaded here — ingestion runs on a schedule and shouldn't need the
+    # network to be up.
+    if images:
+        import product_images
+        merchant = order.get("merchant")
+        for name, url, sku in images:
+            try:
+                product_images.remember(sys.modules[__name__], name, url, merchant, sku)
+            except Exception:               # noqa: BLE001 - a picture is never critical
+                pass
+        # The order's own description is what Inventory and the recap key on,
+        # so point that at the same picture.
+        desc = order.get("item_description")
+        if desc and len(images) == 1 and desc != images[0][0]:
+            try:
+                product_images.remember(sys.modules[__name__], desc, images[0][1],
+                                        merchant, images[0][2])
+            except Exception:               # noqa: BLE001
+                pass
     return order_id
 
 

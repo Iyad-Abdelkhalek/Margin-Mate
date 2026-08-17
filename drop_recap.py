@@ -98,6 +98,38 @@ def _money(v):
     return f"${float(v or 0):,.2f}"
 
 
+def _thumb(name, size=60):
+    """The product's cached thumbnail as a rounded square, or None.
+
+    A missing picture is the normal case, so every failure here — no URL, a
+    dead CDN, a corrupt file — returns None and the row simply renders without
+    one. A recap card must never fail to draw because of an image.
+    """
+    if not name:
+        return None
+    try:
+        import database
+        import product_images
+        path = product_images.thumbnail(database, name)
+        if not path or not os.path.exists(path):
+            return None
+        from PIL import Image, ImageDraw as _ID
+        src = Image.open(path).convert("RGBA")
+        # Letterbox onto white: product shots are all sorts of aspect ratios
+        # and stretching them to a square looks obviously wrong.
+        lanczos = getattr(Image, "Resampling", Image).LANCZOS
+        src.thumbnail((size - 6, size - 6), lanczos)
+        tile = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+        tile.paste(src, ((size - src.width) // 2, (size - src.height) // 2),
+                   src if src.mode == "RGBA" else None)
+        mask = Image.new("L", (size, size), 0)
+        _ID.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=10, fill=255)
+        tile.putalpha(mask)
+        return tile
+    except Exception:                       # noqa: BLE001 - never break the card
+        return None
+
+
 def _fit(draw, text, font, max_w):
     """Trim with an ellipsis until it fits — product names are long."""
     if draw.textlength(text, font=font) <= max_w:
@@ -180,14 +212,21 @@ def render(stats, cfg=None) -> bytes:
         d.text((right[0] + 30, y), "No surviving orders in this range.",
                font=f_small, fill=MUTED)
     for p in products[:6]:
-        name_w = right[2] - right[0] - 220
+        # The retailer's own photo, if the confirmation email carried one.
+        x = right[0] + 30
+        thumb = _thumb(p.get("name"))
+        if thumb is not None:
+            img.paste(thumb, (x, y - 2), thumb if thumb.mode == "RGBA" else None)
+            d = ImageDraw.Draw(img)          # re-bind: paste replaced the pixels
+            x += 78
+
+        name_w = right[2] - x - 190
         merchant = (p.get("merchant") or "").upper()[:18]
         if merchant:
             mw = d.textlength(merchant, font=f_small) + 18
-            d.rounded_rectangle([right[0] + 30, y - 2, right[0] + 30 + mw, y + 24],
-                                radius=6, fill=(224, 92, 76))
-            d.text((right[0] + 39, y + 2), merchant, font=f_small, fill=TEXT)
-        d.text((right[0] + 30, y + 34),
+            d.rounded_rectangle([x, y - 2, x + mw, y + 24], radius=6, fill=(224, 92, 76))
+            d.text((x + 9, y + 2), merchant, font=f_small, fill=TEXT)
+        d.text((x, y + 34),
                _fit(d, p.get("name") or "(unnamed)", f_name, name_w),
                font=f_name, fill=TEXT)
 

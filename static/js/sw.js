@@ -4,7 +4,7 @@
  *   - static assets→ stale-while-revalidate (instant load, refresh in background)
  *   - /api/ calls  → network-only (never serve stale financial data)
  */
-const VERSION = "margin-mate-v24";
+const VERSION = "margin-mate-v25";
 const SHELL = [
   "/",
   "/static/css/style.css",

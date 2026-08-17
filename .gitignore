@@ -31,3 +31,8 @@ Thumbs.db
 chrome_ebgames/
 _eb_real.html
 _api_local.log
+
+# Downloaded product thumbnails — re-fetchable from source_url
+product-images/
+sync-backups/
+.sync_state.json

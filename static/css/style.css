@@ -1658,6 +1658,17 @@ textarea.input {
   margin-left: auto;
 }
 
+/* Product thumbnail on an inventory card — the retailer's own photo, pulled
+   from the confirmation email. Removed by onerror when there isn't one. */
+.ic-title-row { display: flex; gap: 10px; align-items: flex-start; }
+.ic-thumb {
+  width: 42px; height: 42px; flex: 0 0 auto;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 8px;
+  padding: 3px;
+}
+
 /* ── Badges — solid fill, white text ─────────────────────────────────────────── */
 .ic-badge {
   display: inline-flex;

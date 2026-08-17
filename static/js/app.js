@@ -954,12 +954,19 @@ const App = (() => {
     const srcBadge = item.retailer
       ? `<span class="ic-badge ${srcCls}">${esc(item.retailer)}</span>`
       : "";
+    // Most products have no picture, so the thumbnail removes itself on a 404.
+    // Deliberately NOT loading="lazy": that defers the request, so for an
+    // offscreen card the error never fires and an empty white tile sits there
+    // forever. Inventory lists are small enough that eager loading is free.
+    const thumb = `<img class="ic-thumb" alt=""
+      src="/api/product-image?name=${encodeURIComponent(item.product_name || "")}"
+      onerror="this.remove()" />`;
     return `<div class="ic">
       <div class="ic-head">
         <div class="ic-head-left">${srcBadge}</div>
         ${statusBadge}
       </div>
-      <p class="ic-title">${esc(item.product_name)}</p>
+      <div class="ic-title-row">${thumb}<p class="ic-title">${esc(item.product_name)}</p></div>
       <div class="ic-stats">
         <div class="ic-stat">
           <span class="ic-stat-label">Cost</span>

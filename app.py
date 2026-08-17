@@ -19,6 +19,7 @@ import kmart_tracker
 import courier_tracker
 import db_sync
 import drop_recap
+import product_images
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -737,6 +738,24 @@ def api_sync_push():
     result = db_sync.push(database.DB_PATH, load_config(), force=force)
     return jsonify(result), (200 if result.get("ok") else 409)
 
+
+
+
+@app.route("/api/product-image", methods=["GET"])
+def api_product_image():
+    """This product's thumbnail, fetched from the retailer on first request.
+
+    A missing picture is normal — most products won't have one — so this 404s
+    quietly rather than erroring, and the UI just shows a placeholder.
+    """
+    name = (request.args.get("name") or "").strip()
+    if not name:
+        return ("", 404)
+    path = product_images.thumbnail(database, name)
+    if not path or not os.path.exists(path):
+        return ("", 404)
+    return send_from_directory(os.path.dirname(path), os.path.basename(path),
+                               max_age=86400)
 
 
 # ── Drop recap card ───────────────────────────────────────────────────────────

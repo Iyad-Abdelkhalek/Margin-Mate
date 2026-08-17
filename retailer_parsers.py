@@ -112,6 +112,7 @@ class OrderItem:
     sku: str | None = None
     quantity: int = 1
     unit_price: float | None = None
+    image_url: str | None = None      # the retailer's own photo, from the email
 
 
 @dataclass
@@ -152,12 +153,44 @@ class BaseRetailerParser:
     merchant = "Unknown"
     sender_domains = ()      # e.g. ("amazon.com.au",)
 
+    # Confirmation emails carry the retailer's own photo of what was bought,
+    # which beats going looking for one: it's the right product by construction.
+    _IMAGE_RE = None         # matches a product-image URL for this retailer
+    # Marks where the email stops describing the order and starts recommending
+    # other things. Anything after it is not what the customer bought.
+    _IMAGE_STOP = "you may also like"
+
     def matches(self, from_addr: str, subject: str) -> bool:
         fa = from_addr.lower()
         return any(d in fa for d in self.sender_domains)
 
     def parse(self, msg) -> OrderRecord:
         raise NotImplementedError
+
+    def _find_image(self, html: str) -> str | None:
+        """The first product image that appears before any recommendations."""
+        if not html or not self._IMAGE_RE:
+            return None
+        cut = len(html)
+        if self._IMAGE_STOP:
+            found = html.lower().find(self._IMAGE_STOP)
+            if found != -1:
+                cut = found
+        m = self._IMAGE_RE.search(html, 0, cut)
+        return m.group(0) if m else None
+
+    def _attach_image(self, rec, html):
+        """Give the line item its picture — but only when there's exactly one.
+
+        Matching several images to several items needs DOM proximity, and a
+        product labelled with a different product's photo is worse than no
+        photo, especially on a card that gets posted publicly.
+        """
+        if len(rec.items) != 1:
+            return
+        url = self._find_image(html)
+        if url:
+            rec.items[0].image_url = url
 
 
 def find_parser(msg):
@@ -898,6 +931,7 @@ class ToymateParser(BaseRetailerParser):
         r"\s+\$(?P<price>[\d,]+\.\d{2})\s*$",
         re.IGNORECASE | re.DOTALL)
     _QTY_RE = re.compile(r"^Qty:?\s*(\d+)$", re.IGNORECASE)
+    _IMAGE_RE = re.compile(r"https://cdn\d*\.bigcommerce\.com/[^\"'\s>]*?/products/[^\"'\s>]+")
 
     def parse(self, msg) -> OrderRecord:
         rec = OrderRecord(merchant=self.merchant)
@@ -930,6 +964,7 @@ class ToymateParser(BaseRetailerParser):
 
         if html:
             rec.items = self._extract_items(html)
+            self._attach_image(rec, html)
 
         if not rec.order_number:
             rec.flag("no order number found")
@@ -996,6 +1031,9 @@ class NikeParser(BaseRetailerParser):
         r"Size:\s*(?P<size>[^\n]+?)\s*\n"
         r"\$\s*(?P<price>[\d,]+\.\d{2})",
         re.MULTILINE)
+    # Nike's product renders are on static.nike.com; the card logos and the
+    # open-tracking pixel sit on other hosts, so the host alone is enough.
+    _IMAGE_RE = re.compile(r"https://static\.nike\.com/a/images/[^\"'\s>]+")
 
     def parse(self, msg) -> OrderRecord:
         rec = OrderRecord(merchant=self.merchant)
@@ -1031,6 +1069,7 @@ class NikeParser(BaseRetailerParser):
             rec.total = float(m.group(1).replace(",", ""))
 
         rec.items = self._extract_items(text)
+        self._attach_image(rec, html)
 
         if not rec.order_number:
             rec.flag("no order number found")
@@ -1085,6 +1124,9 @@ class MattelCreationsParser(BaseRetailerParser):
         r"^Total\s*\n+\s*([A-Z]{3})?\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE | re.MULTILINE)
     _SHIPPING_RE = re.compile(
         r"Shipping:[^\n]*\n+\s*([A-Z]{3})?\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE)
+    # The recommendations use the same Shopify CDN, so the host can't separate
+    # them — _IMAGE_STOP does, since the ordered item appears first in the page.
+    _IMAGE_RE = re.compile(r"https://cdn\.shopify\.com/s/files/[^\"'\s>]+")
     # The name repeats — once as link text, once plain. The plain one sits
     # directly above "Item #", so anchoring there avoids the markdown.
     _ITEM_RE = re.compile(
@@ -1126,6 +1168,7 @@ class MattelCreationsParser(BaseRetailerParser):
                 rec.currency = m.group(1).upper()
 
         rec.items, item_currency = self._extract_items(text)
+        self._attach_image(rec, html)
         # The line prices are what the cost basis is built from, so their
         # currency wins over the summary's if the two ever disagree.
         if item_currency:
