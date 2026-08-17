@@ -146,5 +146,11 @@
     "expenses_webhook_url": "",
     "enabled": true,
     "hour": 9
+  },
+  "recap": {
+    "handle": "",
+    "tagline": "Drop Recap",
+    "footer": "Margin Mate",
+    "background": ""
   }
 }

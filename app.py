@@ -18,6 +18,7 @@ import listing_ai
 import kmart_tracker
 import courier_tracker
 import db_sync
+import drop_recap
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -735,6 +736,55 @@ def api_sync_push():
     force = bool((request.json or {}).get("force"))
     result = db_sync.push(database.DB_PATH, load_config(), force=force)
     return jsonify(result), (200 if result.get("ok") else 409)
+
+
+
+# ── Drop recap card ───────────────────────────────────────────────────────────
+
+def _recap_args():
+    """(since, before, merchant) from the query string; a drop is one day by
+    default, so `before` falls back to `since`."""
+    since = (request.args.get("since") or "").strip()
+    before = (request.args.get("before") or "").strip() or since
+    merchant = (request.args.get("merchant") or "").strip() or None
+    for label, val in (("since", since), ("before", before)):
+        try:
+            datetime.strptime(val[:10], "%Y-%m-%d")
+        except ValueError:
+            raise ValueError(f"{label} must be YYYY-MM-DD")
+    return since, before, merchant
+
+
+@app.route("/api/recap/stats", methods=["GET"])
+def api_recap_stats():
+    try:
+        since, before, merchant = _recap_args()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(database.get_drop_recap(since, before, merchant))
+
+
+@app.route("/api/recap.png", methods=["GET"])
+def api_recap_png():
+    """The shareable card. Rendered server-side so it's a real file at exact
+    dimensions rather than a screenshot the user has to crop."""
+    try:
+        since, before, merchant = _recap_args()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    cfg = load_config()
+    stats = database.get_drop_recap(since, before, merchant)
+    try:
+        png = drop_recap.render(stats, cfg)
+    except Exception as e:                      # noqa: BLE001 - reported, not hidden
+        logger.exception("recap render failed")
+        return jsonify({"error": f"Couldn't render the card: {e}"}), 500
+    name = f"drop-recap-{since}{'' if since == before else '_' + before}.png"
+    disposition = "attachment" if request.args.get("download") else "inline"
+    return Response(png, mimetype="image/png", headers={
+        "Content-Disposition": f'{disposition}; filename="{name}"',
+        "Cache-Control": "no-store",
+    })
 
 
 # ── Inventory API ─────────────────────────────────────────────────────────────

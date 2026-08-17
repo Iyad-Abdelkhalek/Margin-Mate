@@ -750,6 +750,36 @@
 
     <!-- ── Utilities ───────────────────────────────────────────── -->
     <div id="tab-utilities" class="tab-pane">
+      <!-- ── Drop recap card ──────────────────────────────────────── -->
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Drop Recap</h1>
+          <p style="font-size:13px;color:var(--t3);margin-top:4px">A shareable card for a drop — spend, stick rate and what stuck</p>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:26px">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label" for="recap-from">Drop date</label>
+            <input id="recap-from" class="input input-full" type="date" onchange="App.recapPreview()" />
+          </div>
+          <div class="form-group">
+            <label class="label" for="recap-to">To <span style="color:var(--t4);font-weight:400;font-size:11px">— leave blank for a single day</span></label>
+            <input id="recap-to" class="input input-full" type="date" onchange="App.recapPreview()" />
+          </div>
+          <div class="form-group">
+            <label class="label" for="recap-merchant">Retailer</label>
+            <select id="recap-merchant" class="select input-full" onchange="App.recapPreview()"><option value="">All retailers</option></select>
+          </div>
+        </div>
+        <div id="recap-summary" style="font-size:13px;margin:4px 0 12px"></div>
+        <div class="form-actions" style="margin-top:0">
+          <button class="btn btn-ghost" onclick="App.recapPreview()">Refresh</button>
+          <button class="btn btn-primary" onclick="App.recapDownload()">⬇ Download PNG</button>
+        </div>
+        <div id="recap-preview" style="margin-top:16px"></div>
+      </div>
+
       <div id="util-kmart-stock">
         <div class="page-head">
           <div>

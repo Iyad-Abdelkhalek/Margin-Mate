@@ -355,7 +355,7 @@ const App = (() => {
     if (name === "botincome") { loadBotIncome(); }
     if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); refreshDiscordStatus(); loadSyncStatus(); }
     if (name === "feecalc")   { _initFeeCalc(); }
-    // utilities tab shows kmart checker directly — no index needed
+    if (name === "utilities") { _initRecap(); }
   }
 
   // ── Stats ──────────────────────────────────────────────────────
@@ -5418,6 +5418,63 @@ const App = (() => {
     } catch (e) { if (st) st.textContent = "Failed: " + e.message; }
   }
 
+  // ── Drop recap card ─────────────────────────────────────────────
+  let _recapLoaded = false;
+
+  async function _initRecap() {
+    const from = document.getElementById("recap-from");
+    if (from && !from.value) from.value = new Date().toISOString().slice(0, 10);
+    if (_recapLoaded) return;
+    _recapLoaded = true;
+    try {
+      const sel = document.getElementById("recap-merchant");
+      (await api.get("/api/fetcher/merchants")).forEach(m => {
+        const o = document.createElement("option");
+        o.value = m; o.textContent = m; sel.appendChild(o);
+      });
+    } catch (e) { /* leave "All retailers" */ }
+    recapPreview();
+  }
+
+  function _recapQuery(extra = "") {
+    const since = document.getElementById("recap-from")?.value || "";
+    const before = document.getElementById("recap-to")?.value || since;
+    const merchant = document.getElementById("recap-merchant")?.value || "";
+    return `since=${encodeURIComponent(since)}&before=${encodeURIComponent(before)}`
+         + (merchant ? `&merchant=${encodeURIComponent(merchant)}` : "") + extra;
+  }
+
+  async function recapPreview() {
+    const box = document.getElementById("recap-preview");
+    const sum = document.getElementById("recap-summary");
+    if (!box || !document.getElementById("recap-from")?.value) return;
+    try {
+      const s = await api.get("/api/recap/stats?" + _recapQuery());
+      if (sum) {
+        sum.innerHTML = s.orders
+          ? `<strong>${fmtMoney(s.spend)}</strong> across <strong>${s.alive}</strong> surviving
+             order${s.alive === 1 ? "" : "s"} · ${s.units} units ·
+             ${s.cancels} cancel${s.cancels === 1 ? "" : "s"} ·
+             stick rate <strong>${s.stick_rate}%</strong>
+             <span class="muted">· spend counts only what stuck</span>`
+          : `<span class="muted">No orders on that date.</span>`;
+      }
+      // Cache-bust so the image refreshes when the range changes.
+      box.innerHTML = `<img src="/api/recap.png?${_recapQuery("&t=" + Date.now())}"
+        alt="Drop recap" style="width:100%;max-width:900px;border-radius:12px;border:1px solid var(--b1)" />`;
+    } catch (e) {
+      if (sum) sum.innerHTML = `<span class="red">${esc(e.message)}</span>`;
+      box.innerHTML = "";
+    }
+  }
+
+  function recapDownload() {
+    if (!document.getElementById("recap-from")?.value) {
+      toast("Pick a drop date first", "error"); return;
+    }
+    window.location.href = "/api/recap.png?" + _recapQuery("&download=1");
+  }
+
   // ── Database sync (two machines, one ledger) ────────────────────
   async function loadSyncStatus() {
     const el = document.getElementById("sync-status");
@@ -5563,6 +5620,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
   return {
     installApp, dismissInstall,
     loadSyncStatus, syncPull, syncPush,
+    recapPreview, recapDownload,
     switchTab, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
     loadOrders, loadInventory, loadSalesTab,
     toggleOrder, openOrderModal, deleteOrder, duplicateOrder,

@@ -3433,6 +3433,74 @@ def get_fy_summary(year: int, month: int):
     }
 
 
+# ── Drop recap ────────────────────────────────────────────────────────────────
+
+# What a cancelled order means for the numbers: you were charged nothing, so it
+# counts towards the odds (stick rate) but never towards spend.
+_DEAD_STATUSES = ("cancelled", "refunded")
+
+
+def get_drop_recap(since, before=None, merchant=None, top_n=6):
+    """Totals for one drop — the shape a cook-group recap card shows.
+
+    `since`/`before` are inclusive YYYY-MM-DD bounds on the order date; a drop
+    is usually a single day, so `before` defaults to `since`.
+
+    Spend counts only orders that survived. A cancelled order took your stock
+    slot but not your money, and adding it in would report a spend you were
+    never charged.
+    """
+    before = before or since
+    conn = get_conn()
+    try:
+        where = "WHERE date(order_date) BETWEEN date(?) AND date(?)"
+        params = [since, before]
+        if merchant:
+            where += " AND merchant = ?"
+            params.append(merchant)
+
+        dead = ", ".join("?" for _ in _DEAD_STATUSES)
+        row = conn.execute(f"""
+            SELECT COUNT(*) AS orders,
+                   SUM(CASE WHEN status IN ({dead}) THEN 1 ELSE 0 END) AS cancels,
+                   COALESCE(SUM(CASE WHEN status IN ({dead}) THEN 0
+                                     ELSE IFNULL(amount, 0) END), 0) AS spend,
+                   COALESCE(SUM(CASE WHEN status IN ({dead}) THEN 0
+                                     ELSE IFNULL(quantity, 1) END), 0) AS units
+            FROM orders {where}
+        """, list(_DEAD_STATUSES) * 3 + params).fetchone()   # cancels, spend, units
+
+        total = int(row["orders"] or 0)
+        cancels = int(row["cancels"] or 0)
+        alive = total - cancels
+
+        products = [dict(r) for r in conn.execute(f"""
+            SELECT item_description AS name, merchant,
+                   COUNT(*) AS orders,
+                   SUM(IFNULL(quantity, 1)) AS units,
+                   COALESCE(SUM(IFNULL(amount, 0)), 0) AS spend
+            FROM orders {where} AND status NOT IN ({dead})
+            GROUP BY item_description, merchant
+            ORDER BY units DESC, orders DESC
+            LIMIT ?
+        """, params + list(_DEAD_STATUSES) + [top_n]).fetchall()]
+    finally:
+        conn.close()
+
+    for p in products:
+        p["spend"] = round(p["spend"] or 0, 2)
+
+    return {
+        "since": since, "before": before, "merchant": merchant,
+        "orders": total, "cancels": cancels, "alive": alive,
+        "stick_rate": round(alive / total * 100, 1) if total else 0.0,
+        "spend": round(row["spend"] or 0, 2),
+        "units": int(row["units"] or 0),
+        "avg_unit": round((row["spend"] or 0) / row["units"], 2) if row["units"] else 0.0,
+        "products": products,
+    }
+
+
 # ── Profit analytics ──────────────────────────────────────────────────────────
 
 def get_profit_analytics(top_n=5, trend_months=6, today=None):
