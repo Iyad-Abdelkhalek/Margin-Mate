@@ -441,17 +441,19 @@ def api_import_bot_message():
     """Create one income row per job from a reviewed report."""
     data = request.json or {}
     client = (data.get("client") or "").strip()
-    if not client:
-        return jsonify({"error": "Client is required"}), 400
     jobs = data.get("jobs") or []
     if not jobs:
         return jsonify({"error": "Nothing to import"}), 400
+    # A per-checkout report names a different client on every block, so the
+    # top-level one is only required when the jobs don't carry their own.
+    if not client and not all((j.get("client") or "").strip() for j in jobs):
+        return jsonify({"error": "Client is required"}), 400
 
     created, errors = [], []
     for job in jobs:
         try:
             created.append(database.add_bot_income({
-                "client": client,
+                "client": (job.get("client") or "").strip() or client,
                 "drop_name": job.get("drop_name"),
                 "fee": job.get("fee"),
                 "checkouts": job.get("checkouts"),

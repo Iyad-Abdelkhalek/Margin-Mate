@@ -3149,8 +3149,9 @@ const App = (() => {
     const rows = jobs.map((j, i) => `
       <div class="fetch-row" style="cursor:default">
         <div class="fetch-row-info">
-          <div class="fetch-row-title">${esc(j.drop_name)}</div>
+          <div class="fetch-row-title">${j.client ? esc(j.client) + " — " : ""}${esc(j.drop_name)}</div>
           <div class="fetch-row-meta">
+            ${j.order_ref ? `<span class="order-num">${esc(j.order_ref)}</span> · ` : ""}
             ${j.checkouts} checkout${j.checkouts === 1 ? "" : "s"} @ ${fmtMoney(j.rate)}
             ${j.multiplier !== 1 ? " × " + j.multiplier + (j.multiplier_label ? " (" + esc(j.multiplier_label) + ")" : "") : ""}
           </div>
@@ -3178,7 +3179,8 @@ const App = (() => {
       <div class="card fetch-list">${rows ||
         '<div class="empty" style="padding:14px">Nothing left to import.</div>'}</div>
       <p style="margin:10px 0 0;font-size:13px">
-        <strong>${esc(r.client || "No client")}</strong> ·
+        <strong>${r.client ? esc(r.client)
+                  : (r.clients && r.clients.length ? r.clients.length + " clients" : "No client")}</strong> ·
         ${checkouts} checkout${checkouts === 1 ? "" : "s"} ·
         <strong>${fmtMoney(total)}</strong>
         ${mismatch ? ` <span class="red">(message says ${fmtMoney(r.stated_total)})</span>` : ""}
@@ -3188,7 +3190,7 @@ const App = (() => {
         ${r.source === "claude" ? ` <span class="muted">· read by Claude</span>` : ""}
         ${r._edited ? ` <span class="muted">· ${r.jobs.length} of ${r._originalCount} sections kept</span>` : ""}
       </p>`;
-    btn.disabled = !(r.client && jobs.length);
+    btn.disabled = !(jobs.length && (r.client || jobs.every(j => j.client)));
   }
 
   function removeBotPasteJob(index) {
@@ -3205,7 +3207,7 @@ const App = (() => {
     btn.disabled = true; btn.textContent = "Importing…";
     try {
       const r = await api.post("/api/bot-income/import", {
-        client: _botParsed.client,
+        client: _botParsed.client || "",   // per-checkout rows carry their own
         jobs: _botParsed.jobs,
         income_date: document.getElementById("bot-paste-date").value || null,
         status: document.getElementById("bot-paste-status").value,

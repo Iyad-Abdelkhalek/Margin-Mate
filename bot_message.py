@@ -192,6 +192,13 @@ def parse_bot_message(text: str) -> dict:
     warnings, so the user can correct it in the review step rather than losing
     the paste.
     """
+    # Two shapes exist. The per-checkout one has "Client — ORDERCODE" headers
+    # and a bare "$100" as the fee, which the loop below would read as a stray
+    # price — so it's detected up front rather than bent into this parser.
+    per = parse_per_checkout(text)
+    if per["jobs"]:
+        return per
+
     lines = [ln.rstrip() for ln in (text or "").splitlines()]
     warnings = []
 
@@ -457,3 +464,85 @@ def _quality(result: dict) -> tuple:
     jobs = result.get("jobs") or []
     priced = sum(1 for j in jobs if float(j.get("fee") or 0) > 0)
     return (-len(result.get("warnings") or []), priced, len(jobs))
+
+
+# ── Per-checkout reports ─────────────────────────────────────────────────────
+# A second shape entirely. The format above is one client per report with
+# "$rate x qty = $total" lines; this one is one block per successful checkout,
+# each carrying its OWN client, order number and fee:
+#
+#     Remy — TESTCODE1
+#     2x Ferrari F40 + 1x RLC Membership
+#     https://creations.mattel.com/checkouts/c/<id>/thank_you
+#     $100
+#
+# Different clients pay different rates, so the fee is read per block rather
+# than derived. A bare "$100" is the fee here, where the other format treats a
+# lone price as a stray figure — which is why the two are parsed separately
+# instead of one regex being taught to bend both ways.
+
+# "Remy — TESTCODE1" / "big.sandwiches — TESTCODE4". The dash must be padded,
+# so a hyphenated handle isn't split down the middle.
+_BLOCK_HEAD_RE = re.compile(
+    r"^(?P<client>\S[^\n]*?)\s+[—–]\s+(?P<order>[A-Za-z0-9]{5,})\s*$", re.MULTILINE)
+_BARE_FEE_RE = re.compile(r"^\s*\$\s*(?P<fee>[\d,]+(?:\.\d+)?)\s*$", re.MULTILINE)
+
+
+def parse_per_checkout(text: str) -> dict:
+    """One income row per checkout, each with its own client.
+
+    Returns the usual shape; `client` is only set at the top level when every
+    block names the same one, so the caller can tell a single-client report
+    from a mixed one.
+    """
+    text = text or ""
+    heads = list(_BLOCK_HEAD_RE.finditer(text))
+    if not heads:
+        return {"client": None, "jobs": [], "total": 0.0, "stated_total": None,
+                "checkouts": 0, "warnings": [], "source": "rules"}
+
+    jobs, warnings = [], []
+    for i, head in enumerate(heads):
+        start = head.end()
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        body = text[start:end]
+
+        fees = _BARE_FEE_RE.findall(body)
+        client = head.group("client").strip()
+        if not fees:
+            warnings.append(f"{client}: no fee found for {head.group('order')}")
+            continue
+        if len(fees) > 1:
+            warnings.append(f"{client}: {len(fees)} prices under one checkout — "
+                            f"used the last, ${_money(fees[-1]):.2f}")
+
+        urls = _URL_RE.findall(body)
+        # Everything that isn't a link or a price describes what was bought.
+        desc = [ln.strip() for ln in body.splitlines()
+                if ln.strip() and not _URL_RE.search(ln) and not _BARE_FEE_RE.match(ln)]
+
+        jobs.append({
+            "client": client,
+            "drop_name": desc[0] if desc else head.group("order"),
+            "order_ref": head.group("order"),
+            "checkouts": max(1, len(urls)),
+            "rate": _money(fees[-1]) / max(1, len(urls)),
+            "multiplier": 1.0,
+            "multiplier_label": None,
+            "fee": round(_money(fees[-1]), 2),
+            "urls": urls,
+            "link_count": len(urls),
+        })
+
+    names = {j["client"] for j in jobs}
+    return {
+        "client": names.pop() if len(names) == 1 else None,
+        "jobs": jobs,
+        "total": round(sum(j["fee"] for j in jobs), 2),
+        "stated_total": None,
+        "checkouts": sum(j["checkouts"] for j in jobs),
+        "clients": sorted({j["client"] for j in jobs}),
+        "warnings": warnings,
+        "per_checkout": True,
+        "source": "rules",
+    }

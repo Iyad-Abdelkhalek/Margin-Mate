@@ -521,3 +521,137 @@ def test_the_better_read_is_the_one_that_accounts_for_the_money(monkeypatch):
     worse = {"jobs": [{"fee": 0.0}, {"fee": 0.0}], "warnings": ["a"]}
     better = {"jobs": [{"fee": 150.0}], "warnings": []}
     assert bot_message._quality(better) > bot_message._quality(worse)
+
+
+# ── Per-checkout reports ────────────────────────────────────────────────────
+# A second shape: one block per successful checkout, each with its OWN client,
+# order code and fee. The drop-wide format has one client at the top and
+# "$rate x qty = $total" lines; this has neither, and its bare "$100" is the
+# fee where the other parser would call a lone price a stray figure.
+
+PER_CHECKOUT = """Remy — TESTCODE1
+2x Ferrari F40 + 1x RLC Membership
+https://creations.mattel.com/checkouts/c/7df8/thank_you
+$100
+
+Kiri3 — TESTCODEB
+2x Ferrari F40 + 1x RLC Membership
+https://creations.mattel.com/checkouts/c/9500/thank_you
+$70
+
+sam 3 — TESTCODE3
+2x Ferrari F40
+https://creations.mattel.com/checkouts/c/154a/thank_you
+$50
+
+big.sandwiches — TESTCODE4
+2x Ferrari F40 + 1x RLC Membership
+https://creations.mattel.com/checkouts/c/f96a/thank_you
+$100
+"""
+
+
+def _per():
+    import bot_message
+    return bot_message.parse_per_checkout(PER_CHECKOUT)
+
+
+def test_each_block_becomes_its_own_charge():
+    r = _per()
+    assert len(r["jobs"]) == 4
+    assert r["total"] == 320.0
+    assert r["warnings"] == []
+
+
+def test_every_block_keeps_its_own_client_and_fee():
+    """Different clients pay different rates — $100 and $50 for the same goods
+    in this very message — so the fee is read, never derived."""
+    r = _per()
+    got = {(j["client"], j["fee"]) for j in r["jobs"]}
+    assert ("Remy", 100.0) in got
+    assert ("sam 3", 50.0) in got
+    assert ("big.sandwiches", 100.0) in got
+
+
+def test_a_handle_with_a_dot_or_a_number_is_not_split():
+    """'big.sandwiches' and 'sam 3' are whole names; only a padded dash
+    separates the client from the order code."""
+    clients = {j["client"] for j in _per()["jobs"]}
+    assert "big.sandwiches" in clients and "sam 3" in clients
+
+
+def test_the_order_code_is_kept():
+    r = _per()
+    assert {j["order_ref"] for j in r["jobs"]} == {
+        "TESTCODE1", "TESTCODEB", "TESTCODE3", "TESTCODE4"}
+
+
+def test_what_was_bought_becomes_the_drop_name():
+    r = _per()
+    assert r["jobs"][0]["drop_name"] == "2x Ferrari F40 + 1x RLC Membership"
+    assert r["jobs"][2]["drop_name"] == "2x Ferrari F40"
+
+
+def test_a_mixed_report_has_no_single_client():
+    """The caller needs to tell a one-client report from a mixed one."""
+    r = _per()
+    assert r["client"] is None
+    assert len(r["clients"]) == 4
+
+
+def test_one_client_across_every_block_is_reported_as_that_client():
+    import bot_message
+    text = ("Remy — AAAAA1\nThing\n$10\n\nRemy — BBBBB2\nThing\n$20\n")
+    r = bot_message.parse_per_checkout(text)
+    assert r["client"] == "Remy" and r["total"] == 30.0
+
+
+def test_a_block_with_no_fee_is_flagged_not_guessed():
+    import bot_message
+    r = bot_message.parse_per_checkout("Remy — AAAAA1\n2x Thing\nhttps://x/thank_you\n")
+    assert r["jobs"] == []
+    assert any("no fee" in w for w in r["warnings"])
+
+
+def test_the_main_parser_recognises_this_shape_on_its_own():
+    """A bare '$100' is a stray price to the drop-wide parser, so the format has
+    to be detected up front rather than bent into it."""
+    import bot_message
+    r = bot_message.parse_bot_message(PER_CHECKOUT)
+    assert r.get("per_checkout") is True
+    assert len(r["jobs"]) == 4 and r["total"] == 320.0
+
+
+def test_this_shape_never_pays_for_a_model_call(monkeypatch):
+    calls = []
+    bot_message = _stub(monkeypatch, _ai(), calls)
+    r = bot_message.parse_report(PER_CHECKOUT, cfg={"anthropic": {"api_key": "k"}})
+    assert r["source"] == "rules" and calls == []
+
+
+def test_the_drop_wide_format_still_parses_the_old_way():
+    """The two shapes must not fight — this one has no 'Client — CODE' headers."""
+    import bot_message
+    r = bot_message.parse_bot_message(REPORT)
+    assert not r.get("per_checkout")
+    assert r["client"] == "RedRobot" and len(r["jobs"]) == 2
+
+
+def test_import_uses_each_rows_own_client(db):
+    import app as flask_app
+    import bot_message
+    parsed = bot_message.parse_per_checkout(PER_CHECKOUT)
+    res = flask_app.app.test_client().post("/api/bot-income/import", json={
+        "client": "", "jobs": parsed["jobs"], "status": "unpaid",
+    })
+    assert res.status_code == 201 and res.get_json()["created"] == 4
+    assert {r["client"] for r in db.get_bot_income()} == {
+        "Remy", "Kiri3", "sam 3", "big.sandwiches"}
+
+
+def test_import_still_demands_a_client_when_the_rows_have_none(db):
+    import app as flask_app
+    res = flask_app.app.test_client().post("/api/bot-income/import", json={
+        "client": "", "jobs": [{"drop_name": "Thing", "fee": 10}],
+    })
+    assert res.status_code == 400 and "Client is required" in res.get_json()["error"]
