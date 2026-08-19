@@ -31,8 +31,14 @@ No code changes — same models, same routes. Never commit these; they live in `
 ## Data migration
 `python -m cloud.importer path/to/orders.db` — idempotent one-way import of orders/items/tracking/cache/listings.
 
-## Increment status
-- **1 (done):** FastAPI + SQLAlchemy foundation, orders/tracking/product-cache API, API-key auth, OpenAPI. Local SQLite, Supabase-ready.
-- **2 (done):** SQLite→cloud importer; eBay listings API; server-side jobs (courier tracking + Kmart catalog sync) writing here. *Remaining: port email ingestion (IMAP→orders) — a larger lift of EmailChecker onto this DB.*
-- **3 (next):** Supabase Auth/JWT (multi-tenant + row-level security), realtime (Supabase Realtime / SSE).
-- **4:** Next.js web dashboard against this API.
+## Scope
+
+Single-user personal backend. `X-API-Key` is the only credential; the dashboard
+sends no `X-User-Id`, which the API reads as unscoped — per-user filtering
+becomes a no-op and owner rights are granted (`auth.py`, `scoping.py`). The
+per-user scoping machinery is left in place because it costs nothing at one
+user, but there is no sign-in, no billing and no multi-tenant mode.
+
+Leave `MM_REQUIRE_USER` unset or 0, or the API will reject the dashboard's calls.
+
+**Do not host this publicly as-is** — it would need real auth first.

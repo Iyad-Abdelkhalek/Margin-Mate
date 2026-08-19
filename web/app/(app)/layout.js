@@ -1,23 +1,18 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import Nav from "../../components/Nav";
-import { currentSession } from "../../lib/session";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
   title: { default: "Desk", template: "%s — Margin Mate" },
 };
 
+// Single-user personal app, meant to run on localhost. There is no sign-in:
+// see README.md — do not expose this to the internet without adding auth first.
 export default function AppLayout({ children }) {
-  // Auth gate: no valid session → sign in. In production only a verified Whop
-  // membership mints a session, so this is the paywall.
-  const session = currentSession();
-  if (!session) redirect("/login");
-
   return (
     <div className="shell">
       <aside className="sidebar">
-        <Link href="/" className="brand">
+        <Link href="/dashboard" className="brand">
           <span className="brand-name">Margin<em>Mate</em></span>
           <span className="brand-sub">Reseller Cloud</span>
         </Link>
@@ -31,10 +26,6 @@ export default function AppLayout({ children }) {
             </svg>
             Settings
           </Link>
-          <div className="whoami">
-            <span className="whoami-name">{session.username || "Signed in"}</span>
-            <a href="/api/auth/logout" className="whoami-out">Sign out</a>
-          </div>
         </div>
       </aside>
       <main className="main">{children}</main>
