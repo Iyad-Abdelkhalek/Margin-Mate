@@ -28,9 +28,10 @@ a = Analysis(
         "apscheduler.schedulers.background",
         "apscheduler.executors.pool",
         # pywebview backends
-        "webview.platforms.cocoa",      # macOS
-        "webview.platforms.winforms",   # Windows
-        "webview.platforms.gtk",        # Linux
+        "webview.platforms.cocoa",          # macOS
+        "webview.platforms.edgechromium",   # Windows (WebView2 direct)
+        "webview.platforms.winforms",       # Windows (WinForms fallback)
+        "webview.platforms.gtk",            # Linux
         # lxml / bs4
         "lxml.etree",
         "lxml._elementpath",

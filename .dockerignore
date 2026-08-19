@@ -1,5 +1,18 @@
-fly.toml
-.git/
-__pycache__/
-.envrc
-.venv/
+# Keep the image small and secret-free.
+.git
+web
+build
+dist
+node_modules
+**/__pycache__
+**/*.pyc
+.next
+.next-build
+config.json
+.env
+.env.*
+*.db
+cloud/*.db
+docs
+tests
+.claude

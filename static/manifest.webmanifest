@@ -1,0 +1,19 @@
+{
+  "name": "Margin Mate — Reseller Profit & Inventory Tracker",
+  "short_name": "Margin Mate",
+  "description": "Know your real margins, stay tax-ready, and source smarter. The profit & inventory tracker for online resellers.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#F6F2E8",
+  "theme_color": "#14301F",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

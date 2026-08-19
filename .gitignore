@@ -20,3 +20,25 @@ Thumbs.db
 
 # Visual brainstorm artifacts
 .superpowers/
+
+# Cloud secrets — never commit
+.env.cloud
+.env
+.env.*
+
+# EB Games sync — managed Chrome profile holds live EB World session cookies,
+# and captured order-history pages contain real personal order data.
+chrome_ebgames/
+_eb_real.html
+_api_local.log
+
+# Downloaded product thumbnails — re-fetchable from source_url
+product-images/
+sync-backups/
+.sync_state.json
+
+# PyInstaller build output — CI rebuilds this (.github/workflows/build.yml
+# uploads dist/MarginMate/ as a workflow artifact), so it never belongs in git.
+build/
+dist/
+*.spec.bak

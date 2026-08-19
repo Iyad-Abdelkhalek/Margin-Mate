@@ -2,9 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Margin Mate</title>
+  <meta name="description" content="Know your real margins, stay tax-ready, and source smarter — the profit & inventory tracker for online resellers." />
   <link rel="icon" href="/static/logo.png" type="image/png" />
+  <!-- PWA -->
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <meta name="theme-color" content="#14301F" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Margin Mate" />
   <script>
     (function () {
       try {
@@ -19,6 +28,18 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
 <body>
+
+<!-- PWA install prompt (hidden until the browser fires beforeinstallprompt) -->
+<div class="pwa-install" id="pwa-install" hidden>
+  <img src="/static/logo.png" class="pwa-install-logo" alt="" />
+  <div class="pwa-install-text">
+    <strong>Install Margin Mate</strong>
+    <span>Add it to your device for a full-screen, offline-ready app.</span>
+  </div>
+  <button class="btn btn-primary" id="pwa-install-btn" onclick="App.installApp()">Install</button>
+  <button class="pwa-install-close" id="pwa-install-dismiss" aria-label="Dismiss" onclick="App.dismissInstall()">&times;</button>
+</div>
+
 <div class="app-shell">
 
   <!-- ── Left Navigation Sidebar ───────────────────────────────── -->
@@ -44,6 +65,16 @@
         <span class="nav-label">Orders</span>
       </button>
 
+      <button class="nav-item" data-tab="fetcher" onclick="App.switchTab('fetcher')">
+        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M7.5 1.5a4.2 4.2 0 1 0 2.7 7.42l3.1 3.1 1.06-1.06-3.1-3.1A4.2 4.2 0 0 0 7.5 1.5Zm0 1.6a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2Z" fill="currentColor"/></svg></span>
+        <span class="nav-label">Fetcher</span>
+      </button>
+
+      <button class="nav-item" data-tab="tracking" onclick="App.switchTab('tracking')">
+        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M1.5 4.5 7.5 1.5l6 3v6l-6 3-6-3v-6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M1.5 4.5 7.5 7.5m0 0 6-3m-6 3v6" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span>
+        <span class="nav-label">Tracking</span>
+      </button>
+
       <button class="nav-item" data-tab="inventory" onclick="App.switchTab('inventory')">
         <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="5.5" height="5.5" rx="1.2" fill="currentColor" opacity=".6"/><rect x="8.5" y="1" width="5.5" height="5.5" rx="1.2" fill="currentColor"/><rect x="1" y="8.5" width="5.5" height="5.5" rx="1.2" fill="currentColor" opacity=".4"/><rect x="8.5" y="8.5" width="5.5" height="5.5" rx="1.2" fill="currentColor" opacity=".7"/></svg></span>
         <span class="nav-label">Inventory</span>
@@ -54,9 +85,24 @@
         <span class="nav-label">Sales</span>
       </button>
 
+      <button class="nav-item" data-tab="listings" onclick="App.switchTab('listings')">
+        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M7.6 1.5H12a1.5 1.5 0 0 1 1.5 1.5v4.4a1.5 1.5 0 0 1-.44 1.06l-5.1 5.1a1.5 1.5 0 0 1-2.12 0l-3.4-3.4a1.5 1.5 0 0 1 0-2.12l5.1-5.1A1.5 1.5 0 0 1 7.6 1.5Z" stroke="currentColor" stroke-width="1.4"/><circle cx="10.4" cy="4.6" r="1.1" fill="currentColor"/></svg></span>
+        <span class="nav-label">eBay Listings</span>
+      </button>
+
       <button class="nav-item" data-tab="preorders" onclick="App.switchTab('preorders')">
         <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 4V7.5L9.8 9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         <span class="nav-label">Pre-orders</span>
+      </button>
+
+      <button class="nav-item" data-tab="presales" onclick="App.switchTab('presales')">
+        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M2 5.5h11l-1 7.5H3L2 5.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M5 5.5a2.5 2.5 0 0 1 5 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+        <span class="nav-label">Presales</span>
+      </button>
+
+      <button class="nav-item" data-tab="botincome" onclick="App.switchTab('botincome')">
+        <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><rect x="2" y="4" width="11" height="8.5" rx="2" stroke="currentColor" stroke-width="1.4"/><circle cx="5.6" cy="8" r="1" fill="currentColor"/><circle cx="9.4" cy="8" r="1" fill="currentColor"/><path d="M7.5 1.5v2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+        <span class="nav-label">Bot Income</span>
       </button>
 
       <button class="nav-item" data-tab="expenses" onclick="App.switchTab('expenses')">
@@ -64,9 +110,9 @@
         <span class="nav-label">Expenses</span>
       </button>
 
-      <button class="nav-item" data-tab="summary" onclick="App.switchTab('summary')">
+      <button class="nav-item" data-tab="reports" onclick="App.switchTab('reports')">
         <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><rect x="1" y="9" width="3" height="5" rx=".8" fill="currentColor" opacity=".4"/><rect x="6" y="5.5" width="3" height="8.5" rx=".8" fill="currentColor" opacity=".7"/><rect x="11" y="2" width="3" height="12" rx=".8" fill="currentColor"/></svg></span>
-        <span class="nav-label">Summary</span>
+        <span class="nav-label">Reports</span>
       </button>
 
     </nav>
@@ -149,6 +195,8 @@
             <option value="BigW">BigW</option>
           </select>
           <input id="f-search" class="input" placeholder="Search orders…" style="width:220px" oninput="App.debounce(App.loadOrders,300)()" />
+          <button id="select-all-btn" class="btn btn-ghost" onclick="App.toggleSelectAllOrders()"
+                  title="Select every order currently shown">☑ Select all</button>
         </div>
       </div>
 
@@ -167,6 +215,62 @@
       </div>
 
       <div id="orders-list"></div>
+    </div>
+
+    <!-- ── Fetcher ──────────────────────────────────────────────── -->
+    <div id="tab-fetcher" class="tab-pane">
+      <div class="page-head">
+        <div class="page-head-left">
+          <h1 class="page-title">Fetcher</h1>
+          <p class="page-sub">Pull order emails for a date, mailbox and retailer, then pick which ones to add — nothing is imported until you say so.</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label" for="fetch-from">From date</label>
+            <input id="fetch-from" class="input input-full" type="date" />
+          </div>
+          <div class="form-group">
+            <label class="label" for="fetch-to">To date <span style="color:var(--t4);font-weight:400;font-size:11px">— defaults to today</span></label>
+            <input id="fetch-to" class="input input-full" type="date" />
+          </div>
+          <div class="form-group">
+            <label class="label" for="fetch-account">Account</label>
+            <select id="fetch-account" class="select input-full"><option value="">All accounts</option></select>
+          </div>
+          <div class="form-group">
+            <label class="label" for="fetch-merchant">Retailer</label>
+            <select id="fetch-merchant" class="select input-full"><option value="">All retailers</option></select>
+          </div>
+        </div>
+        <div class="form-actions" style="margin-top:4px">
+          <button id="fetch-run-btn" class="btn btn-primary" onclick="App.runFetcher()">🔍 Fetch orders</button>
+        </div>
+      </div>
+
+      <div id="fetcher-results"></div>
+    </div>
+
+    <!-- ── Tracking ─────────────────────────────────────────────── -->
+    <div id="tab-tracking" class="tab-pane">
+      <div class="page-head">
+        <div class="page-head-left">
+          <h1 class="page-title">Tracking</h1>
+          <p class="page-sub">Every order with its latest courier status in one timeline.</p>
+        </div>
+        <div class="page-head-right">
+          <button class="btn btn-primary" id="track-check-btn" onclick="App.checkTracking()">⟳ Check couriers</button>
+        </div>
+      </div>
+      <div class="filter-pills" id="track-pills">
+        <button class="filter-pill active" data-tstatus="all" onclick="App.setTrackingFilter('all',this)">All <span class="filter-count" id="tk-all">0</span></button>
+        <button class="filter-pill" data-tstatus="active" onclick="App.setTrackingFilter('active',this)">In transit <span class="filter-count" id="tk-active">0</span></button>
+        <button class="filter-pill" data-tstatus="delivered" onclick="App.setTrackingFilter('delivered',this)">Delivered <span class="filter-count" id="tk-delivered">0</span></button>
+        <button class="filter-pill" data-tstatus="attention" onclick="App.setTrackingFilter('attention',this)">Needs attention <span class="filter-count" id="tk-attention">0</span></button>
+      </div>
+      <div id="tracking-list"></div>
     </div>
 
     <!-- ── Inventory ────────────────────────────────────────────── -->
@@ -191,12 +295,32 @@
       <div id="sales-list2"></div>
     </div>
 
+    <!-- ── eBay Listings ─────────────────────────────────────────── -->
+    <div id="tab-listings" class="tab-pane">
+      <div class="page-head">
+        <h1 class="page-title">eBay Listings</h1>
+        <div class="page-head-right">
+          <button class="btn btn-ghost" onclick="App.bulkPublishDrafts()">⇈ Publish Drafts</button>
+          <button class="btn btn-primary" onclick="App.openListingModal()">+ New Listing</button>
+        </div>
+      </div>
+      <div class="filter-pills" id="lst-pills">
+        <button class="filter-pill active" data-lstatus="all" onclick="App.setListingFilter('all',this)">All <span class="filter-count" id="lc-all">0</span></button>
+        <button class="filter-pill" data-lstatus="draft" onclick="App.setListingFilter('draft',this)">Drafts <span class="filter-count" id="lc-draft">0</span></button>
+        <button class="filter-pill" data-lstatus="published" onclick="App.setListingFilter('published',this)">Live <span class="filter-count" id="lc-published">0</span></button>
+        <button class="filter-pill" data-lstatus="error" onclick="App.setListingFilter('error',this)">Errors <span class="filter-count" id="lc-error">0</span></button>
+        <button class="filter-pill" data-lstatus="ended" onclick="App.setListingFilter('ended',this)">Ended <span class="filter-count" id="lc-ended">0</span></button>
+      </div>
+      <div id="listings-grid" class="listings-grid"></div>
+    </div>
+
     <!-- ── Pre-orders ───────────────────────────────────────────── -->
     <div id="tab-preorders" class="tab-pane">
       <div class="page-head">
         <h1 class="page-title">Pre-orders</h1>
         <div class="page-head-right">
           <button class="btn btn-ghost" onclick="App.openPasteEmailModal()">📋 Parse Email</button>
+          <button class="btn btn-ghost" onclick="App.syncEbGames()">🎮 Sync EB Games</button>
           <button class="btn btn-ghost" onclick="App.openScanEmailsModal()">📬 Scan Emails</button>
           <button class="btn btn-primary" onclick="App.openPreorderModal()">+ Add Pre-order</button>
         </div>
@@ -206,6 +330,42 @@
     </div>
 
     <!-- ── Expenses ─────────────────────────────────────────────── -->
+    <!-- ── Presales ─────────────────────────────────────────────── -->
+    <div id="tab-presales" class="tab-pane">
+      <div class="page-head">
+        <div class="page-head-left">
+          <h1 class="page-title">Presales</h1>
+          <p class="page-sub" id="presale-sub">Orders landing soon — presell them before they arrive.</p>
+        </div>
+      </div>
+      <div class="stat-row" id="presale-stats"></div>
+      <h3 class="settings-subhead" style="margin-top:8px">Releasing soon</h3>
+      <div id="presale-candidates"></div>
+      <h3 class="settings-subhead" style="margin-top:28px">Presold</h3>
+      <div id="presale-list"></div>
+    </div>
+
+    <!-- ── Bot Income ───────────────────────────────────────────── -->
+    <div id="tab-botincome" class="tab-pane">
+      <div class="page-head">
+        <div class="page-head-left">
+          <h1 class="page-title">Bot Income</h1>
+          <p class="page-sub">Checkout service fees — tracked separately from resale profit.</p>
+        </div>
+        <div class="page-head-right">
+          <select id="bot-filter" class="select" onchange="App.loadBotIncome()">
+            <option value="">All</option>
+            <option value="unpaid">Unpaid</option>
+            <option value="paid">Paid</option>
+          </select>
+          <button class="btn btn-secondary" onclick="App.openBotPasteModal()">📋 Paste Report</button>
+          <button class="btn btn-primary" onclick="App.openBotIncomeModal()">+ Log Checkout</button>
+        </div>
+      </div>
+      <div class="stat-row" id="bot-stats"></div>
+      <div id="bot-list"></div>
+    </div>
+
     <div id="tab-expenses" class="tab-pane">
       <div class="page-head">
         <h1 class="page-title">Expenses</h1>
@@ -225,19 +385,30 @@
       </div>
       <div class="stat-row" id="expense-stats"></div>
       <div id="expense-list"></div>
+
+      <div class="page-head" style="margin-top:34px">
+        <h2 class="page-title" style="font-size:20px">Subscriptions</h2>
+        <div class="page-head-right">
+          <button class="btn btn-primary" onclick="App.openSubscriptionModal()">+ Add Subscription</button>
+        </div>
+      </div>
+      <p style="font-size:12px;color:var(--t3);margin:-8px 0 14px">
+        Recurring charges. Discord reminders fire 7 days and 3 days before each charge date.
+      </p>
+      <div id="subscription-list"></div>
     </div>
 
-    <!-- ── Summary ──────────────────────────────────────────────── -->
-    <div id="tab-summary" class="tab-pane">
+    <!-- ── Reports (monthly summary + performance analytics) ────── -->
+    <div id="tab-reports" class="tab-pane">
       <div class="page-head">
-        <h1 class="page-title">Summary</h1>
+        <h1 class="page-title">Reports</h1>
         <div class="page-head-right">
           <button class="btn btn-ghost btn-sm" onclick="App.summaryPrevMonth()">‹ Prev</button>
           <span id="summary-month-label" class="summary-month-label"></span>
           <button class="btn btn-ghost btn-sm" onclick="App.summaryNextMonth()">Next ›</button>
         </div>
       </div>
-      <div id="summary-content"></div>
+      <div id="reports-content"></div>
     </div>
 
     <!-- ── Settings ─────────────────────────────────────────────── -->
@@ -246,6 +417,21 @@
         <h1 class="page-title">Settings</h1>
       </div>
       <div class="settings-grid">
+
+        <div class="card">
+          <h3 class="card-title">Sync between machines</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
+            One ledger, two computers. Pull when you sit down, push when you finish —
+            the app pulls automatically on launch. Only one machine should have it
+            open at a time; if both have edited, you'll be warned rather than
+            silently overwritten.
+          </p>
+          <div id="sync-status" style="font-size:13px;margin-bottom:12px"></div>
+          <div class="form-actions" style="margin-top:4px">
+            <button class="btn btn-ghost" onclick="App.syncPull()">↓ Pull</button>
+            <button class="btn btn-primary" onclick="App.syncPush()">↑ Push</button>
+          </div>
+        </div>
 
         <div class="card">
           <h3 class="card-title">Appearance</h3>
@@ -307,6 +493,81 @@
         </div>
 
         <div class="card">
+          <h3 class="card-title">Foreign Currency</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
+            Orders in another currency (JB Hi-Fi NZ, overseas sellers) are converted using the
+            exchange rate <strong>on the order date</strong>. Banks and PayPal add a margin on top of the
+            mid-market rate, so set yours here — compare a statement to the invoice to find it.
+            Typically 3&ndash;4%.
+          </p>
+          <label class="label" for="cfg-fx-margin">Card / PayPal FX margin (%)</label>
+          <input id="cfg-fx-margin" class="input input-full" type="number" step="0.01" min="0" max="15"
+                 onchange="App.saveMoneyPrefs()" />
+          <p id="fx-margin-hint" style="font-size:11px;color:var(--t4);margin:8px 0 0"></p>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Setup &amp; Sample Data</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Re-run the first-run setup, or load/remove demo data for screenshots and trials.</p>
+          <button class="btn btn-secondary" onclick="App.openOnboarding()">Re-run setup wizard</button>
+          <div id="demo-data-control" style="margin-top:14px"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">AI Descriptions <span class="ai-spark">✦</span></h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Powers “Generate with AI” on eBay listings. Your Claude API key is stored locally in config.json and never leaves this machine except to call Claude.</p>
+          <label class="label" for="anth-api-key">Claude API key</label>
+          <input id="anth-api-key" class="input input-full" type="password" placeholder="sk-ant-…" autocomplete="off" />
+          <label class="label" for="anth-model" style="margin-top:12px;display:block">Model</label>
+          <input id="anth-model" class="input input-full" placeholder="claude-opus-4-8" />
+          <button class="btn btn-primary" onclick="App.saveAnthropicSettings()" style="margin-top:14px">Save AI Settings</button>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Discord Reminders</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
+            Daily sweep that pings a Discord webhook: <strong>40 business days</strong> before a
+            pre-order release (time to start preselling), and <strong>7 and 3 days</strong> before a
+            subscription charges. Each alert fires once. Set <code>MM_DISCORD_WEBHOOK_URL</code> in
+            the environment to override what&rsquo;s stored here.
+          </p>
+          <div id="discord-status" style="font-size:12px;color:var(--t3);margin-bottom:12px">Checking…</div>
+          <label class="label" for="dc-webhook">Webhook URL</label>
+          <input id="dc-webhook" class="input input-full" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="new-password" />
+          <label class="label" for="dc-webhook-exp" style="margin-top:12px;display:block">Expenses webhook (optional — defaults to the one above)</label>
+          <input id="dc-webhook-exp" class="input input-full" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="new-password" />
+          <div class="form-row" style="margin-top:12px">
+            <div class="form-group">
+              <label class="label" for="dc-hour">Daily check hour (0–23)</label>
+              <input id="dc-hour" class="input input-full" type="number" min="0" max="23" value="9" />
+            </div>
+            <div class="form-group">
+              <label class="label" for="dc-enabled">Enabled</label>
+              <select id="dc-enabled" class="select input-full">
+                <option value="1">On</option>
+                <option value="0">Off</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-primary" onclick="App.saveDiscordSettings()" style="margin-top:14px">Save</button>
+          <button class="btn btn-ghost" onclick="App.testDiscord()" style="margin-top:14px;margin-left:8px">Send test</button>
+          <button class="btn btn-ghost" onclick="App.runRemindersNow()" style="margin-top:14px;margin-left:8px">Run check now</button>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">EB Games Account</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Syncs your open EB Games pre-orders into the Pre-orders tab. ebgames.com.au sits behind Cloudflare, so this drives a dedicated Chrome window instead of a plain connection. <strong>Your password is never stored</strong> — you sign in once in that window and the session stays in its own browser profile. Sync only adds and updates pre-orders: it never marks anything arrived and never changes inventory.</p>
+          <div id="ebg-status" style="font-size:12px;color:var(--t3);margin-bottom:12px">Checking…</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px">
+            <input type="checkbox" id="ebg-background" onchange="App.saveEbGamesBackground()" />
+            Run in the background (window stays off-screen)
+          </label>
+          <p style="font-size:11px;color:var(--t3);margin:-6px 0 14px">Fully headless isn&rsquo;t possible — Cloudflare detects and blocks headless Chrome, so the window has to exist. Background mode parks it off-screen instead, so it never steals focus.</p>
+          <button class="btn btn-primary" onclick="App.connectEbGames()">Connect EB Games</button>
+          <button class="btn btn-ghost" onclick="App.syncEbGames()" style="margin-left:8px">Sync now</button>
+        </div>
+
+        <div class="card">
           <h3 class="card-title">Email Accounts</h3>
           <div id="imap-accounts-list"></div>
           <button class="btn btn-ghost btn-sm" onclick="App.addImapAccount()" style="margin-top:12px">+ Add Account</button>
@@ -340,7 +601,18 @@
           <div class="card" style="margin-bottom:16px">
             <h3 class="card-title">Email Check</h3>
             <div id="email-check-info"></div>
+            <label class="label" for="email-since" style="margin-top:14px;display:block">Scan from a specific date</label>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="email-since" class="input" type="date" style="width:180px" />
+              <button class="btn btn-primary btn-sm" onclick="App.checkEmailsSince()">⟳ Scan from date</button>
+            </div>
+            <p style="font-size:11px;color:var(--t3);margin:8px 0 0">
+              Scans that date through to today. Leave blank and use Check Now to
+              scan the default window from Settings. Already-imported orders are
+              skipped, so re-scanning is safe.
+            </p>
             <div class="form-actions" style="margin-top:16px">
+              <button class="btn btn-ghost" onclick="App.checkEmailsToday()">⟳ Today only</button>
               <button class="btn btn-ghost" onclick="App.checkEmails()">⟳ Check Now</button>
             </div>
           </div>
@@ -408,27 +680,39 @@
 
           <hr />
           <h4 class="settings-subhead">eBay Selling Plan</h4>
-          <p style="font-size:12px;color:var(--t3);margin-bottom:12px">Used for fee calculations across the app</p>
+          <p style="font-size:12px;color:var(--t3);margin-bottom:12px">Used for fee calculations across the app. Rates are the May 2026 structure and are GST-inclusive.</p>
+          <div id="ebay-tier-status" style="font-size:12px;margin-bottom:12px"></div>
           <div class="form-group" style="margin-bottom:14px">
-            <label class="label">Plan</label>
+            <label class="label">Fee tier</label>
             <select id="ebay-plan" class="select input-full">
-              <option value="free">Free Selling (≤$25k/yr — 0% transaction fee)</option>
-              <option value="pro">Pro Plan (&gt;$25k/yr — 13.4% / 2.4%)</option>
+              <option value="free">Free Selling (≤$25k trailing 12mo — no final value fee)</option>
+              <option value="pro">Pro Starter (&gt;$25k, or opt-in — $0.30 + 13.4% / 2.5%)</option>
             </select>
           </div>
           <div class="settings-toggle-row">
             <div>
               <div class="label" style="margin-bottom:2px">Below Standard Seller</div>
-              <div style="font-size:12px;color:var(--t3)">Adds a 5.5% penalty fee</div>
+              <div style="font-size:12px;color:var(--t3)">Adds 5.5% on the sale amount</div>
             </div>
             <label class="toggle"><input type="checkbox" id="ebay-below-standard" /><span class="toggle-track"></span></label>
           </div>
           <div class="settings-toggle-row">
             <div>
-              <div class="label" style="margin-bottom:2px">ABN Registered / GST Exempt</div>
-              <div style="font-size:12px;color:var(--t3)">Removes 10% GST charged on eBay fees</div>
+              <div class="label" style="margin-bottom:2px">Below Standard 4+ months</div>
+              <div style="font-size:12px;color:var(--t3)">Escalates the penalty to 6.6%</div>
             </div>
-            <label class="toggle"><input type="checkbox" id="ebay-abn-exempt" /><span class="toggle-track"></span></label>
+            <label class="toggle"><input type="checkbox" id="ebay-below-standard-severe" /><span class="toggle-track"></span></label>
+          </div>
+          <div class="form-group" style="margin-top:14px">
+            <label class="label">Promoted Listings ad rate (%)</label>
+            <input id="ebay-ad-rate" class="input input-full" type="number" min="0" max="100"
+                   step="0.1" placeholder="0" />
+            <div style="font-size:12px;color:var(--t3);margin-top:4px">
+              The rate set on your eBay campaign — GST is added on top for you, so a
+              3% rate bills as 3.3%. Charged on the whole sale when eBay attributes it
+              to the ad; applied to every eBay sale by default, so untick “Promoted
+              sale” when recording one eBay didn’t attribute.
+            </div>
           </div>
           <div class="form-actions" style="margin-top:14px">
             <button class="btn btn-primary" onclick="App.saveEbaySettings()">Save Selling Plan</button>
@@ -444,11 +728,58 @@
           </div>
         </div>
 
+        <div class="card">
+          <h3 class="card-title">Developer — SKU cache</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Manage the SKU → product-name cache and run a targeted Kmart catalog sync (reseller niches only).</p>
+          <div class="form-actions" style="margin-bottom:14px">
+            <button class="btn btn-ghost btn-sm" onclick="App.runKmartCatalogSync()">Sync Kmart catalog</button>
+            <span id="dev-sync-status" style="font-size:12px;color:var(--t3);margin-left:10px"></span>
+          </div>
+          <div class="dev-cache-add">
+            <input id="dev-cache-retailer" class="dev-input" placeholder="Retailer" value="Kmart" style="max-width:96px" />
+            <input id="dev-cache-sku" class="dev-input" placeholder="SKU" style="max-width:120px" />
+            <input id="dev-cache-name" class="dev-input" placeholder="Product name" style="flex:1;min-width:150px" />
+            <button class="btn btn-primary btn-sm" onclick="App.addCachedProduct()">Add</button>
+          </div>
+          <input id="dev-cache-search" class="dev-input" placeholder="Search cache…" oninput="App.loadProductCache()" style="width:100%;margin:12px 0 10px" />
+          <div id="dev-cache-list"></div>
+        </div>
+
       </div>
     </div>
 
     <!-- ── Utilities ───────────────────────────────────────────── -->
     <div id="tab-utilities" class="tab-pane">
+      <!-- ── Drop recap card ──────────────────────────────────────── -->
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Drop Recap</h1>
+          <p style="font-size:13px;color:var(--t3);margin-top:4px">A shareable card for a drop — spend, stick rate and what stuck</p>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom:26px">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label" for="recap-from">Drop date</label>
+            <input id="recap-from" class="input input-full" type="date" onchange="App.recapPreview()" />
+          </div>
+          <div class="form-group">
+            <label class="label" for="recap-to">To <span style="color:var(--t4);font-weight:400;font-size:11px">— leave blank for a single day</span></label>
+            <input id="recap-to" class="input input-full" type="date" onchange="App.recapPreview()" />
+          </div>
+          <div class="form-group">
+            <label class="label" for="recap-merchant">Retailer</label>
+            <select id="recap-merchant" class="select input-full" onchange="App.recapPreview()"><option value="">All retailers</option></select>
+          </div>
+        </div>
+        <div id="recap-summary" style="font-size:13px;margin:4px 0 12px"></div>
+        <div class="form-actions" style="margin-top:0">
+          <button class="btn btn-ghost" onclick="App.recapPreview()">Refresh</button>
+          <button class="btn btn-primary" onclick="App.recapDownload()">⬇ Download PNG</button>
+        </div>
+        <div id="recap-preview" style="margin-top:16px"></div>
+      </div>
+
       <div id="util-kmart-stock">
         <div class="page-head">
           <div>
@@ -527,6 +858,10 @@
                 <option value="pro">Pro Plan (13.4% / 2.4%)</option>
               </select>
             </div>
+            <div class="form-group" style="margin-bottom:16px">
+              <label class="label">Promoted Listings ad rate (%)</label>
+              <input id="fc-ad-rate" class="input input-full" type="number" step="0.1" min="0" max="100" placeholder="0" oninput="App._feeCalcInput()" />
+            </div>
             <label class="fc-check"><input type="checkbox" id="fc-intl" onchange="App._feeCalcInput()" /> International sale (+3% fee)</label>
             <label class="fc-check"><input type="checkbox" id="fc-below" onchange="App._feeCalcInput()" /> Below Standard Seller (+5.5% penalty)</label>
             <label class="fc-check"><input type="checkbox" id="fc-abn" onchange="App._feeCalcInput()" /> ABN Registered (GST exempt)</label>
@@ -565,9 +900,9 @@
       <svg width="18" height="18" viewBox="0 0 15 15" fill="none"><path d="M1.5 11.5L5 8l3 2.5L13 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.5 4H13V6.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Sales
     </button>
-    <button class="mtab" data-tab="summary" onclick="App.switchTab('summary')">
+    <button class="mtab" data-tab="reports" onclick="App.switchTab('reports')">
       <svg width="18" height="18" viewBox="0 0 15 15" fill="none"><rect x="1" y="9" width="3" height="5" rx=".8" fill="currentColor" opacity=".4"/><rect x="6" y="5.5" width="3" height="8.5" rx=".8" fill="currentColor" opacity=".7"/><rect x="11" y="2" width="3" height="12" rx=".8" fill="currentColor"/></svg>
-      Summary
+      Reports
     </button>
     <button class="mtab" data-tab="settings" onclick="App.switchTab('settings')">
       <svg width="18" height="18" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="2.2" stroke="currentColor" stroke-width="1.4"/><path d="M7.5 1v1.5M7.5 12.5V14M1 7.5h1.5M12.5 7.5H14M3 3l1 1M11 11l1 1M3 12l1-1M11 4l1-1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -612,6 +947,66 @@
       <button class="modal-close" onclick="App.closeModal()">&times;</button>
     </div>
     <div class="modal-body" id="modal-body"></div>
+  </div>
+</div>
+
+<!-- ── Onboarding Wizard ─────────────────────────────────────────── -->
+<div id="onboarding-overlay" class="overlay hidden">
+  <div class="wiz">
+    <div class="wiz-head">
+      <div class="wiz-progress">
+        <span class="wiz-dot active" data-step="1"></span>
+        <span class="wiz-dot" data-step="2"></span>
+      </div>
+      <button class="wiz-skip" onclick="App.onboardingSkip()">Skip</button>
+    </div>
+
+    <div class="wiz-step active" data-step="1">
+      <h2 class="wiz-title">Welcome to Margin Mate</h2>
+      <p class="wiz-sub">Set up your business basics — you can change these later in Settings.</p>
+      <label class="wiz-label" for="wiz-currency">Currency</label>
+      <select id="wiz-currency" class="input input-full">
+        <option value="AUD">AUD — Australian Dollar</option>
+        <option value="USD">USD — US Dollar</option>
+        <option value="GBP">GBP — British Pound</option>
+        <option value="EUR">EUR — Euro</option>
+        <option value="CAD">CAD — Canadian Dollar</option>
+        <option value="NZD">NZD — New Zealand Dollar</option>
+        <option value="JPY">JPY — Japanese Yen</option>
+        <option value="SGD">SGD — Singapore Dollar</option>
+      </select>
+      <label class="wiz-label" for="wiz-locale">Number &amp; date format</label>
+      <select id="wiz-locale" class="input input-full" onchange="App._wizTaxLabel()">
+        <option value="en-AU">English (Australia)</option>
+        <option value="en-US">English (United States)</option>
+        <option value="en-GB">English (United Kingdom)</option>
+        <option value="en-CA">English (Canada)</option>
+        <option value="en-NZ">English (New Zealand)</option>
+        <option value="de-DE">Deutsch (Germany)</option>
+        <option value="fr-FR">Français (France)</option>
+        <option value="ja-JP">日本語 (Japan)</option>
+      </select>
+      <label class="wiz-label" for="wiz-tax"><span id="wiz-tax-label">Tax</span> rate (%)</label>
+      <input id="wiz-tax" class="input input-full" type="number" min="0" max="100" step="0.01" placeholder="e.g. 10" />
+      <p class="wiz-hint">Leave blank if you're not registered. Kept for your reference only.</p>
+    </div>
+
+    <div class="wiz-step" data-step="2">
+      <h2 class="wiz-title">Connect your accounts</h2>
+      <p class="wiz-sub">Optional — Margin Mate can auto-detect order emails and sync eBay sales. Do it now or anytime in Settings.</p>
+      <div class="wiz-connect">
+        <button class="btn btn-secondary" onclick="App.onboardingConnect('email')">Connect email</button>
+        <button class="btn btn-secondary" onclick="App.onboardingConnect('ebay')">Connect eBay</button>
+      </div>
+      <p class="wiz-hint">No rush — you can connect anytime from Settings.</p>
+    </div>
+
+    <div class="wiz-foot">
+      <button class="btn btn-ghost hidden" id="wiz-back" onclick="App.onboardingBack()">Back</button>
+      <span class="wiz-foot-spacer"></span>
+      <button class="btn btn-primary" id="wiz-next" onclick="App.onboardingNext()">Next</button>
+      <button class="btn btn-primary hidden" id="wiz-finish" onclick="App.onboardingFinish()">Finish</button>
+    </div>
   </div>
 </div>
 

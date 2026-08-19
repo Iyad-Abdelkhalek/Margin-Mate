@@ -1,23 +1,30 @@
-# fly.toml app configuration file generated for margin-mate on 2026-07-15T00:33:37Z
+# ⚠ REFERENCE ONLY — Fly.io removed its free tier in 2024. A new account gets
+# $5 of trial credit, then the smallest always-on machine is ~$1.94/month.
+# The live deployment is Koyeb (free instance) — see DEPLOY.md.
 #
-# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
-#
-
-app = 'margin-mate'
-primary_region = 'syd'
+# Margin Mate cloud API — Fly.io, Sydney region.
+# Deploy:  fly launch --no-deploy   (first time, to create the app)
+#          fly secrets set ...       (see DEPLOY.md)
+#          fly deploy
+app = "margin-mate-api"
+primary_region = "syd"
 
 [build]
+  dockerfile = "Dockerfile"
 
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = 'stop'
+  auto_stop_machines = "stop"
   auto_start_machines = true
   min_machines_running = 0
-  processes = ['app']
+
+[[http_service.checks]]
+  method = "GET"
+  path = "/health"
+  interval = "30s"
+  timeout = "5s"
 
 [[vm]]
-  memory = '1gb'
-  cpu_kind = 'shared'
-  cpus = 1
-  memory_mb = 256
+  size = "shared-cpu-1x"
+  memory = "512mb"

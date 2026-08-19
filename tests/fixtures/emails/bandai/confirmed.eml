@@ -1,0 +1,965 @@
+Delivered-To: sample@example.com
+Received: by 2002:a05:7023:b09:b0:13b:6faf:2586 with SMTP id qd9csp259918dlb;
+        Wed, 15 Jul 2026 18:10:07 -0700 (PDT)
+X-Forwarded-Encrypted: REDACTED
+X-Received: by 2002:a05:6214:509b:b0:8f1:1081:a950 with SMTP id 6a1803df08f44-903ffd6304fmr222051326d6.22.1784164207419;
+        Wed, 15 Jul 2026 18:10:07 -0700 (PDT)
+ARC-Seal: i=1; a=rsa-sha256; t=1784164207; cv=none;
+        d=google.com; s=arc-20260327;
+        b=REDACTED
+ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc-20260327;
+        h=to:subject:message-id:mime-version:from:date:dkim-signature
+         :dkim-signature;
+        bh=U8zFvfyRWwv0utELuSZB6O/kVt/Rf9JQcVUrCv9msW8=;
+        fh=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=;
+        b=REDACTED;
+        dara=google.com
+ARC-Authentication-Results: i=1; mx.google.com;
+       dkim=pass header.i=@eforward.registrar-servers.com header.s=default header.b=BYyp8Gyg;
+       dkim=pass header.i=@p-bandai.com header.s=s1 header.b="gt/H+MQT";
+       spf=pass (google.com: domain of srs0=3utm=fk=em6485.p-bandai.com=bounces+00000000-fede-Sample=example.com@eforward.registrar-servers.com designates 198.54.122.5 as permitted sender) smtp.mailfrom="SRS0=3UTM=FK=em6485.p-bandai.com=bounces+00000000-fede-Sample=example.com@eforward.registrar-servers.com";
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=p-bandai.com
+Return-Path: <SRS0=3UTM=FK=em6485.p-bandai.com=bounces+00000000-fede-Sample=example.com@eforward.registrar-servers.com>
+Received: from eforward1a-3.registrar-servers.com (eforward1a-3.registrar-servers.com. [198.54.122.5])
+        by mx.google.com with ESMTPS id 6a1803df08f44-8ffd50e7ffesi248182616d6.129.2026.07.15.18.10.07
+        for <sample@example.com>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Wed, 15 Jul 2026 18:10:07 -0700 (PDT)
+Received-SPF: pass (google.com: domain of srs0=3utm=fk=em6485.p-bandai.com=bounces+00000000-fede-Sample=example.com@eforward.registrar-servers.com designates 198.54.122.5 as permitted sender) client-ip=198.54.122.5;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@eforward.registrar-servers.com header.s=default header.b=BYyp8Gyg;
+       dkim=pass header.i=@p-bandai.com header.s=s1 header.b="gt/H+MQT";
+       spf=pass (google.com: domain of srs0=3utm=fk=em6485.p-bandai.com=bounces+00000000-fede-Sample=example.com@eforward.registrar-servers.com designates 198.54.122.5 as permitted sender) smtp.mailfrom="SRS0=3UTM=FK=em6485.p-bandai.com=bounces+00000000-fede-Sample=example.com@eforward.registrar-servers.com";
+       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=p-bandai.com
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed;
+	d=eforward.registrar-servers.com; s=default; t=1784164206;
+	bh=U8zFvfyRWwv0utELuSZB6O/kVt/Rf9JQcVUrCv9msW8=;
+	h=Content-Type:Date:From:Mime-Version:Message-ID:Subject:To:From:
+	 Sender:Reply-To:Subject:Date:Message-ID:To:Cc:MIME-Version:
+	 Content-Type:Content-Transfer-Encoding:Content-Language;
+	b=REDACTED
+Received: from asp-relay.et.namecheap.tech (unknown [10.27.8.107])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	 key-exchange X25519MLKEM768)
+	(No client certificate requested)
+	by eforward.registrar-servers.com (Postfix) with ESMTPS id 4h0w263mJCzC8Fyf
+	for <sample@example.com>; Thu, 16 Jul 2026 01:10:06 +0000 (UTC)
+Authentication-Results: asp-relay.et.namecheap.tech;
+	dkim=pass header.d=p-bandai.com header.s=s1 header.b="gt/H+MQT";
+	spf=pass (asp-relay.et.namecheap.tech: domain of "bounces+00000000-fede-Sample=example.com@em6485.p-bandai.com" designates 149.72.178.57 as permitted sender) smtp.mailfrom="bounces+00000000-fede-Sample=example.com@em6485.p-bandai.com";
+	dmarc=pass (policy=none) header.from=p-bandai.com
+X-Original-To: <sample@example.com>
+Received: from o2.ptr3594.p-bandai.com (o2.ptr3594.p-bandai.com [149.72.178.57])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	 key-exchange x25519 server-signature RSA-PSS (2048 bits) server-digest SHA256)
+	(No client certificate requested)
+	by asp-relay.et.namecheap.tech (Postfix) with ESMTPS id 4h0w204mM6z5vNJ
+	for <sample@example.com>; Thu, 16 Jul 2026 01:10:00 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=p-bandai.com;
+	h=content-type:date:from:mime-version:subject:to:cc:content-type:date:
+	from:subject:to;
+	s=s1; t=1784164200;
+	bh=U8zFvfyRWwv0utELuSZB6O/kVt/Rf9JQcVUrCv9msW8=;
+	b=REDACTED
+Received: by recvd-5c7468b6d5-rb25r with SMTP id recvd-5c7468b6d5-rb25r-1-6A582F68-9
+	2026-07-16 01:10:00.069027047 +0000 UTC m=+527290.205839020
+Received: from NDk5NDQyMjg (unknown)
+	by geopod-ismtpd-4 (SG) with HTTP
+	id zFcBU86hTSeLA1JBmRPfhA
+	Thu, 16 Jul 2026 01:09:59.953 +0000 (UTC)
+Content-Type: multipart/alternative; boundary=b98d6029e3b3d0d7a8a5ddff4706e329c649247afd5fd51392565b98a384
+Date: Thu, 16 Jul 2026 01:10:00 +0000 (UTC)
+From: PREMIUM BANDAI AU <info-au@p-bandai.com>
+Mime-Version: 1.0
+Message-ID: <zFcBU86hTSeLA1JBmRPfhA@geopod-ismtpd-4>
+Subject: [PREMIUM BANDAI] Order Confirmation
+X-SG-EID: 
+ =?us-ascii?Q?u001=2E=2FK=2FT3KK4glVGOGCaa=2FSXa0QxfNe5wo3jzSAQweYLkHF3fyXSt=2FkEOsIxb?=
+ =?us-ascii?Q?epK=2Fbsf8DS0w=2Fv07RkcqTiQhJsfnI1kGOvO4Asm?=
+ =?us-ascii?Q?g6Zo3uMkUFPER1Dw8u7MEoWly=2FP1jJSo7w5bBYV?=
+ =?us-ascii?Q?fM=2FbEABRF6uxBtAklMRtkM1A98AMv3JQLePsc9L?=
+ =?us-ascii?Q?Bg+lLRLT7eyawVfDfRIPcQm1p5Le7VbJrWFMoHX?=
+ =?us-ascii?Q?j7ehA1RaFV8p4VvmtY9wtrSAV=2FhePSGmtbdBzxn?= =?us-ascii?Q?kFXA?=
+X-SG-ID: 
+ =?us-ascii?Q?u001=2ESdBcvi+Evd=2FbQef8eZF3BpTL9BgbK5wfSJMJGMsmprC5vkLB+=2F5l=2Fw=2Fec?=
+ =?us-ascii?Q?r=2FMeVmsVrUjdtSkMpV37YcCmu1ha64CMQ75UJf+?=
+ =?us-ascii?Q?6wAh8KE24Vc=3D?=
+To: sample@example.com
+X-Entity-ID: u001.c/DWy5wL1nPhJ2b2IZgtoA==
+X-Jellyfish-No-Auto-Response: 1
+
+--b98d6029e3b3d0d7a8a5ddff4706e329c649247afd5fd51392565b98a384
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/plain; charset=utf-8
+Mime-Version: 1.0
+
+<Please Note: This is an automatically generated email from PREMIUM BANDAI.
+Any replies to this address will not be read.>
+
+Thank you very much for using PREMIUM BANDAI.
+Please confirm your order below.
+
+
+
+=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=
+=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=
+=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=
+=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=
+=94=80=E2=94=80
+
+[Order NO.]             1000877980
+
+[Order Date]            16 Jul. 2026
+[Member Number]         20000000000
+
+
+
+[Payment Method]        Apple Pay
+
+=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=
+=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=
+=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=
+=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=94=80=E2=
+=94=80=E2=94=80
+
+[Order Details]
+
+ONE PIECE CARD GAME Premium Card Collection -29th Anniversary Edition-
+
+
+  AU$ 13.82 =C3=97 1 =EF=BC=9D AU$ 13.82
+
+
+
+
+
+
+
+
+[Order Amount]
+
+
+        Item Total  : AU$ 13.82
+
+
+
+        Shipping    : AU$ 28.00
+
+
+
+        Tax             : AU$ 4.18
+
+        Order Total : AU$ 46.00
+
+
+Please check your order details on "My Page".
+https://p-bandai.com/au/mypage
+* You will need to log in.
+
+
+
+<About Delivery>
+We will ship in sequence according to the delivery date stated.
+=E3=83=BBThe delivery date is mentioned on the product page of the PREMIUM =
+BANDAI site.
+=E3=83=BBIf the delivery date has not been determined at the time you place=
+d your order,=20
+ we will notify you via email and update the product page when that informa=
+tion is available.
+
+=E3=83=BBWe will inform you of your package tracking number via email upon =
+shipment.
+Please note that the shipping completion mail and actual product arrival ti=
+me may vary.
+
+* Order will be cancelled if we are unable to deliver your ordered product.
+
+In addition, please understand that we may reject future orders as well.=20
+
+
+
+Thank you for using PREMIUM BANDAI.
+
+Best regards,
+
+
+=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=
+=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=
+=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=
+=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=
+=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95
+
+PREMIUM BANDAI
+URL : https://p-bandai.com/au
+
+=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=
+=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=
+=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=
+=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=
+=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95=E2=80=95
+
+--b98d6029e3b3d0d7a8a5ddff4706e329c649247afd5fd51392565b98a384
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/html; charset=utf-8
+Mime-Version: 1.0
+
+<!DOCTYPE html>
+<html lang=3D"en">
+<head>
+    <meta content=3D"text/html; charset=3Dutf-8" http-equiv=3D"Content-Type=
+"/>
+    <title title=3D"[PREMIUM BANDAI] Order Confirmation"></title>
+    <meta content=3D"width=3Ddevice-width,initial-scale=3D1.0" name=3D"view=
+port"/>
+    <meta content=3D"telephone=3Dno" name=3D"format-detection"/>
+
+    <style>
+        @media only screen and (min-width: 480px) {
+            .spBlock {
+                display: table-cell !important;
+                width: auto !important;
+            }
+
+            .pcRight {
+                text-align: right !important;
+            }
+
+            .pcLeft {
+                text-align: left !important;
+            }
+
+            .button {
+                width: 415px !important;
+                max-width: 415px !important;
+            }
+
+            .fs--pc12 {
+                font-size: 12px !important;
+            }
+
+            .fs--pc14 {
+                font-size: 16px !important;
+            }
+
+            .fs--pc16 {
+                font-size: 16px !important;
+            }
+
+            .fs--pc18 {
+                font-size: 18px !important;
+            }
+
+            .fs--pc20 {
+                font-size: 20px !important;
+            }
+
+            .fs--pc22 {
+                font-size: 22px !important;
+            }
+
+            .fs--pc24 {
+                font-size: 24px !important;
+            }
+
+            .fs--pc28 {
+                font-size: 28px !important;
+            }
+
+            .fs--pc32 {
+                font-size: 32px !important;
+            }
+
+            .fs--pc36 {
+                font-size: 36px !important;
+            }
+
+            .fs--pd24 {
+                padding: 0 24px !important;
+            }
+
+            .height--pc4 {
+                height: 4px !important;
+            }
+
+            .height--pc8 {
+                height: 8px !important;
+            }
+
+            .height--pc12 {
+                height: 12px !important;
+            }
+
+            .height--pc16 {
+                height: 16px !important;
+            }
+
+            .height--pc24 {
+                height: 24px !important;
+            }
+
+            .height--pc32 {
+                height: 32px !important;
+            }
+
+            .height--pc48 {
+                height: 48px !important;
+            }
+
+            .height--pc56 {
+                height: 56px !important;
+            }
+
+            .wid--pc14 {
+                width: 14% !important;
+            }
+
+            .wid--pc27 {
+                width: 27% !important;
+            }
+
+            .wid--pc62 {
+                width: 62.5% !important;
+            }
+
+            .wid--pc81 {
+                width: 81% !important;
+            }
+
+            .mar-top--pc0 {
+                margin-top: 0 !important;
+            }
+
+            .mar--pc0 {
+                margin: 0 !important;
+            }
+        }
+
+        @media only screen and (max-width: 479.9px) {
+            .spWid100 {
+                width: 100% !important;
+            }
+
+            .pcLeft a {
+                margin: 0 auto;
+            }
+        }
+    </style>
+</head>
+<body style=3D"margin: 0; size-adjust: 100%; line-height: 1.5; color: #3333=
+33">
+<!-- header -->
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0"
+       style=3D"width: 100%; background-color: #303840; max-width: 1120px">
+    <tr>
+        <td style=3D"border-spacing: 0px; border: 0px; padding: 0">
+            <table align=3D"center" cellpadding=3D"0" cellspacing=3D"0"
+                   style=3D"border-spacing: 0px; border: 0px; width: 100%; =
+padding: 0">
+                <tr>
+                    <td class=3D"height--pc12" style=3D"border-spacing: 0px=
+; border: 0px; padding: 0; height: 8px"></td>
+                </tr>
+                <tr>
+                    <td style=3D"border-spacing: 0px; border: 0px; padding:=
+ 0; text-align: center">
+                        <table align=3D"center" border=3D"0" cellpadding=3D=
+"0" cellspacing=3D"0">
+                            <tr>
+                                <td>
+                                    <a style=3D"display: block" target=3D"_=
+blank" href=3D"https://p-bandai.com/au">
+                                        <img alt=3D"PREMIUM BANDAI"
+                                             src=3D"https://p-bandai.com/ic=
+on/logo_premium_bandai.png"
+                                             style=3D"display: block; width=
+: 128px"
+                                             width=3D"128"/>
+                                    </a>
+                                </td>
+                            </tr>
+                        </table>
+                    </td>
+                </tr>
+                <tr>
+                    <td style=3D"border-spacing: 0px; border: 0px; padding:=
+ 0; text-align: center; font-size: 10px; color: #ffffff; line-height: 1.5">
+                        presented by Bandai Namco Group.
+                    </td>
+                </tr>
+                <tr>
+                    <td class=3D"height--pc8" style=3D"border-spacing: 0px;=
+ border: 0px; padding: 0; height: 4px"></td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+
+<!-- body -->
+
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0"
+       style=3D"width: 100%; max-width: 1120px; word-break: break-word">
+  <tr>
+    <td style=3D"border-spacing: 0px; border: 0px; padding: 0">
+      <table align=3D"center" cellpadding=3D"0" cellspacing=3D"0"
+             style=3D"border-spacing: 0px; border: 0px; width: 100%; paddin=
+g: 0">
+        <tr>
+          <td style=3D"padding: 0px; border-collapse: collapse">
+            <table cellpadding=3D"0" cellspacing=3D"0"
+                   style=3D"border-spacing: 0px; border: 0px; padding: 0; w=
+idth: 100%; table-layout: fixed">
+              <tr>
+                <td style=3D"width: 4%; padding: 0"></td>
+                <td style=3D"width: 92%; padding: 0">
+                  <table cellpadding=3D"0" cellspacing=3D"0" style=3D"borde=
+r-spacing: 0px; border: 0px; width: 100%">
+                    <tr>
+                      <td class=3D"height--pc32" style=3D"border-spacing: 0=
+px; border: 0px; padding: 0; height: 28px"></td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; font-size: 14px; text-align: center;">
+                        Thank you very much for using PREMIUM BANDAI.
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; height: 8px"></td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0">
+                        <h1 class=3D"fs--pc36" style=3D"margin: 0; font-siz=
+e: 26px; text-align: center; font-weight: bold;">
+                          Your order is confirmed.</h1>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; height: 8px"></td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; font-size: 14px; text-align: center;">
+                        Please confirm your order below.
+                      </td>
+                    </tr>
+
+                    <tr>
+                      <td class=3D"height--pc32" style=3D"border-spacing: 0=
+px; border: 0px; padding: 0; height: 28px"></td>
+                    </tr>
+
+
+                    <!-- Order Details -->
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; background-color: #f4f4f4">
+                        <table cellpadding=3D"0" cellspacing=3D"0"
+                               style=3D"border-spacing: 0px; border: 0px; t=
+able-layout: fixed; width: 100%">
+                          <tr>
+                            <td class=3D"height--pc24"
+                                style=3D"border-spacing: 0px; border: 0px; =
+padding: 0; height: 20px"></td>
+                          </tr>
+                        </table>
+                        <table align=3D"top" cellpadding=3D"0" cellspacing=
+=3D"0"
+                               style=3D"border-spacing: 0px; border: 0px; t=
+able-layout: fixed; width: 100%">
+                          <tr>
+                            <td style=3D"width: 4%; padding: 0; border-spac=
+ing: 0px; border: 0px"></td>
+                            <td align=3D"top" class=3D"wid--pc62"
+                                style=3D"width: 54.5%; padding: 0; border-s=
+pacing: 0px; border: 0px; vertical-align: top">
+                              <table>
+
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px; font-weight: bold">
+                                    Order NO.
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 4px"></td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px">
+                                    1000877980
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 16px"></td>
+                                </tr>
+                               =20
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px; font-weight: bold">
+                                    Order Date
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 4px"></td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px">
+                                    16 Jul. 2026
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 16px"></td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px; font-weight: bold">
+                                    Member Number
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 4px"></td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px">
+                                    20000000000
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 16px"></td>
+                                </tr>
+                               =20
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px; font-weight: bold">
+                                    Payment Method
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 4px"></td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px">
+                                    Apple Pay
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 16px"></td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px; font-weight: bold">
+                                    Order Details
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 4px"></td>
+                                </tr>
+                               =20
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px">
+                                    ONE PIECE CARD GAME Premium Card Collec=
+tion -29th Anniversary Edition-
+                                  </td>
+                                </tr>
+                               =20
+                                  <tr>
+                                    <td style=3D"border-spacing: 0px; borde=
+r: 0px; padding: 0; height: 4px"></td>
+                                  </tr>
+                                 =20
+                                  <tr>
+                                    <td style=3D"border-spacing: 0px; borde=
+r: 0px; padding: 0; font-size: 14px">
+                                      AU$ 13.82 =C3=97 1 =EF=BC=9D AU$ 13.8=
+2
+                                    </td>
+                                  </tr>
+                                 =20
+                                 =20
+                               =20
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 16px"></td>
+                                </tr>
+                               =20
+                               =20
+
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px; font-weight: bold">
+                                    Order Amount
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 4px"></td>
+                                </tr>
+
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px"></td>
+                                </tr>
+
+
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px">
+                                    <table>
+                                      <tbody>
+                                     =20
+                                     =20
+                                      <!-- Tax displayed (Other than HK,US)=
+ -->
+                                      <tr>
+                                        <td valign=3D"center"
+                                            style=3D"border-spacing: 0px; b=
+ackground-color: #dadada; padding:8px; font-size: 14px; width: 16em">
+                                          Item Total
+                                        </td>
+                                        <td valign=3D"center"
+                                            style=3D"border-spacing: 0px; b=
+ackground-color: #f8f8f8; padding:8px; font-size: 14px; width: 24em">
+                                          AU$ 13.82
+                                        </td>
+                                      </tr>
+                                     =20
+                                     =20
+                                     =20
+                                      <tr>
+                                        <td valign=3D"center"
+                                            style=3D"border-spacing: 0px; b=
+ackground-color: #dadada; padding:8px; font-size: 14px; width: 16em">
+                                          Shipping
+                                        </td>
+                                        <td valign=3D"center"
+                                            style=3D"border-spacing: 0px; b=
+ackground-color: #f8f8f8; padding:8px; font-size: 14px; width: 24em">
+                                          AU$ 28.00
+                                        </td>
+                                      </tr>
+                                     =20
+                                     =20
+                                      <tr>
+                                        <td valign=3D"center"
+                                            style=3D"border-spacing: 0px; b=
+ackground-color: #dadada; padding:8px; font-size: 14px; width: 16em">
+                                          Tax
+                                        </td>
+                                        <td valign=3D"center"
+                                            style=3D"border-spacing: 0px; b=
+ackground-color: #f8f8f8; padding:8px; font-size: 14px; width: 24em">
+                                          AU$ 4.18
+                                        </td>
+                                      </tr>
+                                     =20
+                                      <tr>
+                                        <td valign=3D"center"
+                                            style=3D"border-spacing: 0px; b=
+ackground-color: #dadada; padding:8px; font-size: 14px; width: 16em; font-w=
+eight: bold">
+                                          Order Total
+                                        </td>
+                                        <td valign=3D"center"
+                                            style=3D"border-spacing: 0px; b=
+ackground-color: #f8f8f8; padding:8px; font-size: 14px; width: 24em; font-w=
+eight: bold">
+                                          AU$ 46.00
+                                        </td>
+                                      </tr>
+                                     =20
+                                      </tbody>
+                                    </table>
+                                  </td>
+                                </tr>
+
+
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 16px"></td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px; font-weight: bold">
+                                    Please check your order details on
+                                    <a target=3D"_blank" href=3D"https://p-=
+bandai.com/au/mypage"
+                                      style=3D"color: #3860be; text-decorat=
+ion: underline">MyPage</a>.
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; font-size: 14px;">
+                                    * You will need to log in.
+                                  </td>
+                                </tr>
+                               =20
+                                <tr>
+                                  <td style=3D"border-spacing: 0px; border:=
+ 0px; padding: 0; height: 4px"></td>
+                                </tr>
+                              </table>
+                            </td>
+                            <td style=3D"width: 4%; padding: 0; border-spac=
+ing: 0px; border: 0px"></td>
+                          </tr>
+                        </table>
+                        <table cellpadding=3D"0" cellspacing=3D"0"
+                              style=3D"border-spacing: 0px; border: 0px; ta=
+ble-layout: fixed; width: 100%">
+                          <tr>
+                            <td class=3D"height--pc24" style=3D"border-spac=
+ing: 0px; border: 0px; padding: 0; height: 20px"></td>
+                          </tr>
+                        </table>
+                      </td>
+                    </tr>
+
+                    <tr>
+                      <td class=3D"height--pc32" style=3D"border-spacing: 0=
+px; border: 0px; padding: 0; height: 28px"></td>
+                    </tr>
+
+                   =20
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0">
+                        <h3 style=3D"margin: 0; font-size: 12px; font-weigh=
+t: bold">About Delivery</h3>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; height: 4px"></td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0">
+                        <table>
+                          <tr>
+                            <td valign=3D"top" style=3D"font-size: 12px;" c=
+olspan=3D"2">
+                              We will ship in sequence according to the del=
+ivery date stated.
+                            </td>
+                          </tr>
+                          <tr>
+                            <td valign=3D"top" style=3D"font-size: 12px; wi=
+dth: 1em;">=E3=83=BB</td>
+                            <td valign=3D"top" style=3D"font-size: 12px;">
+                              The delivery date is mentioned on the product=
+ page of the PREMIUM BANDAI site.
+                            </td>
+                          </tr>
+                          <tr>
+                            <td valign=3D"top" style=3D"font-size: 12px; wi=
+dth: 1em;">=E3=83=BB</td>
+                            <td valign=3D"top" style=3D"font-size: 12px;">
+                              If the delivery date has not been determined =
+at the time you placed your order,<br>
+                              we will notify you via email and update the p=
+roduct page when that information is available.
+                            </td>
+                          </tr>
+                         =20
+
+                          <tr>
+                            <td valign=3D"top" style=3D"font-size: 12px; wi=
+dth: 1em;">=E3=83=BB</td>
+                            <td valign=3D"top" style=3D"font-size: 12px;">
+                              We will inform you of your package tracking n=
+umber via email upon shipment.
+                            </td>
+                          </tr>
+                          <tr>
+                            <td valign=3D"top" style=3D"font-size: 12px; wi=
+dth: 1em;">=E3=83=BB</td>
+                            <td valign=3D"top" style=3D"font-size: 12px;">
+                              Please note that the shipping completion mail=
+ and actual product arrival time may vary.
+                            </td>
+                          </tr>
+                          <tr>
+                            <td valign=3D"top" style=3D"font-size: 12px;" c=
+olspan=3D"2">
+                              * Order will be cancelled if we are unable to=
+ deliver your ordered product.
+                            </td>
+                          </tr>
+
+                         =20
+                        </table>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class=3D"height--pc32" style=3D"border-spacing: 0=
+px; border: 0px; padding: 0; height: 28px"></td>
+                    </tr>
+                   =20
+                    <!-- Order Details -->
+
+                   =20
+
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; font-size: 14px">
+                        Thank you for using PREMIUM BANDAI.
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; height: 8px"></td>
+                    </tr>
+                    <tr>
+                      <td style=3D"border-spacing: 0px; border: 0px; paddin=
+g: 0; font-size: 14px">
+                        Best regards,
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class=3D"height--pc32" style=3D"border-spacing: 0=
+px; border: 0px; padding: 0; height: 28px"></td>
+                    </tr>
+
+                  </table>
+                </td>
+                <td style=3D"width: 4%; padding: 0"></td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<!-- footer -->
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0"
+       style=3D"width: 100%; background-color: #303840; max-width: 1120px">
+    <tr>
+        <td style=3D"width: 4%; padding: 0">&nbsp;</td>
+        <td style=3D"width: 92%; border-spacing: 0px; border: 0px; padding:=
+ 0">
+            <table align=3D"center" style=3D"border-spacing: 0px; border: 0=
+px; width: 100%">
+                <tr>
+                    <td height=3D"2"
+                        style=3D"background-color: #5e5e5e; width: 100%; he=
+ight: 2px; padding: 0; margin: 20px 0"
+                        width=3D"584"></td>
+                </tr>
+                <tr>
+                    <td class=3D"height--pc24" style=3D"border-spacing: 0px=
+; border: 0px; padding: 0; height: 20px"></td>
+                </tr>
+            </table>
+
+            <table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" class=
+=3D"container"
+                   style=3D"width: 100%; max-width: 673px; margin: 0 auto; =
+table-layout: fixed; color: #f5f5f5"
+                   width=3D"100%">
+                <tr>
+                 =20
+                    <td style=3D"border-spacing: 0px; border: 0px; padding:=
+ 0; font-size: 12px">This is an automatically generated email. Any replies =
+to this address will not be read.
+                    </td>
+                 =20
+                 =20
+                 =20
+                </tr>
+                <tr>
+                    <td class=3D"height--pc32" style=3D"border-spacing: 0px=
+; border: 0px; padding: 0; height: 28px"></td>
+                </tr>
+            </table>
+
+            <table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" class=
+=3D"container"
+                   style=3D"width: 100%; max-width: 673px; margin: 0 auto; =
+table-layout: fixed; color: #ffffff"
+                   width=3D"100%">
+                <tr>
+                    <td class=3D"spBlock spWid100" style=3D"text-align: cen=
+ter; display: block; width: 171px">
+                        <table class=3D"spWid100">
+                            <tr>
+                                <td style=3D"border-spacing: 0px; border: 0=
+px; padding: 0">
+                                    <p class=3D"pcLeft" style=3D"margin: 0;=
+ text-align: center">
+                                        <a style=3D"width: 169px; display: =
+block" target=3D"_blank" href=3D"https://p-bandai.com/au">
+                                            <img alt=3D"PREMIUM BANDAI" cla=
+ss=3D"mar--pc0"
+                                                 src=3D"https://p-bandai.co=
+m/icon/logo_premium_bandai.png"
+                                                 style=3D"display: block; m=
+argin: 0 auto; width: 169px"
+                                                 width=3D"169"/>
+                                        </a>
+                                    </p>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style=3D"border-spacing: 0px; border: 0=
+px; padding: 0; height: 8px"></td>
+                            </tr>
+                            <tr>
+                                <td style=3D"margin: 0; font-size: 12px; bo=
+rder-spacing: 0px; border: 0px; padding: 0">
+                                    presented by Bandai Namco Group.
+                                </td>
+                            </tr>
+                        </table>
+                    </td>
+                    <td class=3D"spBlock mar-top--pc0"
+                        style=3D"text-align: center; display: block; width:=
+ 100%; margin-top: 16px">
+                        <p class=3D"pcRight" style=3D"text-align: center; f=
+ont-size: 12px; margin: 0">(C) BANDAI SPIRITS
+                            2018</p>
+                    </td>
+                </tr>
+            </table>
+
+            <table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" class=
+=3D"container"
+                   style=3D"width: 100%; max-width: 1120px; margin: 0 auto;=
+ table-layout: fixed; color: #ffffff"
+                   width=3D"100%">
+                <tr>
+                    <td class=3D"height--pc48" style=3D"border-spacing: 0px=
+; border: 0px; padding: 0; height: 40px"></td>
+                </tr>
+            </table>
+        </td>
+        <td style=3D"width: 4%; padding: 0">&nbsp;</td>
+    </tr>
+</table>
+<img src=3D"http://url8290.p-bandai.com/wf/open?upn=3DREDACTED" alt=3D"" width=3D"1" height=3D"1" =
+border=3D"0" style=3D"height:1px !important;width:1px !important;border-wid=
+th:0 !important;margin-top:0 !important;margin-bottom:0 !important;margin-r=
+ight:0 !important;margin-left:0 !important;padding-top:0 !important;padding=
+-bottom:0 !important;padding-right:0 !important;padding-left:0 !important;"=
+/></body>
+</html>
+--b98d6029e3b3d0d7a8a5ddff4706e329c649247afd5fd51392565b98a384--

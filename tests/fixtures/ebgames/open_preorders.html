@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<!-- The order-history page after clicking the "Open Preorders" radio filter.
+     Captured from the real site 2026-07-21 (names fabricated, structure real).
+
+     This is EB Games' own list of what is still outstanding, and is the
+     authoritative source: live testing found 7 open preorders here where the
+     default "All" listing exposed only 2 as "Pending Release".
+
+     Note .total holds the RELEASE DATE in this view (dd/mm/yyyy), not a money
+     value, and there is no quantity and no invoice link. -->
+<html><head><title>EB World - Order History - EB Games Australia</title></head>
+<body>
+  <div class="order-history">
+    <span class="radio-2019">
+      <label><input type="radio" name="type" value="all"/>All</label>
+      <label><input type="radio" name="type" value="openpreorders" checked/>Open Preorders</label>
+    </span>
+
+    <!-- single unit: deposit is smaller than the unit price -->
+    <div class="order">
+      <div>
+        <div class="shipment">
+          <div class="shipment-details">
+            <div class="total">31/07/2026</div>
+            <div class="location"><a href="/stores/store/233-example">EB Games - Example Store</a></div>
+          </div>
+          <div class="order-product-list">
+            <div class="product">
+              <div class="description">Example TCG - Illustration Box [IB-08]</div>
+              <div class="status"></div>
+            </div>
+          </div>
+          <div class="shipment-details">
+            <div class="preorder-deposit">Deposit: $10.00</div>
+            <div class="preorder-rrp">RRP: $50.00</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- multi-unit: deposit EXCEEDS the unit price, so quantity cannot be 1 -->
+    <div class="order">
+      <div>
+        <div class="shipment">
+          <div class="shipment-details">
+            <div class="total">28/08/2026</div>
+            <div class="location"><a href="/stores/store/233-example">EB Games - Example Store</a></div>
+          </div>
+          <div class="order-product-list">
+            <div class="product">
+              <div class="description">Example TCG - [OP-17] Booster</div>
+              <div class="status"></div>
+            </div>
+          </div>
+          <div class="shipment-details">
+            <div class="preorder-deposit">Deposit: $72.00</div>
+            <div class="preorder-rrp">RRP: $9.95</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body></html>

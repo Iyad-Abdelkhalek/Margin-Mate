@@ -1,7 +1,41 @@
 {
   "preferences": {
     "currency": "AUD",
-    "locale": "en-AU"
+    "locale": "en-AU",
+    "tax_rate": null,
+    "onboarding_complete": false
+  },
+  "anthropic": {
+    "api_key": "",
+    "model": "claude-opus-4-8"
+  },
+  "kmart": {
+    "email": "",
+    "password": "",
+    "auto_check": false,
+    "check_interval_hours": 6,
+    "catalog_sync": {
+      "enabled": false,
+      "interval_hours": 24,
+      "keywords": [
+        "pokemon",
+        "trading-card",
+        "tcg",
+        "mega-evolution",
+        "booster",
+        "elite-trainer",
+        "one-piece",
+        "yu-gi-oh",
+        "yugioh",
+        "lorcana"
+      ],
+      "max_items": 8000
+    }
+  },
+  "tracking": {
+    "auto_check": true,
+    "check_interval_hours": 6,
+    "verify": ""
   },
   "ebay": {
     "environment": "sandbox",
@@ -28,7 +62,10 @@
   },
   "merchants": {
     "Amazon": {
-      "sender_patterns": ["amazon.com", "amazon.com.au"],
+      "sender_patterns": [
+        "amazon.com",
+        "amazon.com.au"
+      ],
       "enabled": true
     },
     "Target": {
@@ -42,20 +79,79 @@
       "enabled": true
     },
     "Kmart": {
-      "sender_patterns": ["kmart.com.au"],
+      "sender_patterns": [
+        "kmart.com.au"
+      ],
       "enabled": true
     },
     "Shopify": {
-      "sender_patterns": ["myshopify.com", "shopify.com"],
+      "sender_patterns": [
+        "myshopify.com",
+        "shopify.com",
+        "shopifyemail.com"
+      ],
       "enabled": true
     },
     "BigW": {
-      "sender_patterns": ["bigw.com.au"],
+      "sender_patterns": [
+        "bigw.com.au"
+      ],
       "enabled": true
     },
     "JBHiFi": {
-      "sender_patterns": ["order.jbhifi.com.au", "jbhifi.com.au"],
+      "sender_patterns": [
+        "order.jbhifi.com.au",
+        "jbhifi.com.au"
+      ],
       "enabled": true
+    },
+    "JBHiFiNZ": {
+      "enabled": true,
+      "sender_patterns": [
+        "order.jbhifi.co.nz",
+        "jbhifi.co.nz"
+      ]
+    },
+    "Bandai": {
+      "enabled": true,
+      "sender_patterns": [
+        "p-bandai.com",
+        "premiumbandai.com.au",
+        "bandai.com.au"
+      ]
+    },
+    "Toymate": {
+      "enabled": true,
+      "sender_patterns": [
+        "toymate.com.au"
+      ]
+    },
+    "Nike": {
+      "enabled": true,
+      "sender_patterns": [
+        "nike.com",
+        "notifications.nike.com"
+      ]
+    },
+    "Mattel Creations": {
+      "enabled": true,
+      "sender_patterns": [
+        "mattel.com",
+        "send.mattel.com",
+        "creations.mattel.com"
+      ]
     }
+  },
+  "discord": {
+    "webhook_url": "",
+    "expenses_webhook_url": "",
+    "enabled": true,
+    "hour": 9
+  },
+  "recap": {
+    "handle": "",
+    "tagline": "Drop Recap",
+    "footer": "Margin Mate",
+    "background": ""
   }
 }

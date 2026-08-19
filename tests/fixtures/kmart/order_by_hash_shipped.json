@@ -1,0 +1,40 @@
+{
+  "data": {
+    "getOrderByHash": {
+      "displayOrderId": "620121009",
+      "orderStatus": "fully shipped",
+      "orderDate": "2026-04-27T02:25:42.846Z",
+      "orderType": "STD",
+      "authorityToLeave": true,
+      "deliveryInstruction": "",
+      "shippedItems": [
+        {
+          "trackingNumber": "GPS00000001",
+          "carrier": "Shippit",
+          "trackingLink": "https://www.gopeople.com.au/tracking/?code=GPS00000001",
+          "trackingIndex": "one",
+          "items": [
+            {
+              "itemNumber": "43756032",
+              "itemName": "Pokemon Trading Card Game: Mega Evolution - Chaos ",
+              "itemShortDescription": null,
+              "itemQuantity": "10",
+              "itemPrice": "7.65"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "extensions": {
+    "tracing": {
+      "version": 1,
+      "startTime": "2026-07-12T14:38:15.804Z",
+      "endTime": "2026-07-12T14:38:15.851Z",
+      "duration": 46506485,
+      "execution": {
+        "resolvers": []
+      }
+    }
+  }
+}

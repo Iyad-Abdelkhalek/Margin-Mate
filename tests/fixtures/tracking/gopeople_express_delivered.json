@@ -1,0 +1,68 @@
+{
+  "message": "success",
+  "errorCode": 0,
+  "result": {
+    "order": {
+      "code": "GX00000000000000001",
+      "tracking": "GPS00000001",
+      "internalRef": "30000000000000000003",
+      "status": "5",
+      "statusText": "<span class=\"delivered\">Delivered</span>",
+      "sender": {
+        "name": "Kmart",
+        "avatar": ""
+      },
+      "deliveryDate": "Monday, 25 May",
+      "deliveryDateHint": "Your package was delivered on",
+      "deliveryAddress": "Testville, VIC 3000",
+      "atl": true,
+      "atlText": "Driver will find a safe place to leave if no one is at the location to accept the delivery.",
+      "redirectUrl": "",
+      "redirectName": ""
+    },
+    "comments": [
+      {
+        "timestampDateCreated": 1779673131,
+        "formattedDateCreated": "11:38 AM 25/05",
+        "date": "25/05",
+        "time": "11:38 AM",
+        "title": "Delivered",
+        "content": "Your package has been delivered. Click <a href=\"https://www.gopeople.com.au/tracking/?code=TESTG1\">here</a> for POD. If you have any feedback or questions regarding the delivery, please contact the support.",
+        "className": "complete current"
+      },
+      {
+        "timestampDateCreated": 1779670764,
+        "formattedDateCreated": "10:59 AM 25/05",
+        "date": "25/05",
+        "time": "10:59 AM",
+        "title": "Out for delivery",
+        "content": "Your package is on the way to your address. Click <a href=\"https://www.gopeople.com.au/tracking/?code=TESTG1\">here</a> for live updates.",
+        "className": "delivering"
+      },
+      {
+        "timestampDateCreated": 1779664278,
+        "formattedDateCreated": "09:11 AM 25/05",
+        "date": "25/05",
+        "time": "09:11 AM",
+        "title": "In Depot",
+        "content": "Your package has arrived in our depot. It will be dispatched during the next scheduled delivery.",
+        "className": "pickingup"
+      },
+      {
+        "timestampDateCreated": 1779412371,
+        "formattedDateCreated": "11:12 AM 22/05",
+        "date": "22/05",
+        "time": "11:12 AM",
+        "title": "Preparation",
+        "content": "We have received the shipping information and are currently waiting for Kmart to prepare the package for us to ship.",
+        "className": "booked"
+      }
+    ],
+    "dropOffLocation": {
+      "suburb": "Testville",
+      "lat": "0.0",
+      "lng": "0.0"
+    },
+    "relatedOrders": []
+  }
+}

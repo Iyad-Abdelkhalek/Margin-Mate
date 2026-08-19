@@ -1,0 +1,3125 @@
+Delivered-To: buyer@example.com
+Received: by 2002:a05:7022:3b8e:b0:13b:6faf:2586 with SMTP id tp14csp3585505dlb;
+        Thu, 23 Jul 2026 09:23:31 -0700 (PDT)
+X-Received: by 2002:a05:622a:353:b0:517:c65c:4987 with SMTP id d75a77b69052e-5283edcea2cmr32691811cf.22.1784823811231;
+        Thu, 23 Jul 2026 09:23:31 -0700 (PDT)
+ARC-Seal: i=1; a=rsa-sha256; t=1784823811; cv=none;
+        d=google.com; s=arc-20260327;
+        b=REDACTED
+ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc-20260327;
+        h=to:list-unsubscribe-post:list-unsubscribe:feedback-id:reply-to
+         :subject:message-id:mime-version:from:date:dkim-signature
+         :dkim-signature;
+        bh=Zaet0UrdD8cduH2au+WF9cdonIKbyoP5XDSgHxmy9TY=;
+        fh=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=;
+        b=REDACTED;
+        dara=google.com
+ARC-Authentication-Results: i=1; mx.google.com;
+       dkim=pass header.i=@mattel.com header.s=kl2 header.b=kOpd7qCZ;
+       dkim=pass header.i=@sendgrid.info header.s=smtpapi header.b=gHCdnUGk;
+       spf=pass (google.com: domain of bounces+00000000-676c-buyer=example.com@send.mattel.com designates 167.89.39.157 as permitted sender) smtp.mailfrom="bounces+00000000-676c-buyer=example.com@send.mattel.com";
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=mattel.com
+Return-Path: <bounces+00000000-676c-buyer=example.com@send.mattel.com>
+Received: from o1608.send.mattel.com (o1608.send.mattel.com. [167.89.39.157])
+        by mx.google.com with ESMTPS id d75a77b69052e-52840fe49fdsi22090741cf.54.2026.07.23.09.23.30
+        for <buyer@example.com>
+        (version=TLS1_3 cipher=TLS_AES_128_GCM_SHA256 bits=128/128);
+        Thu, 23 Jul 2026 09:23:31 -0700 (PDT)
+Received-SPF: pass (google.com: domain of bounces+00000000-676c-buyer=example.com@send.mattel.com designates 167.89.39.157 as permitted sender) client-ip=167.89.39.157;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@mattel.com header.s=kl2 header.b=kOpd7qCZ;
+       dkim=pass header.i=@sendgrid.info header.s=smtpapi header.b=gHCdnUGk;
+       spf=pass (google.com: domain of bounces+00000000-676c-buyer=example.com@send.mattel.com designates 167.89.39.157 as permitted sender) smtp.mailfrom="bounces+00000000-676c-buyer=example.com@send.mattel.com";
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=mattel.com
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=mattel.com;
+	h=content-type:date:from:mime-version:subject:reply-to:feedback-id:
+	list-unsubscribe:list-unsubscribe-post:to:cc:content-type:date:feedback-id:from:
+	subject:to;
+	s=kl2; t=1784823810;
+	bh=Zaet0UrdD8cduH2au+WF9cdonIKbyoP5XDSgHxmy9TY=;
+	b=REDACTED
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=sendgrid.info;
+	h=content-type:date:from:mime-version:subject:reply-to:feedback-id:
+	list-unsubscribe:list-unsubscribe-post:to:cc:content-type:date:feedback-id:from:
+	subject:to;
+	s=smtpapi; t=1784823810;
+	bh=Zaet0UrdD8cduH2au+WF9cdonIKbyoP5XDSgHxmy9TY=;
+	b=REDACTED
+Received: by recvd-6c8bd99975-2nmrv with SMTP id recvd-6c8bd99975-2nmrv-1-6A624002-27
+	2026-07-23 16:23:30.449259353 +0000 UTC m=+73953.266599850
+Received: from MjM4MDk3ODQ (unknown)
+	by geopod-ismtpd-43 (SG) with HTTP
+	id hInGRV_oRaq3GWA-IemGTQ
+	Thu, 23 Jul 2026 16:23:30.433 +0000 (UTC)
+Content-Type: multipart/alternative; boundary=fd892bc4b0a531aac220b6933a0f31971d0dd27ed6cc19979dd87f307a70
+Date: Thu, 23 Jul 2026 16:23:30 +0000 (UTC)
+From: Mattel Creations <orders@mattel.com>
+Mime-Version: 1.0
+Message-ID: <hInGRV_oRaq3GWA-IemGTQ@geopod-ismtpd-43>
+Subject: Your Mattel Creations Order #CHP9790022 is confirmed
+Reply-To: creations@mattel.com
+Feedback-ID: RJdSHN:RbzuTn:25978432332:kl
+List-Unsubscribe:
+ <https://manage.kmail-lists.com/subscriptions/unsubscribe?a=EXAMPLE&c=EXAMPLE&k=00000000000000000000000000000000&se=sample%40example.com&m=EXAMPLE&r=EXAMPLE&e=EXAMPLE>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+X-Kmail-Account: RbzuTn
+X-Kmail-Flow: Wqtiif
+X-Kmail-Message: RJdSHN
+X-Kmail-Ops: 01G5T8MW3CCDP2YPWABXTFE0DM
+X-Report-Abuse: Please report any spam or abuse to: abuse@klaviyo.com
+X-SG-EID: 
+ =?us-ascii?Q?u001=2ERTdxLPEt2zQ7TtzmSjt1ooxCojOJGLOwskAkPQuecdifs=2F7FOZb3O07Yf?=
+ =?us-ascii?Q?tv6KBMfE+0MFivFB17zoX5LtQvURp+QFnes2v=2Fu?=
+ =?us-ascii?Q?GGpe8puIUoTuybZfAG=2FTs2+qEWtGSvcE2+10CqL?=
+ =?us-ascii?Q?f=2FKdWrby8K4VydpLzqQo9FH2dNpv80=2FDNyCvRdj?=
+ =?us-ascii?Q?0mtRv7SfTJm1XahbVd9Gf5LV5mQBS=2FeWyT3qlPX?=
+ =?us-ascii?Q?BZxnBhS4mx9cWKUmd6wVD+4VEWgi9u26fb7dBDO?= =?us-ascii?Q?X1Xz?=
+X-SG-ID: 
+ =?us-ascii?Q?u001=2ESdBcvi+Evd=2FbQef8eZF3BiU3Zi1S53GtqGa3TWBmqe75yn5aYrkvkfG+Z?=
+ =?us-ascii?Q?GKrHRvqFG8wHvo1FTnAaXnKch7VQfkC5WuvMIn4?=
+ =?us-ascii?Q?4sq4f2dwDUPnE6vt6tc64V2uumgYTSuz+mrYM6W?=
+ =?us-ascii?Q?EtME=2F6s=2FLhpYGsJ3WOWWtnOl3mZq1Jtn8JgChkE?=
+ =?us-ascii?Q?vhf+pWrdNJPux28LbkuH1AykqikmBbT4mJYKLR2?=
+ =?us-ascii?Q?UKoVYT+6K1wWraFRy6FujQPGjkeGU9UkASxIdPH?=
+ =?us-ascii?Q?0t54ZVmKD2zmAEDdraq1PeXATyyq1zKRvrkByGz?=
+ =?us-ascii?Q?UO4FNGGKFSdkM+A9k5CbW7wMtG2UEu64PZVloL+?=
+ =?us-ascii?Q?a+Hr1Gse9USNln16VxupjsVw9SluORVNH4UVKUf?=
+ =?us-ascii?Q?hI28mUDQUwoYUDU?=
+To: Sample Buyer <buyer@example.com>
+X-Entity-ID: u001.Sth55m2//ILsEhhA2r61iA==
+
+--fd892bc4b0a531aac220b6933a0f31971d0dd27ed6cc19979dd87f307a70
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/plain; charset=utf-8
+Mime-Version: 1.0
+
+[Mattel Creations](https://creations.mattel.com?utm_term=3Dheader-icon-mclo=
+go)
+
+Order Confirmed
+
+Order Confirmed
+
+Hey Sample, your order=E2=80=99s been confirmed! Scroll down for all the deta=
+ils and start getting your display space ready. We=E2=80=99ll let you know =
+when it ships.=C2=A0
+
+July 24, 2026
+Order #CHP9790022
+
+Order Total
+
+AUD 130.00
+
+[See Order Details](https://creations.mattel.com/56811323597/orders/REDACTEDTOKEN/authenticate?key=3DREDACTED)
+
+Your Order
+
+2 Item(s)
+
+[Hot Wheels KPop Demon Hunters Porsche 911 GT3 R (992)](https://creations.m=
+attel.com/products/hot-wheels-kpop-demon-hunters-porsche-911-gt3-r-992-jtg6=
+2)
+Hot Wheels KPop Demon Hunters Porsche 911 GT3 R (992)
+
+Item #JTG62
+
+Quantity: 2
+Price:=C2=A0 AUD 49.00
+Subtotal: AUD 98.00
+
+Order Summary
+
+=C2=A0
+Subtotal
+
+=C2=A0
+=C2=A0  AUD 98.00
+
+Shipping: Standard Courier
+
+AUD 32.00
+
+Tax
+
+AUD 0.00
+
+Total
+=C2=A0
+
+AUD 130.00
+
+=C2=A0
+
+Shipping Address
+
+Sample Buyer
+1 Example Street=C2=A0
+Sampletown, Victoria=C2=A03000
+Australia
+
+Shipping Method
+
+Standard Courier
+
+Billing Address
+
+Sample Buyer=C2=A0 =C2=A0
+1 Example Street=C2=A0 
+Sampletown, Victoria=C2=A03000
+Australia
+
+Payment Method
+
+[Mastercard]
+Mastercard ending with =E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2 =E2=80=A2=E2=80=
+=A2=E2=80=A2=E2=80=A2 =E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2 0000
+
+You May Also Like
+
+[Image of Hot Wheels RLC Exclusive Membership Car 1965 Shelby Cobra 427 S/C=
+](https://prod-collectorshub.myshopify.com/products/rlc-1965-shelby-cobra-4=
+27-sc-jjy67)
+
+Hot Wheels RLC Exclusive Membership Car 1965 Shelby Cobra 427 S/C
+
+[Image of Hot Wheels RLC Exclusive 1986 Nissan 720 King Cab](https://prod-c=
+ollectorshub.myshopify.com/products/hot-wheels-rlc-exclusive-1986-c-nissan-=
+720-king-cab-jjy64)
+
+Hot Wheels RLC Exclusive 1986 Nissan 720 King Cab
+
+[Image of Hot Wheels RLC Exclusive =E2=80=9998 Subaru Impreza WRX STi](http=
+s://prod-collectorshub.myshopify.com/products/rlc-exclusive-98-subaru-impre=
+za-wrx-sti-jjy62)
+
+Hot Wheels RLC Exclusive =E2=80=9998 Subaru Impreza WRX STi
+
+[Image of Hot Wheels RLC Exclusive =E2=80=9971 Datsun 510](https://prod-col=
+lectorshub.myshopify.com/products/red-line-club-exclusive-71-datsun-510-jjy=
+57)
+
+Hot Wheels RLC Exclusive =E2=80=9971 Datsun 510
+
+[See More](https://creations.mattel.com/collections/all?utm_term=3Dmc-na-pr=
+oductgrid-cta-seemore)
+
+[My Account](https://creations.mattel.com/account/?utm_term=3Dbc-footer-cta=
+-myaccount)
+
+[Membership](https://creations.mattel.com/pages/barbie-signature-membership=
+?utm_term=3Dbc-footer-cta-membership)
+
+[My Account](https://creations.mattel.com/account/?utm_term=3Dbc-footer-cta=
+-myaccount)
+
+[Membership](https://creations.mattel.com/pages/mattel-creations-membership=
+s?utm_term=3Dbc-footer-cta-membership)
+
+[Community](https://community.creations.mattel.com/barbie/?utm_term=3Dbc-fo=
+oter-cta-community)
+
+[Launch
+Calendar](https://creations.mattel.com/pages/launch-calendar?utm_term=3Dmc-=
+footer-cta-launchcalendar)
+
+[Community](https://community.creations.mattel.com/forums/?utm_term=3Dbc-fo=
+oter-cta-community)
+
+[Launch Calendar](https://creations.mattel.com/pages/launch-calendar?utm_te=
+rm=3Dmc-footer-cta-launchcalendar)
+
+[Let's Create What's Next](https://creations.mattel.com/?utm_term=3Dmc-foot=
+er-img-letscreatewhatsnext)
+
+[Let's Create What's Next](https://creations.mattel.com/?utm_term=3Dmc-foot=
+er-img-letscreatewhatsnext)
+
+[Privacy Policy](https://creations.mattel.com/pages/return-policy?utm_term=
+=3Dmc-footer-link-privacypolicy)
+
+[Terms & Conditions](https://corporate.mattel.com/terms-conditions?utm_term=
+=3Dmc-footer-link-termsconditions)
+
+[Customer Service](https://creations.mattel.com/pages/contact-us?utm_term=
+=3Dmc-footer-link-contactus)
+
+[Privacy](https://creations.mattel.com/pages/return-policy?utm_term=3Dmc-fo=
+oter-link-privacypolicy)
+
+[Policy](https://creations.mattel.com/pages/return-policy?utm_term=3Dmc-foo=
+ter-link-privacypolicy)
+
+[Terms &](https://corporate.mattel.com/terms-conditions?utm_term=3Dmc-foote=
+r-link-termsconditions)
+
+[Conditions](https://corporate.mattel.com/terms-conditions?utm_term=3Dmc-fo=
+oter-link-termsconditions)
+
+[Customer](https://creations.mattel.com/pages/contact-us?utm_term=3Dmc-foot=
+er-link-contactus)
+
+[Service](https://creations.mattel.com/pages/contact-us?utm_term=3Dmc-foote=
+r-link-contactus)
+
+[Update Preferences](https://creations.mattel.com/a/email/email-preferences=
+?locale=3Den-us&org=3Dmattel-creations&Key=3Dc2FtcGxlQGV4YW1wbGUuY29t&h=
+ash=3D0000000000000000000000000000000000000000000000000000000000000000) or =
+[Unsubscribe](https://creations.mattel.com/a/email/unsubscribe?locale=3Den-=
+us&org=3Dmattel-creations&Key=3Dc2FtcGxlQGV4YW1wbGUuY29t&hash=3D0000000=
+000000000000000000000000000000000000000000000000000000000) here.
+You will continue to receive transactional and account-related emails.
+
+=C2=A0
+
+Please do not respond to this email.
+For consistent delivery, add [orders@mattel.com](mailto:orders@mattel.com) =
+to your address book.
+
+=C2=A0
+
+=C2=A92026 Mattel
+Mattel, Inc. 333 Continental Blvd.,
+El Segundo, CA 90245, USA
+
+[Mattel Creations Logo](https://creations.mattel.com/)
+--fd892bc4b0a531aac220b6933a0f31971d0dd27ed6cc19979dd87f307a70
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/html; charset=utf-8
+Mime-Version: 1.0
+
+<!DOCTYPE html><html xmlns=3D"http://www.w3.org/1999/xhtml" xmlns:o=3D"urn:=
+schemas-microsoft-com:office:office" xmlns:v=3D"urn:schemas-microsoft-com:v=
+ml"><head>
+<title>
+</title>
+<!--[if !mso]><!-->
+<meta content=3D"IE=3Dedge" http-equiv=3D"X-UA-Compatible">
+<!--<![endif]-->
+<meta content=3D"text/html; charset=3Dutf-8" http-equiv=3D"Content-Type">
+<meta content=3D"width=3Ddevice-width, initial-scale=3D1" name=3D"viewport"=
+>
+<!--[if mso]>
+        <noscript>
+        <xml>
+        <o:OfficeDocumentSettings>
+          <o:AllowPNG/>
+          <o:PixelsPerInch>96</o:PixelsPerInch>
+        </o:OfficeDocumentSettings>
+        </xml>
+        </noscript>
+        <![endif]-->
+<!--[if lte mso 11]>
+        <style type=3D"text/css" data-inliner=3D"ignore">
+          .mj-outlook-group-fix { width:100% !important; }
+        </style>
+        <![endif]-->
+<!--[if !mso]><!--><!--<![endif]-->
+<style>a:not([name]) {color:#000;text-decoration:none}
+a:link {color:#000;text-decoration:none}
+a:visited {color:#000;text-decoration:none}
+a:active {color:#000;text-decoration:none}
+a:hover {color:#000;text-decoration:none}</style><style>@import url(https:/=
+/static-forms.klaviyo.com/fonts/api/v1/RbzuTn/custom_fonts.css);
+#outlook a {
+    padding: 0
+    }
+body {
+    margin: 0;
+    padding: 0;
+    -webkit-text-size-adjust: 100%;
+    -ms-text-size-adjust: 100%
+    }
+table, td {
+    border-collapse: collapse;
+    mso-table-lspace: 0;
+    mso-table-rspace: 0
+    }
+img {
+    border: 0;
+    line-height: 100%;
+    outline: none;
+    text-decoration: none;
+    -ms-interpolation-mode: bicubic
+    }
+p {
+    display: block;
+    margin: 13px 0
+    }
+@media only screen and (min-width: 480px) {
+    .mj-column-per-100 {
+        width: 100% !important;
+        max-width: 100%
+        }
+    }
+.moz-text-html .mj-column-per-100 {
+    width: 100% !important;
+    max-width: 100%
+    }
+@media only screen and (max-width: 480px) {
+    div.kl-row.colstack div.kl-column {
+        display: block !important;
+        width: 100% !important
+        }
+    }
+@media only screen and (max-width: 480px) {
+    .component-wrapper .mob-no-spc {
+        padding-left: 0 !important;
+        padding-right: 0 !important
+        }
+    }
+@media only screen and (max-width: 480px) {
+    td.kl-img-base-auto-width {
+        width: 100% !important
+        }
+    }
+@media only screen and (max-width: 480px) {
+    .kl-table-subblock.use-legacy-mobile-padding {
+        padding-left: 9px !important;
+        padding-right: 9px !important
+        }
+    }
+.kl-button a {
+    display: block !important
+    }
+@media only screen and (max-width: 480px) {
+    .kl-split-subblock.top .spacer, .kl-split-subblock.bottom .spacer {
+        padding: 0 !important
+        }
+    .kl-split-subblock.top .spacer {
+        padding-bottom: 9px !important
+        }
+    .kl-split-subblock.top {
+        display: table-header-group !important;
+        width: 100% !important
+        }
+    .kl-split-subblock.bottom {
+        display: table-footer-group !important;
+        width: 100% !important
+        }
+    }
+@media only screen and (max-width: 480px) {
+    .kl-product-cell-stack {
+        display: block !important;
+        width: 100% !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important
+        }
+    }
+img {
+    border: 0;
+    height: auto;
+    line-height: 100%;
+    outline: none;
+    text-decoration: none;
+    max-width: 100%
+    }
+.root-container {
+    background-repeat: repeat !important;
+    background-size: auto !important;
+    background-position: left top !important
+    }
+.root-container-spacing {
+    padding-top: 0 !important;
+    padding-bottom: 20px !important;
+    font-size: 0 !important
+    }
+.content-padding {
+    padding-left: 0 !important;
+    padding-right: 0 !important
+    }
+.content-padding.kl-first {
+    padding-top: 0 !important
+    }
+.content-padding.kl-last {
+    padding-bottom: 0 !important
+    }
+@media only screen and (max-width: 480px) {
+    td.mobile-only {
+        display: table-cell !important
+        }
+    div.mobile-only {
+        display: block !important
+        }
+    table.mobile-only {
+        display: table !important
+        }
+    .desktop-only {
+        display: none !important
+        }
+    }
+@media only screen and (max-width: 480px) {
+    .table-mobile-only {
+        display: table-cell !important;
+        max-height: none !important
+        }
+    .table-mobile-only.block {
+        display: block !important
+        }
+    .table-mobile-only.inline-block {
+        display: inline-block !important
+        }
+    .table-desktop-only {
+        max-height: 0 !important;
+        display: none !important;
+        mso-hide: all !important;
+        overflow: hidden !important
+        }
+    }
+p {
+    margin-left: 0;
+    margin-right: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-bottom: 1em
+    }
+@media only screen and (max-width: 480px) {
+    body.mce-content-body, /* NOTE: needed for internal tinymce styles */.k=
+l-text > div, .kl-table-subblock > div, .kl-split-subblock > div {
+        font-size: 15px !important;
+        line-height: 1.3 !important
+        }
+    }
+h1 {
+    color: #000;
+    font-family: "Arial Black", "Arial Bold", Gadget, sans-serif;
+    font-size: 26px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 1.3;
+    letter-spacing: 0;
+    margin: 0;
+    margin-bottom: 0;
+    text-align: left
+    }
+@media only screen and (max-width: 480px) {
+    h1 {
+        font-size: 20px !important;
+        line-height: 1.3 !important
+        }
+    }
+h2 {
+    color: #000;
+    font-family: "Arial Black", "Arial Bold", Gadget, sans-serif;
+    font-size: 22px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 1.1;
+    letter-spacing: 0;
+    margin: 0;
+    margin-bottom: 5px;
+    text-align: left
+    }
+@media only screen and (max-width: 480px) {
+    h2 {
+        font-size: 15px !important;
+        line-height: 1.1 !important
+        }
+    }
+h3 {
+    color: #000;
+    font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 1.1;
+    letter-spacing: 0;
+    margin: 0;
+    margin-bottom: 0;
+    text-align: left
+    }
+@media only screen and (max-width: 480px) {
+    h3 {
+        font-size: 12px !important;
+        line-height: 1.1 !important
+        }
+    }
+h4 {
+    color: #000;
+    font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+    font-size: 18px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 1.1;
+    letter-spacing: 0;
+    margin: 0;
+    margin-bottom: 0;
+    text-align: left
+    }
+@media only screen and (max-width: 480px) {
+    h4 {
+        font-size: 18px !important;
+        line-height: 1.1 !important
+        }
+    }
+@media only screen and (max-width: 480px) {
+    .root-container {
+        width: 100% !important
+        }
+    .root-container-spacing {
+        padding: 0 !important
+        }
+    .content-padding {
+        padding-left: 0 !important;
+        padding-right: 0 !important
+        }
+    .content-padding.kl-first {
+        padding-top: 0 !important
+        }
+    .content-padding.kl-last {
+        padding-bottom: 0 !important
+        }
+    .kl-column > .component-wrapper {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+        width: unset !important
+        }
+    .kl-text {
+        padding-right: 18px !important;
+        padding-left: 18px !important
+        }
+    }</style></head>
+<body style=3D"word-spacing:normal;background-color:#f7f7f7;">
+<div style=3D"display:none;font-size:1px;color:#ffffff;line-height:1px;max-=
+height:0px;max-width:0px;opacity:0;overflow:hidden;">
+      Thanks for shopping with us! =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=
+=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =
+=E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=
+=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=
+=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=
+=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=
+=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =
+=E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=
+=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=
+=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=
+=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=
+=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =
+=E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=
+=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=
+=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=
+=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=
+=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =
+=E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=
+=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=
+=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=
+=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=
+=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =
+=E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=
+=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=
+=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=
+=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=
+=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =
+=E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=
+=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=
+=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=
+=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=
+=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =
+=E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=CD=8F =E2=80=87=
+=CD=8F =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=
+=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =
+=C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=
+=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =
+=C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=
+=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =
+=C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=
+=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =
+=C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=
+=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =
+=C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=
+=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =
+=C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=
+=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =C2=AD =
+=C2=AD =C2=AD =C2=AD =C2=AD
+    </div>
+<!-- TRACKING_PIXEL_TOP -->
+<div class=3D"root-container" id=3D"bodyTable" style=3D"background-color:#f=
+7f7f7;">
+<div class=3D"root-container-spacing">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" cl=
+ass=3D"kl-section" role=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" class=3D"kl-section-outlook" style=3D"width:640px;" width=
+=3D"640" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-height-ru=
+le:exactly;"><![endif]-->
+<div style=3D"margin:0px auto;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><table align=3D"center" border=3D"0" cellpadding=3D"0"=
+ cellspacing=3D"0" class=3D"" style=3D"width:640px;" width=3D"640" bgcolor=
+=3D"#FFFFFF" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-heigh=
+t-rule:exactly;"><![endif]-->
+<div style=3D"background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;b=
+order-radius:0px 0px 0px 0px;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"background:#FFFFFF;background-color:#FFFFFF;wi=
+dth:100%;border-radius:0px 0px 0px 0px;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:20px 0;padding-bottom:0px;=
+padding-left:0px;padding-right:0px;padding-top:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><![endif]-->
+<div class=3D"content-padding kl-first">
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row" style=3D"display:table;table-layout:fixed;width:100%;=
+">
+<!--[if true]><td style=3D"vertical-align:top;width:640px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:top;wid=
+th:100%;">
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:0px;padding-right:0p=
+x;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-image" style=3D"font-size:0px;word-break:b=
+reak-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:collapse;border-spacing:0px;">
+<tbody>
+<tr>
+<td class=3D"kl-img-base-auto-width" style=3D"border:0;padding:0px 0px 0px =
+0px;background-color:#FFFFFF;width:640px;" valign=3D"top">
+<a class=3D"kl-img-link" style=3D"color:#000; text-decoration:none; display=
+:block" href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+<img alt=3D"Mattel Creations" src=3D"https://d3k81ch9hvuctc.cloudfront.net/=
+company/RbzuTn/images/06404777-233c-4234-a9aa-5d1cf18bbc6d.png" style=3D"di=
+splay:block;outline:none;text-decoration:none;height:auto;font-size:13px;wi=
+dth:100%;" title=3D"Mattel Creations" width=3D"640">
+</a>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+</div>
+<!--[if mso | IE]></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" cl=
+ass=3D"kl-section" role=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" class=3D"kl-section-outlook" style=3D"width:640px;" width=
+=3D"640" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-height-ru=
+le:exactly;"><![endif]-->
+<div style=3D"margin:0px auto;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><table align=3D"center" border=3D"0" cellpadding=3D"0"=
+ cellspacing=3D"0" class=3D"" style=3D"width:640px;" width=3D"640" bgcolor=
+=3D"#FFFFFF" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-heigh=
+t-rule:exactly;"><![endif]-->
+<div style=3D"background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;b=
+order-radius:0px 0px 0px 0px;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"background:#FFFFFF;background-color:#FFFFFF;wi=
+dth:100%;border-radius:0px 0px 0px 0px;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:20px 0;padding-bottom:0px;=
+padding-left:0px;padding-right:0px;padding-top:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><![endif]-->
+<div class=3D"content-padding">
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row" style=3D"display:table;table-layout:fixed;width:100%;=
+">
+<!--[if true]><td style=3D"vertical-align:middle;width:640px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:middle;=
+width:100%;">
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper desk=
+top-only" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-ali=
+gn:top;width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:10px;padding-right:1=
+8px;padding-bottom:5px;padding-left:18px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;word-bre=
+ak:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; font-s=
+ize:40px; text-align:center"><span style=3D"font-family: 'Arial Black', 'Ar=
+ial Bold', sans-serif; font-weight: 400; font-style: normal;">Order Confirm=
+ed</span></p></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if !mso]><!--><div class=3D"mj-column-per-100 mj-outlook-group-fix com=
+ponent-wrapper mobile-only" style=3D"display:none; font-size:0; text-align:=
+left; direction:ltr; vertical-align:top; width:100%"><table border=3D"0" ce=
+llpadding=3D"0" cellspacing=3D"0" role=3D"presentation" style=3D"width:100%=
+;" width=3D"100%"><tbody><tr><td class=3D"" style=3D"vertical-align:top;pad=
+ding-top:10px;padding-right:18px;padding-bottom:5px;padding-left:18px;"><ta=
+ble border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentation" =
+style=3D"" width=3D"100%"><tbody><tr><td align=3D"left" class=3D"kl-text" s=
+tyle=3D"font-size:0px;padding:0px;padding-top:0px;padding-right:0px;padding=
+-bottom:0px;padding-left:0px;word-break:break-word;"><div style=3D"font-fam=
+ily:Arial, 'Helvetica Neue', Helvetica, sans-serif;font-size:20px;font-styl=
+e:normal;font-weight:400;letter-spacing:0px;line-height:1.3;text-align:left=
+;color:#000000;"><p style=3D"padding-bottom:0; font-size:40px; text-align:c=
+enter"><span style=3D"font-family: 'Arial Black', 'Arial Bold', sans-serif;=
+ font-weight: 400; font-style: normal; font-size: 33px;">Order Confirmed</s=
+pan></p></div></td></tr></tbody></table></td></tr></tbody></table></div><!-=
+-<![endif]-->
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"background-color:#FFFFFF;vertical-align:t=
+op;padding-top:15px;padding-right:15px;padding-bottom:15px;padding-left:15p=
+x;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:6px;padding-right:10px;padding-bottom:6px;padding-left:10px;word-b=
+reak:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; font-s=
+ize:18px"><span style=3D"font-family: Arial, sans-serif; font-weight: 400; =
+font-style: normal;"><span style=3D"font-family: Arial, sans-serif; font-we=
+ight: 400; font-style: normal;">Hey Sample, your order=E2=80=99s been confirm=
+ed! Scroll down for all the details and start getting your display space re=
+ady. We=E2=80=99ll let you know when it ships.&nbsp;</span></span></p></div=
+>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:15px;padding-right:2=
+0px;padding-bottom:15px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"background:#F5F5F5;font-size=
+:0px;padding:0px;word-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+<thead>
+</thead>
+<tbody>
+<tr>
+<td class=3D"kl-table-subblock" style=3D"width:auto;overflow:hidden;border-=
+right:solid 1px #171818;vertical-align:middle;padding-top:20px;padding-righ=
+t:10px;padding-bottom:20px;padding-left:10px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div style=3D"text-align: center; li=
+ne-height: 110%;"><span style=3D"font-family: Arial, sans-serif; font-weigh=
+t: 400; font-style: normal; font-size: 18px;">July 24, 2026</span></div>
+<div style=3D"text-align: center; line-height: 110%;"><span style=3D"font-f=
+amily: Arial, sans-serif; font-weight: bold; font-style: normal; font-size:=
+ 20px;">Order #CHP9790022</span></div></div>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:auto;overflow:hidden;vertica=
+l-align:middle;padding-top:20px;padding-right:10px;padding-bottom:20px;padd=
+ing-left:10px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div style=3D"text-align: center;"><=
+span style=3D"font-size: 18px;">Order Total</span></div>
+</div>
+<div style=3D"text-align: center;"><span style=3D"font-size: 22px; font-wei=
+ght: bold;">AUD 130.00</span></div>
+
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"background-color:#FFFFFF;vertical-align:top;padding=
+-top:20px;padding-right:20px;padding-bottom:20px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-button" style=3D"font-size:0px;padding:0px=
+;word-break:break-word;" vertical-align=3D"middle">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:separate;line-height:100%;">
+<tbody><tr>
+<td align=3D"center" bgcolor=3D"#000000" role=3D"presentation" style=3D"bor=
+der:none;border-bottom:solid 1px #B3B3B3;border-left:solid 1px #B3B3B3;bord=
+er-radius:1px;border-right:solid 1px #B3B3B3;border-top:solid 1px #B3B3B3;c=
+ursor:auto;font-style:normal;mso-padding-alt:15px 60px 15px 60px;background=
+:#000000;" valign=3D"middle">
+<a style=3D"color:#FFF; text-decoration:none; display:inline-block; backgro=
+und:#000; font-family:&quot;Arial Black&quot;, &quot;Arial Bold&quot;, Gadg=
+et, sans-serif; font-size:20px; font-style:normal; font-weight:400; line-he=
+ight:100%; letter-spacing:0; margin:0; text-transform:none; padding:15px 60=
+px 15px 60px; mso-padding-alt:0; border-radius:1px" target=3D"_blank" href=
+=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+              See Order Details
+            </a>
+</td>
+</tr>
+</tbody></table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+</div>
+<!--[if mso | IE]></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" cl=
+ass=3D"kl-section" role=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" class=3D"kl-section-outlook" style=3D"width:640px;" width=
+=3D"640" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-height-ru=
+le:exactly;"><![endif]-->
+<div style=3D"margin:0px auto;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><table align=3D"center" border=3D"0" cellpadding=3D"0"=
+ cellspacing=3D"0" class=3D"" style=3D"width:640px;" width=3D"640" bgcolor=
+=3D"#FFFFFF" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-heigh=
+t-rule:exactly;"><![endif]-->
+<div style=3D"background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;b=
+order-radius:0px 0px 0px 0px;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"background:#FFFFFF;background-color:#FFFFFF;wi=
+dth:100%;border-radius:0px 0px 0px 0px;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:20px 0;padding-bottom:0px;=
+padding-left:0px;padding-right:0px;padding-top:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><![endif]-->
+<div class=3D"content-padding">
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row colstack" style=3D"display:table;table-layout:fixed;wi=
+dth:100%;">
+<!--[if true]><td style=3D"vertical-align:top;width:640px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:top;wid=
+th:100%;">
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:25px;padding-right:1=
+8px;padding-bottom:25px;padding-left:18px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" style=3D"font-size:0px;padding:0px;word-break:break-wo=
+rd;">
+<p style=3D"padding-bottom:0; border-top:solid 1px #000; font-size:1px; mar=
+gin:0 auto; width:100%">
+</p>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" style=3D"border-top:solid 1px #000000;font-size:1px;margin:=
+0px auto;width:604px;" role=3D"presentation" width=3D"604px" ><tr><td style=
+=3D"height:0;line-height:0;"> &nbsp;
+</td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:20px;padding-right:2=
+0px;padding-bottom:0px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-split" style=3D"font-size:0px;padding:0px;wo=
+rd-break:break-word;">
+<div style=3D"font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13=
+px;line-height:1;text-align:left;color:#000000;"><!--[if true]><table role=
+=3D"presentation" width=3D"100%" style=3D"all:unset;opacity:0;"><tr><![endi=
+f]-->
+<!--[if false]></td></tr></table><![endif]-->
+<div style=3D"display:table;width:100%;">
+<!--[if true]><td vertical-align=3D"top" width=3D"50%"><![endif]-->
+<!--[if !true]><!--><div class=3D"kl-split-subblock" style=3D"display:table=
+-cell;vertical-align: top;width:50%"><!--<![endif]-->
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"spacer" style=3D"padding-left:0px;padding-right:1.5px;" vertic=
+al-align=3D"top">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" width=3D"100%">
+<tbody><tr>
+<td>
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3><span style=3D"font-family: Aria=
+l, 'Helvetica Neue', Helvetica, sans-serif; font-weight: bold; font-size: 2=
+3px; font-style: normal;">Your Order</span></h3></div>
+</td>
+</tr>
+</tbody></table>
+</td>
+</tr>
+</tbody>
+</table>
+<!--[if !true]><!--></div><!--<![endif]-->
+<!--[if true]></td><![endif]-->
+<!--[if true]><td vertical-align=3D"top" width=3D"50%"><![endif]-->
+<!--[if !true]><!--><div class=3D"kl-split-subblock" style=3D"display:table=
+-cell;vertical-align: top;width:50%"><!--<![endif]-->
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"spacer" style=3D"padding-left:1.5px;padding-right:0px;" vertic=
+al-align=3D"top">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" width=3D"100%">
+<tbody><tr>
+<td>
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3 style=3D"text-align: right;"><sp=
+an style=3D"font-size: 20px; font-family: Arial, sans-serif; font-weight: b=
+old; font-style: normal;">2 Item(s)</span></h3></div>
+</td>
+</tr>
+</tbody></table>
+</td>
+</tr>
+</tbody>
+</table>
+<!--[if !true]><!--></div><!--<![endif]-->
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]--></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:20px;padding-right:2=
+0px;padding-bottom:20px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"background:#F5F5F5;font-size=
+:0px;padding:0px;word-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+       =20
+        <thead>
+</thead>
+<tbody>
+         =20
+           =20
+   =20
+      <tr>
+<td class=3D"kl-table-subblock" style=3D"width:70%;overflow:hidden;vertical=
+-align:middle;padding-top:25px;padding-right:20px;padding-bottom:25px;paddi=
+ng-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=3D"100%">
+<tbody><tr>
+<td align=3D"center" class=3D"" style=3D"font-size:0px;word-break:break-wor=
+d;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:collapse;border-spacing:0px;">
+<tbody>
+<tr>
+<td class=3D"" style=3D"border:0;padding:0;width:200px;" valign=3D"top">
+<a class=3D"kl-img-link" style=3D"color:#000; text-decoration:none; display=
+:block" href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+<img alt=3D"Hot Wheels KPop Demon Hunters Porsche 911 GT3 R (992)" src=3D"h=
+ttps://cdn.shopify.com/s/files/1/0568/1132/3597/files/kynxyq6flwlmnnnxw6jr.=
+jpg?v=3D1781730843" style=3D"display:block;outline:none;text-decoration:non=
+e;height:auto;font-size:13px;width:100%;" title=3D"Hot Wheels KPop Demon Hu=
+nters Porsche 911 GT3 R (992)" width=3D"200">
+</a>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody></table>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:70%;overflow:hidden;vertical=
+-align:middle;padding-top:25px;padding-right:20px;padding-bottom:25px;paddi=
+ng-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div style=3D"text-align: left;"><sp=
+an style=3D"font-size: 16px; font-weight: bold; font-family: Arial, sans-se=
+rif; font-style: normal;">Hot Wheels KPop Demon Hunters Porsche 911 GT3 R (=
+992)</span></div>
+<div><span style=3D"font-family: Arial, sans-serif; font-weight: 400; font-=
+style: normal;"></span></div>
+<div style=3D"text-align: left;"><span style=3D"font-size: 16px; font-weigh=
+t: 400; font-family: Arial, sans-serif; font-style: normal;">Item #JTG62</s=
+pan></div>
+<div><span style=3D"font-family: Arial, sans-serif; font-weight: 400; font-=
+style: normal;"></span></div>
+<div style=3D"text-align: left;"><span style=3D"font-size: 16px; font-weigh=
+t: 400; font-family: Arial, sans-serif; font-style: normal;">Quantity: <spa=
+n style=3D"font-size: 16px;">2</span></span></div>
+<div style=3D"text-align: left;"><span style=3D"font-family: Arial, sans-se=
+rif; font-weight: 400; font-style: normal;"><span style=3D"font-size: 16px;=
+">Price:&nbsp;  <span style=3D"font-size: 16px;">AUD 49.00</span> </span></=
+span></div>
+<div style=3D"text-align: left;"><span style=3D"font-size: 16px; font-famil=
+y: Arial, sans-serif; font-weight: 400; font-style: normal;">Subtotal:  AUD=
+ 98.00  </span></div>
+<div style=3D"text-align: left;"><span style=3D"font-size: 16px; font-weigh=
+t: 400; font-family: Arial, sans-serif; font-style: normal;"></span></div>
+<div style=3D"text-align: left;"><span style=3D"font-size: 16px; font-weigh=
+t: 400;"><span style=3D"font-family: Arial, sans-serif; font-weight: 400;">=
+<span style=3D"font-family: Arial, sans-serif; font-weight: 400; font-style=
+: normal;"></span></span></span></div></div>
+</td>
+</tr>
+     =20
+   =20
+         =20
+           =20
+   =20
+   =20
+        </tbody>
+     =20
+      </table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:0px;padding-right:0p=
+x;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:35px;padding-right:20px;padding-bottom:0px;padding-left:20px;word-=
+break:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; text-a=
+lign:left"><strong><span style=3D"font-family: Arial, sans-serif; font-size=
+: 23px; font-style: normal;">Order Summary</span></strong></p></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:12px;padding-right:2=
+0px;padding-bottom:0px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"background:#F5F5F5;font-size=
+:0px;padding:0px;word-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+<thead>
+</thead>
+<tbody>
+<tr>
+<td class=3D"kl-table-subblock" style=3D"width:60%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div>&nbsp;</div>
+<div><span style=3D"font-size: 19px; font-family: Arial, sans-serif; font-w=
+eight: 400;">Subtotal</span></div></div>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:40%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div style=3D"text-align: right;">&n=
+bsp;</div>
+<div style=3D"text-align: right;"><span style=3D"font-size: 19px; font-fami=
+ly: Arial, sans-serif; font-weight: 400;">&nbsp;</span> <span style=3D"font=
+-size: 19px;"> AUD 98.00</span><br></div></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:0px;padding-right:20=
+px;padding-bottom:0px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"background:#F5F5F5;font-size=
+:0px;padding:0px;word-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+<thead>
+</thead>
+<tbody>
+<tr>
+<td class=3D"kl-table-subblock" style=3D"width:60%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"></div>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:40%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:0px;padding-right:20=
+px;padding-bottom:0px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"background:#F5F5F5;font-size=
+:0px;padding:0px;word-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+<thead>
+</thead>
+<tbody>
+<tr>
+<td class=3D"kl-table-subblock" style=3D"width:60%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div><span style=3D"font-family: Ari=
+al, sans-serif; font-weight: 400; font-style: normal;"><span style=3D"font-=
+size: 19px;">Shipping: </span></span><span style=3D"font-size: 19px;">Stand=
+ard Courier</span><br></div></div>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:40%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div style=3D"text-align: right;"><s=
+pan style=3D"font-size: 19px; font-family: Arial, sans-serif; font-weight: =
+400;"> <span style=3D"font-family: Arial, sans-serif; font-weight: 400; fon=
+t-style: normal;"><span style=3D"font-size: 19px;">AUD 32.00</span> <span s=
+tyle=3D"font-size: 19px;"></span></span></span></div></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:0px;padding-right:20=
+px;padding-bottom:0px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"background:#F5F5F5;font-size=
+:0px;padding:0px;word-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+<thead>
+</thead>
+<tbody>
+<tr>
+<td class=3D"kl-table-subblock" style=3D"width:60%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div><span style=3D"font-family: Ari=
+al, sans-serif; font-weight: 400; font-style: normal; font-size: 19px;">Tax=
+</span></div></div>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:40%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div style=3D"text-align: right;"><s=
+pan style=3D"font-size: 19px; font-family: Arial, sans-serif; font-weight: =
+400;"> </span> <span style=3D"font-size: 19px;"> AUD 0.00</span><br></div><=
+/div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:0px;padding-right:20=
+px;padding-bottom:12px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"background:#F5F5F5;font-size=
+:0px;padding:0px;word-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+<thead>
+</thead>
+<tbody>
+<tr>
+<td class=3D"kl-table-subblock" style=3D"width:60%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div><span style=3D"font-family: Ari=
+al, sans-serif; font-weight: bold; font-style: normal; font-size: 19px;">To=
+tal</span></div>
+<div>&nbsp;</div></div>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:40%;overflow:hidden;vertical=
+-align:middle;padding-top:0px;padding-right:20px;padding-bottom:0px;padding=
+-left:20px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div style=3D"text-align: right;"><s=
+pan style=3D"font-size: 19px; font-family: Arial, sans-serif; font-weight: =
+400;"> </span> <span style=3D"font-size: 19px;"> AUD 130.00</span><br></div=
+>
+<div style=3D"text-align: right;">&nbsp;</div></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"vertical-align:top;padding-top:0px;paddin=
+g-right:0px;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:30px;padding-right:20px;padding-bottom:0px;padding-left:20px;word-=
+break:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; text-a=
+lign:left"><strong><span style=3D"font-family: Arial, sans-serif; font-size=
+: 23px; font-style: normal;">Shipping Address</span></strong></p></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"vertical-align:top;padding-top:0px;paddin=
+g-right:0px;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:5px;padding-right:20px;padding-bottom:0px;padding-left:20px;word-b=
+reak:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; text-a=
+lign:left; line-height:26px"><span style=3D"font-size: 20px; font-family: A=
+rial, sans-serif; font-weight: 400; font-style: normal;">Sample Buyer</=
+span><br><span style=3D"font-size: 20px; font-family: Arial, sans-serif; fo=
+nt-weight: 400; font-style: normal;">1 Example Street&nbsp;</span><br><span style=3D"font-size: 20px; font-family: A=
+rial, sans-serif; font-weight: 400; font-style: normal;">Sampletown, Victoria&nbsp;3000</span><br><span style=3D"font-size: 20px; font-family: Arial, sa=
+ns-serif; font-weight: 400; font-style: normal;">Australia</span></p></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"vertical-align:top;padding-top:0px;paddin=
+g-right:0px;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:30px;padding-right:20px;padding-bottom:0px;padding-left:20px;word-=
+break:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; text-a=
+lign:left"><strong><span style=3D"font-family: Arial, sans-serif; font-size=
+: 23px; font-style: normal;">Shipping Method</span></strong></p></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"vertical-align:top;padding-top:0px;paddin=
+g-right:0px;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:5px;padding-right:20px;padding-bottom:0px;padding-left:20px;word-b=
+reak:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div><span style=3D"font-size: 20px;=
+">Standard Courier</span><br></div></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"vertical-align:top;padding-top:0px;paddin=
+g-right:0px;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:30px;padding-right:20px;padding-bottom:0px;padding-left:20px;word-=
+break:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; text-a=
+lign:left"><strong><span style=3D"font-family: Arial, sans-serif; font-size=
+: 23px; font-style: normal;">Billing Address</span></strong></p></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"vertical-align:top;padding-top:0px;paddin=
+g-right:0px;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:5px;padding-right:20px;padding-bottom:0px;padding-left:20px;word-b=
+reak:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; text-a=
+lign:left; line-height:26px"><span style=3D"font-family: Arial, sans-serif;=
+ font-weight: 400; font-style: normal;"><span style=3D"font-size: 20px;">Sample Buyer&nbsp; &nbsp;<br></span><span style=3D"font-size: 20px;">1 Example Street&nbsp; <br><span style=3D"fon=
+t-size: 20px;">Sampletown,&nbsp;Victoria&nbsp;3000<br>Australia</span></span>=
+</span></p></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+    </div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+</div>
+<!--[if mso | IE]></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" cl=
+ass=3D"kl-section" role=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" class=3D"kl-section-outlook" style=3D"width:640px;" width=
+=3D"640" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-height-ru=
+le:exactly;"><![endif]-->
+<div style=3D"margin:0px auto;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><table align=3D"center" border=3D"0" cellpadding=3D"0"=
+ cellspacing=3D"0" class=3D"" style=3D"width:640px;" width=3D"640" bgcolor=
+=3D"#FFFFFF" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-heigh=
+t-rule:exactly;"><![endif]-->
+<div style=3D"background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;b=
+order-radius:0px 0px 0px 0px;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"background:#FFFFFF;background-color:#FFFFFF;wi=
+dth:100%;border-radius:0px 0px 0px 0px;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:20px 0;padding-bottom:0px;=
+padding-left:0px;padding-right:0px;padding-top:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><![endif]-->
+<div class=3D"content-padding">
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row colstack" style=3D"display:table;table-layout:fixed;wi=
+dth:100%;">
+<!--[if true]><td style=3D"vertical-align:top;width:640px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:top;wid=
+th:100%;">
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"vertical-align:top;padding-top:0px;paddin=
+g-right:0px;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:30px;padding-right:20px;padding-bottom:0px;padding-left:20px;word-=
+break:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><p style=3D"padding-bottom:0; text-a=
+lign:left"><strong><span style=3D"font-family: Arial, sans-serif; font-size=
+: 23px; font-style: normal;">Payment Method</span></strong></p></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+      <div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrappe=
+r" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;=
+width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:9px;padding-right:0p=
+x;padding-bottom:30px;padding-left:10px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"font-size:0px;padding:0px;wo=
+rd-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+<thead>
+</thead>
+<tbody>
+<tr>
+<td class=3D"kl-table-subblock" style=3D"width:18%;overflow:hidden;vertical=
+-align:middle;padding-top:4px;padding-right:10px;padding-bottom:4px;padding=
+-left:10px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=3D"100%">
+<tbody><tr>
+<td align=3D"center" class=3D"" style=3D"font-size:0px;word-break:break-wor=
+d;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:collapse;border-spacing:0px;">
+<tbody>
+<tr>
+<td class=3D"" style=3D"border:0;padding:0;width:200px;" valign=3D"top">
+<img alt=3D"Mastercard" src=3D"https://d3k81ch9hvuctc.cloudfront.net/compan=
+y/RbzuTn/images/698d1cc1-8104-455e-aae6-7e51dcbffa94.png" style=3D"display:=
+block;outline:none;text-decoration:none;height:auto;font-size:13px;width:10=
+0%;" title=3D"Mastercard" width=3D"200">
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody></table>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:auto;overflow:hidden;vertica=
+l-align:middle;padding-top:4px;padding-right:10px;padding-bottom:4px;paddin=
+g-left:10px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><div>Mastercard ending with =E2=80=
+=A2=E2=80=A2=E2=80=A2=E2=80=A2 =E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2 =E2=80=
+=A2=E2=80=A2=E2=80=A2=E2=80=A2 0000</div></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+   =20
+    </div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+</div>
+<!--[if mso | IE]></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" cl=
+ass=3D"kl-section" role=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" class=3D"kl-section-outlook" style=3D"width:640px;" width=
+=3D"640" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-height-ru=
+le:exactly;"><![endif]-->
+<div style=3D"margin:0px auto;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><table align=3D"center" border=3D"0" cellpadding=3D"0"=
+ cellspacing=3D"0" class=3D"" style=3D"width:640px;" width=3D"640" bgcolor=
+=3D"#FFFFFF" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-heigh=
+t-rule:exactly;"><![endif]-->
+<div style=3D"background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;b=
+order-radius:0px 0px 0px 0px;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"background:#FFFFFF;background-color:#FFFFFF;wi=
+dth:100%;border-radius:0px 0px 0px 0px;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:20px 0;padding-bottom:0px;=
+padding-left:0px;padding-right:0px;padding-top:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><![endif]-->
+<div class=3D"content-padding">
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row colstack" style=3D"display:table;table-layout:fixed;wi=
+dth:100%;">
+<!--[if true]><td style=3D"vertical-align:top;width:640px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:top;wid=
+th:100%;">
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:18px;padding-right:1=
+8px;padding-bottom:18px;padding-left:18px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" style=3D"font-size:0px;padding:0px;word-break:break-wo=
+rd;">
+<p style=3D"padding-bottom:0; border-top:solid 1px #000; font-size:1px; mar=
+gin:0 auto; width:100%">
+</p>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" style=3D"border-top:solid 1px #000000;font-size:1px;margin:=
+0px auto;width:604px;" role=3D"presentation" width=3D"604px" ><tr><td style=
+=3D"height:0;line-height:0;"> &nbsp;
+</td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"vertical-align:top;padding-top:20px;paddi=
+ng-right:30px;padding-bottom:5px;padding-left:30px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;word-bre=
+ak:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h1 style=3D"text-align: center;"><s=
+pan style=3D"color: rgb(0, 0, 0);">You May Also Like</span></h1></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:0px;padding-right:10=
+px;padding-bottom:9px;padding-left:10px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" style=3D"font-size:0px;padding:0px;word-break:break-word=
+;">
+<div style=3D"font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13=
+px;line-height:1;text-align:left;color:#000000;"><!--[if true]><table class=
+=3D"kl-product" role=3D"presentation" width=3D"100%" style=3D"all:unset;opa=
+city:0;"><tr><![endif]-->
+<!--[if false]></td></tr></table><![endif]-->
+<div class=3D"kl-product" style=3D"display:table;width:100%;height:100%">
+<!--[if true]><td width=3D"50%" style=3D"vertical-align:top;""><![endif]-->
+<!--[if !true]><!--><div class=3D"" style=3D"display:table-cell;vertical-al=
+ign:top;font-size:0;width:50%;"><!--<![endif]-->
+<table cellpadding=3D"0" cellspacing=3D"0" height=3D"100%" role=3D"presenta=
+tion" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td style=3D"font-size:0px;padding:15px 10px 25px 10px;word-break:break-wor=
+d;vertical-align:top;">
+           =20
+             =20
+                 =20
+      <table align=3D"left" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" class=3D"kl-product-subblock" style=3D"table-layout:fixed;height:100%;" w=
+idth=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center">
+<a style=3D"color:#000; text-decoration:none" href=3D"https://trk-creations=
+.mattel.com/ls/click?upn=3DREDACTED">
+<img alt=3D"Image of Hot Wheels RLC Exclusive Membership Car 1965 Shelby Co=
+bra 427 S/C" src=3D"https://cdn.shopify.com/s/files/1/0568/1132/3597/files/=
+nhvs7nnswee0hdn51chm.jpg?v=3D1772127418" style=3D"display:block;max-width:1=
+00%;width:auto;max-height:300px;" width=3D"176">
+</a>
+</td>
+</tr>
+<tr><td align=3D"center"><table align=3D"center"><tbody><tr><td align=3D"ce=
+nter" style=3D"color:#000000;font-family:Arial, 'Helvetica Neue', Helvetica=
+, sans-serif;font-size:16px;font-weight:400;font-style:normal;text-align:ce=
+nter;text-decoration:none;letter-spacing:0px;padding-top:10px;padding-botto=
+m:0px;line-height:1.3;">Hot Wheels RLC Exclusive Membership Car 1965 Shelby=
+ Cobra 427 S/C</td></tr></tbody></table></td></tr>
+<tr><td style=3D"height:100%;"></td></tr>
+</tbody>
+</table>
+   =20
+             =20
+           =20
+           </td>
+</tr>
+</tbody>
+</table>
+<!--[if !true]><!--></div><!--<![endif]-->
+<!--[if true]></td><![endif]-->
+<!--[if true]><td width=3D"50%" style=3D"vertical-align:top;""><![endif]-->
+<!--[if !true]><!--><div class=3D"" style=3D"display:table-cell;vertical-al=
+ign:top;font-size:0;width:50%;"><!--<![endif]-->
+<table cellpadding=3D"0" cellspacing=3D"0" height=3D"100%" role=3D"presenta=
+tion" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td style=3D"font-size:0px;padding:15px 10px 25px 10px;word-break:break-wor=
+d;vertical-align:top;">
+           =20
+             =20
+                 =20
+      <table align=3D"left" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" class=3D"kl-product-subblock" style=3D"table-layout:fixed;height:100%;" w=
+idth=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center">
+<a style=3D"color:#000; text-decoration:none" href=3D"https://trk-creations=
+.mattel.com/ls/click?upn=3DREDACTED">
+<img alt=3D"Image of Hot Wheels RLC Exclusive 1986 Nissan 720 King Cab" src=
+=3D"https://cdn.shopify.com/s/files/1/0568/1132/3597/files/f5gwfmnr1z007veu=
+lypv.jpg?v=3D1783014404" style=3D"display:block;max-width:100%;width:auto;m=
+ax-height:300px;" width=3D"176">
+</a>
+</td>
+</tr>
+<tr><td align=3D"center"><table align=3D"center"><tbody><tr><td align=3D"ce=
+nter" style=3D"color:#000000;font-family:Arial, 'Helvetica Neue', Helvetica=
+, sans-serif;font-size:16px;font-weight:400;font-style:normal;text-align:ce=
+nter;text-decoration:none;letter-spacing:0px;padding-top:10px;padding-botto=
+m:0px;line-height:1.3;">Hot Wheels RLC Exclusive 1986 Nissan 720 King Cab</=
+td></tr></tbody></table></td></tr>
+<tr><td style=3D"height:100%;"></td></tr>
+</tbody>
+</table>
+   =20
+             =20
+           =20
+           </td>
+</tr>
+</tbody>
+</table>
+<!--[if !true]><!--></div><!--<![endif]-->
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+<!--[if true]><table class=3D"kl-product" role=3D"presentation" width=3D"10=
+0%" style=3D"all:unset;opacity:0;"><tr><![endif]-->
+<!--[if false]></td></tr></table><![endif]-->
+<div class=3D"kl-product" style=3D"display:table;width:100%;height:100%">
+<!--[if true]><td width=3D"50%" style=3D"vertical-align:top;""><![endif]-->
+<!--[if !true]><!--><div class=3D"" style=3D"display:table-cell;vertical-al=
+ign:top;font-size:0;width:50%;"><!--<![endif]-->
+<table cellpadding=3D"0" cellspacing=3D"0" height=3D"100%" role=3D"presenta=
+tion" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td style=3D"font-size:0px;padding:15px 10px 25px 10px;word-break:break-wor=
+d;vertical-align:top;">
+           =20
+             =20
+                 =20
+      <table align=3D"left" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" class=3D"kl-product-subblock" style=3D"table-layout:fixed;height:100%;" w=
+idth=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center">
+<a style=3D"color:#000; text-decoration:none" href=3D"https://trk-creations=
+.mattel.com/ls/click?upn=3DREDACTED">
+<img alt=3D"Image of Hot Wheels RLC Exclusive =E2=80=9998 Subaru Impreza WR=
+X STi" src=3D"https://cdn.shopify.com/s/files/1/0568/1132/3597/files/i98cvs=
+23ydb90jc1bzlh.jpg?v=3D1776456947" style=3D"display:block;max-width:100%;wi=
+dth:auto;max-height:300px;" width=3D"176">
+</a>
+</td>
+</tr>
+<tr><td align=3D"center"><table align=3D"center"><tbody><tr><td align=3D"ce=
+nter" style=3D"color:#000000;font-family:Arial, 'Helvetica Neue', Helvetica=
+, sans-serif;font-size:16px;font-weight:400;font-style:normal;text-align:ce=
+nter;text-decoration:none;letter-spacing:0px;padding-top:10px;padding-botto=
+m:0px;line-height:1.3;">Hot Wheels RLC Exclusive =E2=80=9998 Subaru Impreza=
+ WRX STi</td></tr></tbody></table></td></tr>
+<tr><td style=3D"height:100%;"></td></tr>
+</tbody>
+</table>
+   =20
+             =20
+           =20
+           </td>
+</tr>
+</tbody>
+</table>
+<!--[if !true]><!--></div><!--<![endif]-->
+<!--[if true]></td><![endif]-->
+<!--[if true]><td width=3D"50%" style=3D"vertical-align:top;""><![endif]-->
+<!--[if !true]><!--><div class=3D"" style=3D"display:table-cell;vertical-al=
+ign:top;font-size:0;width:50%;"><!--<![endif]-->
+<table cellpadding=3D"0" cellspacing=3D"0" height=3D"100%" role=3D"presenta=
+tion" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td style=3D"font-size:0px;padding:15px 10px 25px 10px;word-break:break-wor=
+d;vertical-align:top;">
+           =20
+             =20
+                 =20
+      <table align=3D"left" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" class=3D"kl-product-subblock" style=3D"table-layout:fixed;height:100%;" w=
+idth=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center">
+<a style=3D"color:#000; text-decoration:none" href=3D"https://trk-creations=
+.mattel.com/ls/click?upn=3DREDACTED">
+<img alt=3D"Image of Hot Wheels RLC Exclusive =E2=80=9971 Datsun 510" src=
+=3D"https://cdn.shopify.com/s/files/1/0568/1132/3597/files/er27tzta2kt0cqo4=
+xkld.jpg?v=3D1771442275" style=3D"display:block;max-width:100%;width:auto;m=
+ax-height:300px;" width=3D"176">
+</a>
+</td>
+</tr>
+<tr><td align=3D"center"><table align=3D"center"><tbody><tr><td align=3D"ce=
+nter" style=3D"color:#000000;font-family:Arial, 'Helvetica Neue', Helvetica=
+, sans-serif;font-size:16px;font-weight:400;font-style:normal;text-align:ce=
+nter;text-decoration:none;letter-spacing:0px;padding-top:10px;padding-botto=
+m:0px;line-height:1.3;">Hot Wheels RLC Exclusive =E2=80=9971 Datsun 510</td=
+></tr></tbody></table></td></tr>
+<tr><td style=3D"height:100%;"></td></tr>
+</tbody>
+</table>
+   =20
+             =20
+           =20
+           </td>
+</tr>
+</tbody>
+</table>
+<!--[if !true]><!--></div><!--<![endif]-->
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]--></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"background-color:#FFFFFF;vertical-align:top;padding=
+-top:10px;padding-right:0px;padding-bottom:35px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-button" style=3D"font-size:0px;padding:0px=
+;word-break:break-word;" vertical-align=3D"middle">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:separate;line-height:100%;">
+<tbody><tr>
+<td align=3D"center" bgcolor=3D"#000000" role=3D"presentation" style=3D"bor=
+der:none;border-bottom:solid 1px #B3B3B3;border-left:solid 1px #B3B3B3;bord=
+er-radius:0px;border-right:solid 1px #B3B3B3;border-top:solid 1px #B3B3B3;c=
+ursor:auto;font-style:normal;mso-padding-alt:15px 70px 15px 70px;background=
+:#000000;" valign=3D"middle">
+<a style=3D"color:#FFF; text-decoration:none; display:inline-block; backgro=
+und:#000; font-family:&quot;Arial Black&quot;, &quot;Arial Bold&quot;, Gadg=
+et, sans-serif; font-size:20px; font-style:normal; font-weight:400; line-he=
+ight:100%; letter-spacing:0; margin:0; text-transform:none; padding:15px 70=
+px 15px 70px; mso-padding-alt:0; border-radius:0" target=3D"_blank" href=3D=
+"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+              See More
+            </a>
+</td>
+</tr>
+</tbody></table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+</div>
+<!--[if mso | IE]></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" cl=
+ass=3D"kl-section" role=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" class=3D"kl-section-outlook" style=3D"width:640px;" width=
+=3D"640" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-height-ru=
+le:exactly;"><![endif]-->
+<div style=3D"margin:0px auto;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><table align=3D"center" border=3D"0" cellpadding=3D"0"=
+ cellspacing=3D"0" class=3D"" style=3D"width:640px;" width=3D"640" bgcolor=
+=3D"#FFFFFF" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-heigh=
+t-rule:exactly;"><![endif]-->
+<div style=3D"background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;b=
+order-radius:0px 0px 0px 0px;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"background:#FFFFFF;background-color:#FFFFFF;wi=
+dth:100%;border-radius:0px 0px 0px 0px;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:20px 0;padding-bottom:0px;=
+padding-left:0px;padding-right:0px;padding-top:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><![endif]-->
+<div class=3D"content-padding">
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row" style=3D"display:table;table-layout:fixed;width:100%;=
+">
+<!--[if true]><td style=3D"vertical-align:top;width:640px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:top;wid=
+th:100%;">
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:0px;padding-right:18=
+px;padding-bottom:25px;padding-left:18px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" style=3D"font-size:0px;padding:0px;word-break:break-wo=
+rd;">
+<p style=3D"padding-bottom:0; border-top:solid 1px #272727; font-size:1px; =
+margin:0 auto; width:100%">
+</p>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" style=3D"border-top:solid 1px #272727;font-size:1px;margin:=
+0px auto;width:604px;" role=3D"presentation" width=3D"604px" ><tr><td style=
+=3D"height:0;line-height:0;"> &nbsp;
+</td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row" style=3D"display:table;table-layout:fixed;width:100%;=
+">
+<!--[if true]><td style=3D"vertical-align:top;width:320px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:top;wid=
+th:50%;">
+<!--[if !mso]><!--><div class=3D"mj-column-per-100 mj-outlook-group-fix com=
+ponent-wrapper mobile-only" style=3D"display:none; font-size:0; text-align:=
+left; direction:ltr; vertical-align:top; width:100%"><table border=3D"0" ce=
+llpadding=3D"0" cellspacing=3D"0" role=3D"presentation" style=3D"width:100%=
+;" width=3D"100%"><tbody><tr><td class=3D"" style=3D"vertical-align:top;pad=
+ding-top:5px;padding-right:10px;padding-bottom:10px;padding-left:20px;"><ta=
+ble border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentation" =
+style=3D"" width=3D"100%"><tbody><tr><td align=3D"center" class=3D"kl-butto=
+n" style=3D"font-size:0px;padding:0px;word-break:break-word;" vertical-alig=
+n=3D"middle"><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=
+=3D"border-collapse:separate;width:100%;line-height:100%;"><tbody><tr><td a=
+lign=3D"center" bgcolor=3D"#F5F5F5" role=3D"presentation" style=3D"border:n=
+one;border-bottom:solid 1px #F5F5F5;border-left:solid 1px #F5F5F5;border-ra=
+dius:0px;border-right:solid 1px #F5F5F5;border-top:solid 1px #F5F5F5;cursor=
+:auto;font-style:normal;mso-padding-alt:50px 0px 50px 0px;background:#F5F5F=
+5;" valign=3D"middle"><a style=3D"color:#000; text-decoration:none; display=
+:inline-block; background:#F5F5F5; font-family:&quot;Arial Black&quot;, &qu=
+ot;Arial Bold&quot;, Gadget, sans-serif; font-size:20px; font-style:normal;=
+ font-weight:400; line-height:100%; letter-spacing:0; margin:0; text-transf=
+orm:none; padding:50px 0 50px 0; mso-padding-alt:0; border-radius:0" target=
+=3D"_blank" href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED"> My Account
+</a></td></tr></tbody></table></td></tr></tbody></table></td></tr></tbody><=
+/table></div><!--<![endif]--><!--[if !mso]><!--><div class=3D"mj-column-per=
+-100 mj-outlook-group-fix component-wrapper mobile-only" style=3D"display:n=
+one; font-size:0; text-align:left; direction:ltr; vertical-align:top; width=
+:100%"><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"pres=
+entation" style=3D"width:100%;" width=3D"100%"><tbody><tr><td class=3D"" st=
+yle=3D"vertical-align:top;padding-top:10px;padding-right:10px;padding-botto=
+m:30px;padding-left:20px;"><table border=3D"0" cellpadding=3D"0" cellspacin=
+g=3D"0" role=3D"presentation" style=3D"" width=3D"100%"><tbody><tr><td alig=
+n=3D"center" class=3D"kl-button" style=3D"font-size:0px;padding:0px;word-br=
+eak:break-word;" vertical-align=3D"middle"><table border=3D"0" cellpadding=
+=3D"0" cellspacing=3D"0" style=3D"border-collapse:separate;width:100%;line-=
+height:100%;"><tbody><tr><td align=3D"center" bgcolor=3D"#F5F5F5" role=3D"p=
+resentation" style=3D"border:none;border-bottom:solid 1px #F5F5F5;border-le=
+ft:solid 1px #F5F5F5;border-radius:0px;border-right:solid 1px #F5F5F5;borde=
+r-top:solid 1px #F5F5F5;cursor:auto;font-style:normal;mso-padding-alt:50px =
+0px 50px 0px;background:#F5F5F5;" valign=3D"middle"><a style=3D"color:#000;=
+ text-decoration:none; display:inline-block; background:#F5F5F5; font-famil=
+y:&quot;Arial Black&quot;, &quot;Arial Bold&quot;, Gadget, sans-serif; font=
+-size:20px; font-style:normal; font-weight:400; line-height:100%; letter-sp=
+acing:0; margin:0; text-transform:none; padding:50px 0 50px 0; mso-padding-=
+alt:0; border-radius:0" target=3D"_blank" href=3D"https://trk-creations.mat=
+tel.com/ls/click?upn=3DREDACTED"> Membership
+</a></td></tr></tbody></table></td></tr></tbody></table></td></tr></tbody><=
+/table></div><!--<![endif]-->
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper desk=
+top-only" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-ali=
+gn:top;width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:5px;padding-right:10=
+px;padding-bottom:10px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-button" style=3D"font-size:0px;padding:0px=
+;word-break:break-word;" vertical-align=3D"middle">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:separate;width:100%;line-height:100%;">
+<tbody><tr>
+<td align=3D"center" bgcolor=3D"#F5F5F5" role=3D"presentation" style=3D"bor=
+der:none;border-bottom:solid 1px #F5F5F5;border-left:solid 1px #F5F5F5;bord=
+er-radius:0px;border-right:solid 1px #F5F5F5;border-top:solid 1px #F5F5F5;c=
+ursor:auto;font-style:normal;mso-padding-alt:50px 0px 50px 0px;background:#=
+F5F5F5;" valign=3D"middle">
+<a style=3D"color:#000; text-decoration:none; display:inline-block; backgro=
+und:#F5F5F5; font-family:&quot;Arial Black&quot;, &quot;Arial Bold&quot;, G=
+adget, sans-serif; font-size:25px; font-style:normal; font-weight:400; line=
+-height:100%; letter-spacing:0; margin:0; text-transform:none; padding:50px=
+ 0 50px 0; mso-padding-alt:0; border-radius:0" target=3D"_blank" href=3D"ht=
+tps://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+              My Account
+            </a>
+</td>
+</tr>
+</tbody></table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper desk=
+top-only" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-ali=
+gn:top;width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:10px;padding-right:1=
+0px;padding-bottom:30px;padding-left:20px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-button" style=3D"font-size:0px;padding:0px=
+;word-break:break-word;" vertical-align=3D"middle">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:separate;width:100%;line-height:100%;">
+<tbody><tr>
+<td align=3D"center" bgcolor=3D"#F5F5F5" role=3D"presentation" style=3D"bor=
+der:none;border-bottom:solid 1px #F5F5F5;border-left:solid 1px #F5F5F5;bord=
+er-radius:0px;border-right:solid 1px #F5F5F5;border-top:solid 1px #F5F5F5;c=
+ursor:auto;font-style:normal;mso-padding-alt:50px 0px 50px 0px;background:#=
+F5F5F5;" valign=3D"middle">
+<a style=3D"color:#000; text-decoration:none; display:inline-block; backgro=
+und:#F5F5F5; font-family:&quot;Arial Black&quot;, &quot;Arial Bold&quot;, G=
+adget, sans-serif; font-size:25px; font-style:normal; font-weight:400; line=
+-height:100%; letter-spacing:0; margin:0; text-transform:none; padding:50px=
+ 0 50px 0; mso-padding-alt:0; border-radius:0" target=3D"_blank" href=3D"ht=
+tps://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+              Membership
+            </a>
+</td>
+</tr>
+</tbody></table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!--[if true]></td><![endif]-->
+<!--[if true]><td style=3D"vertical-align:top;width:320px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:top;wid=
+th:50%;">
+<!--[if !mso]><!--><div class=3D"mj-column-per-100 mj-outlook-group-fix com=
+ponent-wrapper mobile-only" style=3D"display:none; font-size:0; text-align:=
+left; direction:ltr; vertical-align:top; width:100%"><table border=3D"0" ce=
+llpadding=3D"0" cellspacing=3D"0" role=3D"presentation" style=3D"width:100%=
+;" width=3D"100%"><tbody><tr><td class=3D"" style=3D"vertical-align:top;pad=
+ding-top:5px;padding-right:20px;padding-bottom:10px;padding-left:10px;"><ta=
+ble border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentation" =
+style=3D"" width=3D"100%"><tbody><tr><td align=3D"center" class=3D"kl-butto=
+n" style=3D"font-size:0px;padding:0px;word-break:break-word;" vertical-alig=
+n=3D"middle"><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=
+=3D"border-collapse:separate;width:100%;line-height:100%;"><tbody><tr><td a=
+lign=3D"center" bgcolor=3D"#F5F5F5" role=3D"presentation" style=3D"border:n=
+one;border-bottom:solid 1px #F5F5F5;border-left:solid 1px #F5F5F5;border-ra=
+dius:0px;border-right:solid 1px #F5F5F5;border-top:solid 1px #F5F5F5;cursor=
+:auto;font-style:normal;mso-padding-alt:50px 0px 50px 0px;background:#F5F5F=
+5;" valign=3D"middle"><a style=3D"color:#000; text-decoration:none; display=
+:inline-block; background:#F5F5F5; font-family:&quot;Arial Black&quot;, &qu=
+ot;Arial Bold&quot;, Gadget, sans-serif; font-size:20px; font-style:normal;=
+ font-weight:400; line-height:100%; letter-spacing:0; margin:0; text-transf=
+orm:none; padding:50px 0 50px 0; mso-padding-alt:0; border-radius:0" target=
+=3D"_blank" href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED"> Community
+</a></td></tr></tbody></table></td></tr></tbody></table></td></tr></tbody><=
+/table></div><!--<![endif]--><!--[if !mso]><!--><div class=3D"mj-column-per=
+-100 mj-outlook-group-fix component-wrapper mobile-only" style=3D"display:n=
+one; font-size:0; text-align:left; direction:ltr; vertical-align:top; width=
+:100%"><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"pres=
+entation" style=3D"width:100%;" width=3D"100%"><tbody><tr><td class=3D"" st=
+yle=3D"vertical-align:top;padding-top:10px;padding-right:20px;padding-botto=
+m:30px;padding-left:10px;"><table border=3D"0" cellpadding=3D"0" cellspacin=
+g=3D"0" role=3D"presentation" style=3D"" width=3D"100%"><tbody><tr><td alig=
+n=3D"center" class=3D"kl-button" style=3D"font-size:0px;padding:0px;word-br=
+eak:break-word;" vertical-align=3D"middle"><table border=3D"0" cellpadding=
+=3D"0" cellspacing=3D"0" style=3D"border-collapse:separate;width:100%;line-=
+height:100%;"><tbody><tr><td align=3D"center" bgcolor=3D"#F5F5F5" role=3D"p=
+resentation" style=3D"border:none;border-bottom:solid 1px #F5F5F5;border-le=
+ft:solid 1px #F5F5F5;border-radius:0px;border-right:solid 1px #F5F5F5;borde=
+r-top:solid 1px #F5F5F5;cursor:auto;font-style:normal;mso-padding-alt:40px =
+0px 40px 0px;background:#F5F5F5;" valign=3D"middle"><a style=3D"color:#000;=
+ text-decoration:none; display:inline-block; background:#F5F5F5; font-famil=
+y:&quot;Arial Black&quot;, &quot;Arial Bold&quot;, Gadget, sans-serif; font=
+-size:20px; font-style:normal; font-weight:400; line-height:100%; letter-sp=
+acing:0; margin:0; text-transform:none; padding:40px 0 40px 0; mso-padding-=
+alt:0; border-radius:0" target=3D"_blank" href=3D"https://trk-creations.mat=
+tel.com/ls/click?upn=3DREDACTED"> Launch<br>Calendar
+</a></td></tr></tbody></table></td></tr></tbody></table></td></tr></tbody><=
+/table></div><!--<![endif]-->
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper desk=
+top-only" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-ali=
+gn:top;width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:5px;padding-right:20=
+px;padding-bottom:10px;padding-left:10px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-button" style=3D"font-size:0px;padding:0px=
+;word-break:break-word;" vertical-align=3D"middle">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:separate;width:100%;line-height:100%;">
+<tbody><tr>
+<td align=3D"center" bgcolor=3D"#F5F5F5" role=3D"presentation" style=3D"bor=
+der:none;border-bottom:solid 1px #F5F5F5;border-left:solid 1px #F5F5F5;bord=
+er-radius:0px;border-right:solid 1px #F5F5F5;border-top:solid 1px #F5F5F5;c=
+ursor:auto;font-style:normal;mso-padding-alt:50px 0px 50px 0px;background:#=
+F5F5F5;" valign=3D"middle">
+<a style=3D"color:#000; text-decoration:none; display:inline-block; backgro=
+und:#F5F5F5; font-family:&quot;Arial Black&quot;, &quot;Arial Bold&quot;, G=
+adget, sans-serif; font-size:25px; font-style:normal; font-weight:400; line=
+-height:100%; letter-spacing:0; margin:0; text-transform:none; padding:50px=
+ 0 50px 0; mso-padding-alt:0; border-radius:0" target=3D"_blank" href=3D"ht=
+tps://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+              Community
+            </a>
+</td>
+</tr>
+</tbody></table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper desk=
+top-only" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-ali=
+gn:top;width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"vertical-align:top;padding-top:10px;padding-right:2=
+0px;padding-bottom:30px;padding-left:10px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-button" style=3D"font-size:0px;padding:0px=
+;word-break:break-word;" vertical-align=3D"middle">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:separate;width:100%;line-height:100%;">
+<tbody><tr>
+<td align=3D"center" bgcolor=3D"#F5F5F5" role=3D"presentation" style=3D"bor=
+der:none;border-bottom:solid 1px #F5F5F5;border-left:solid 1px #F5F5F5;bord=
+er-radius:0px;border-right:solid 1px #F5F5F5;border-top:solid 1px #F5F5F5;c=
+ursor:auto;font-style:normal;mso-padding-alt:50px 0px 50px 0px;background:#=
+F5F5F5;" valign=3D"middle">
+<a style=3D"color:#000; text-decoration:none; display:inline-block; backgro=
+und:#F5F5F5; font-family:&quot;Arial Black&quot;, &quot;Arial Bold&quot;, G=
+adget, sans-serif; font-size:25px; font-style:normal; font-weight:400; line=
+-height:100%; letter-spacing:0; margin:0; text-transform:none; padding:50px=
+ 0 50px 0; mso-padding-alt:0; border-radius:0" target=3D"_blank" href=3D"ht=
+tps://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+              Launch Calendar
+            </a>
+</td>
+</tr>
+</tbody></table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+</div>
+<!--[if mso | IE]></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" cl=
+ass=3D"kl-section" role=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" class=3D"kl-section-outlook" style=3D"width:640px;" width=
+=3D"640" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-height-ru=
+le:exactly;"><![endif]-->
+<div style=3D"margin:0px auto;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><table align=3D"center" border=3D"0" cellpadding=3D"0"=
+ cellspacing=3D"0" class=3D"" style=3D"width:640px;" width=3D"640" bgcolor=
+=3D"#FFFFFF" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-heigh=
+t-rule:exactly;"><![endif]-->
+<div style=3D"background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;b=
+order-radius:0px 0px 0px 0px;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"background:#FFFFFF;background-color:#FFFFFF;wi=
+dth:100%;border-radius:0px 0px 0px 0px;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:20px 0;padding-bottom:0px;=
+padding-left:0px;padding-right:0px;padding-top:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><![endif]-->
+<div class=3D"content-padding">
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row colstack" style=3D"display:table;table-layout:fixed;wi=
+dth:100%;">
+<!--[if true]><td style=3D"vertical-align:middle;width:640px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:middle;=
+width:100%;">
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper desk=
+top-only" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-ali=
+gn:top;width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"background-color:#000000;vertical-align:top;padding=
+-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-image" style=3D"font-size:0px;word-break:b=
+reak-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:collapse;border-spacing:0px;">
+<tbody>
+<tr>
+<td class=3D"kl-img-base-auto-width" style=3D"border:0;padding:0px 0px 0px =
+0px;width:640px;" valign=3D"top">
+<a class=3D"kl-img-link" style=3D"color:#000; text-decoration:none; display=
+:block" href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+<img alt=3D"Let's Create What's Next" src=3D"https://d3k81ch9hvuctc.cloudfr=
+ont.net/company/RbzuTn/images/47a9cbf0-16a1-4c10-8a7f-6c50fa2b5397.jpeg" st=
+yle=3D"display:block;outline:none;text-decoration:none;height:auto;font-siz=
+e:13px;width:100%;" title=3D"Let's Create What's Next" width=3D"640">
+</a>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if !mso]><!--><div class=3D"mj-column-per-100 mj-outlook-group-fix com=
+ponent-wrapper mobile-only" style=3D"display:none; font-size:0; text-align:=
+left; direction:ltr; vertical-align:top; width:100%"><table border=3D"0" ce=
+llpadding=3D"0" cellspacing=3D"0" role=3D"presentation" style=3D"width:100%=
+;" width=3D"100%"><tbody><tr><td class=3D"" style=3D"vertical-align:top;pad=
+ding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;"><table=
+ border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentation" sty=
+le=3D"" width=3D"100%"><tbody><tr><td align=3D"center" class=3D"kl-image" s=
+tyle=3D"font-size:0px;word-break:break-word;"><table border=3D"0" cellpaddi=
+ng=3D"0" cellspacing=3D"0" style=3D"border-collapse:collapse;border-spacing=
+:0px;"><tbody><tr><td class=3D"kl-img-base-auto-width" style=3D"border:0;pa=
+dding:0px 0px 0px 0px;width:640px;" valign=3D"top"><a class=3D"kl-img-link"=
+ style=3D"color:#000; text-decoration:none; display:block" href=3D"https://=
+trk-creations.mattel.com/ls/click?upn=3DREDACTED"><img alt=3D"Let's Create =
+What's Next" src=3D"https://d3k81ch9hvuctc.cloudfront.net/company/RbzuTn/im=
+ages/7589c1d5-cf27-471d-9b6d-d611264a4e12.jpeg" style=3D"display:block;outl=
+ine:none;text-decoration:none;height:auto;font-size:13px;width:100%;" title=
+=3D"Let's Create What's Next" width=3D"640"></a></td></tr></tbody></table><=
+/td></tr></tbody></table></td></tr></tbody></table></div><!--<![endif]-->
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper desk=
+top-only" style=3D"font-size:0px;text-align:left;direction:ltr;vertical-ali=
+gn:top;width:100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"background-color:#000000;vertical-align:top;padding=
+-top:35px;padding-right:10px;padding-bottom:35px;padding-left:10px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-table" style=3D"font-size:0px;padding:0px;wo=
+rd-break:break-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"color:#000=
+000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13px;line-he=
+ight:22px;table-layout:fixed;width:100%;border:none;" width=3D"100%">
+<thead>
+</thead>
+<tbody>
+<tr>
+<td class=3D"kl-table-subblock" style=3D"width:auto;overflow:hidden;border-=
+right:solid 1px #FFFFFF;vertical-align:middle;padding-top:15px;padding-righ=
+t:0px;padding-bottom:15px;padding-left:0px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3 style=3D"text-align: center;"><s=
+pan style=3D"color: rgb(255, 255, 255); font-size: 15px; font-family: Arial=
+, sans-serif; font-weight: 400; font-style: normal;"><a style=3D"color:rgb(=
+255, 255, 255); text-decoration:none; font-family:Arial, sans-serif; font-w=
+eight:400; font-style:normal" href=3D"https://trk-creations.mattel.com/ls/c=
+lick?upn=3DREDACTED">Privacy Policy</a></span></h3></div>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:auto;overflow:hidden;border-=
+right:solid 1px #FFFFFF;vertical-align:middle;padding-top:15px;padding-righ=
+t:0px;padding-bottom:15px;padding-left:0px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3 style=3D"text-align: center;"><s=
+pan style=3D"color: rgb(255, 255, 255); font-size: 15px; font-family: Arial=
+, sans-serif; font-weight: 400; font-style: normal;"><a style=3D"color:rgb(=
+255, 255, 255); text-decoration:none; font-family:Arial, sans-serif; font-w=
+eight:400; font-style:normal" href=3D"https://trk-creations.mattel.com/ls/c=
+lick?upn=3DREDACTED">Terms &amp; Conditions</a></span></h3></div>
+</td>
+<td class=3D"kl-table-subblock" style=3D"width:auto;overflow:hidden;vertica=
+l-align:middle;padding-top:15px;padding-right:0px;padding-bottom:15px;paddi=
+ng-left:0px;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3 style=3D"text-align: center;"><s=
+pan style=3D"font-family: Arial, sans-serif; font-weight: 400; font-style: =
+normal;"><a style=3D"color:#000; text-decoration:none; font-family:Arial, s=
+ans-serif; font-weight:400; font-style:normal" href=3D"https://trk-creation=
+s.mattel.com/ls/click?upn=3DREDACTED"><span sty=
+le=3D"color: #ffffff;"><span style=3D"font-size: 15px;">Customer Service</s=
+pan></span></a></span></h3></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if !mso]><!--><div class=3D"mj-column-per-100 mj-outlook-group-fix com=
+ponent-wrapper mobile-only" style=3D"display:none; font-size:0; text-align:=
+left; direction:ltr; vertical-align:top; width:100%"><table border=3D"0" ce=
+llpadding=3D"0" cellspacing=3D"0" role=3D"presentation" style=3D"width:100%=
+;" width=3D"100%"><tbody><tr><td class=3D"" style=3D"background-color:#0000=
+00;vertical-align:top;padding-top:35px;padding-right:10px;padding-bottom:35=
+px;padding-left:10px;"><table border=3D"0" cellpadding=3D"0" cellspacing=3D=
+"0" role=3D"presentation" style=3D"" width=3D"100%"><tbody><tr><td align=3D=
+"left" class=3D"kl-table" style=3D"font-size:0px;padding:0px;word-break:bre=
+ak-word;"><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"=
+color:#000000;font-family:Ubuntu, Helvetica, Arial, sans-serif;font-size:13=
+px;line-height:22px;table-layout:fixed;width:100%;border:none;" width=3D"10=
+0%"><thead></thead><tbody><tr><td class=3D"kl-table-subblock" style=3D"widt=
+h:auto;overflow:hidden;border-right:solid 1px #FFFFFF;vertical-align:middle=
+;padding-top:15px;padding-right:0px;padding-bottom:15px;padding-left:0px;">=
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3 style=3D"text-align: center;"><s=
+pan style=3D"color: rgb(255, 255, 255); font-size: 15px; font-family: Arial=
+, sans-serif; font-weight: 400; font-style: normal;"><a style=3D"color:rgb(=
+255, 255, 255); text-decoration:none; font-family:Arial, sans-serif; font-w=
+eight:400; font-style:normal" href=3D"https://trk-creations.mattel.com/ls/c=
+lick?upn=3DREDACTED">Privacy</a></span></h3><h3=
+ style=3D"text-align: center;"><span style=3D"color: rgb(255, 255, 255); fo=
+nt-size: 15px;"><a style=3D"color:rgb(255, 255, 255); text-decoration:none"=
+ href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED"><span style=3D"font-family: Arial, sans-serif;">Policy</span></=
+a></span></h3></div></td><td class=3D"kl-table-subblock" style=3D"width:aut=
+o;overflow:hidden;border-right:solid 1px #FFFFFF;vertical-align:middle;padd=
+ing-top:15px;padding-right:0px;padding-bottom:15px;padding-left:0px;"><div =
+style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;font-si=
+ze:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-height:1.=
+3;text-align:left;color:#000000;"><h3 style=3D"text-align: center;"><span s=
+tyle=3D"color: rgb(255, 255, 255); font-size: 15px;"><a style=3D"color:rgb(=
+255, 255, 255); text-decoration:none; font-family:Kanit, Arial, sans-serif;=
+ font-weight:600; font-style:normal" href=3D"https://trk-creations.mattel.c=
+om/ls/click?upn=3DREDACTED"><span style=3D"font-family: Arial, sans=
+-serif;">Terms &amp;</span></a></span></h3><h3 style=3D"text-align: center;=
+"><span style=3D"color: rgb(255, 255, 255); font-size: 15px;"><a style=3D"c=
+olor:rgb(255, 255, 255); text-decoration:none" href=3D"https://trk-creation=
+s.mattel.com/ls/click?upn=3DREDACTED"><span style=3D"font-family: Ari=
+al, sans-serif;">Conditions</span></a></span></h3></div></td><td class=3D"k=
+l-table-subblock" style=3D"width:auto;overflow:hidden;vertical-align:middle=
+;padding-top:15px;padding-right:0px;padding-bottom:15px;padding-left:0px;">=
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3 style=3D"text-align: center;"><a=
+ style=3D"color:#000; text-decoration:none; font-family:Arial, sans-serif; =
+font-weight:400; font-style:normal" href=3D"https://trk-creations.mattel.co=
+m/ls/click?upn=3DREDACTED"><span style=3D"color: =
+#ffffff;"><span style=3D"font-size: 15px;">Customer</span></span></a></h3><=
+h3 style=3D"text-align: center;"><a style=3D"color:#000; text-decoration:no=
+ne" href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED"><span style=3D"color: #ffffff;"><span style=3D"font-size: 15=
+px;">Service</span></span></a></h3></div></td></tr></tbody></table></td></t=
+r></tbody></table></td></tr></tbody></table></div><!--<![endif]-->
+</div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+</div>
+<!--[if mso | IE]></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" cl=
+ass=3D"kl-section" role=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td>
+<!--[if mso | IE]><table align=3D"center" border=3D"0" cellpadding=3D"0" ce=
+llspacing=3D"0" class=3D"kl-section-outlook" style=3D"width:640px;" width=
+=3D"640" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-height-ru=
+le:exactly;"><![endif]-->
+<div style=3D"margin:0px auto;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"width:100%;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><table align=3D"center" border=3D"0" cellpadding=3D"0"=
+ cellspacing=3D"0" class=3D"" style=3D"width:640px;" width=3D"640" bgcolor=
+=3D"#FFFFFF" ><tr><td style=3D"line-height:0px;font-size:0px;mso-line-heigh=
+t-rule:exactly;"><![endif]-->
+<div style=3D"background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;b=
+order-radius:0px 0px 0px 0px;max-width:640px;">
+<table align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" ro=
+le=3D"presentation" style=3D"background:#FFFFFF;background-color:#FFFFFF;wi=
+dth:100%;border-radius:0px 0px 0px 0px;">
+<tbody>
+<tr>
+<td style=3D"direction:ltr;font-size:0px;padding:20px 0;padding-bottom:0px;=
+padding-left:0px;padding-right:0px;padding-top:0px;text-align:center;">
+<!--[if mso | IE]><table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0"><![endif]-->
+<div class=3D"content-padding kl-last">
+<!--[if true]><table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" width=
+=3D"640" style=3D"width:640px;direction:ltr"><tr><![endif]-->
+<div class=3D"kl-row colstack" style=3D"display:table;table-layout:fixed;wi=
+dth:100%;">
+<!--[if true]><td style=3D"vertical-align:middle;width:640px;"><![endif]-->
+<div class=3D"kl-column" style=3D"display:table-cell;vertical-align:middle;=
+width:100%;">
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"background-color:#000000;vertical-align:t=
+op;padding-top:25px;padding-right:20px;padding-bottom:20px;padding-left:20p=
+x;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;word-bre=
+ak:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3 style=3D"text-align: center;"><s=
+pan style=3D"color: #737373; font-size: 12px; font-weight: normal;">
+<h3 style=3D"text-align: center;"><span style=3D"font-size: 12px; color: rg=
+b(115, 115, 115);"><a style=3D"color:rgb(115, 115, 115); text-decoration:un=
+derline" href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED">Update Preferences</a></span><span style=3D"f=
+ont-size: 12px; color: rgb(115, 115, 115);"> or <a style=3D"color:rgb(115, =
+115, 115); text-decoration:underline" href=3D"https://trk-creations.mattel.=
+com/ls/click?upn=3DREDACTED">Unsubscribe</a=
+></span><span style=3D"font-size: 12px; color: rgb(115, 115, 115);"> here.<=
+br>You will continue to receive transactional and account-related emails.</=
+span></h3>
+<div><span style=3D"color: #737373; font-size: 12px; font-weight: normal;">=
+<span style=3D"font-size: 12px; color: rgb(115, 115, 115);">&nbsp;</span></=
+span></div>
+</span></h3>
+<h3 style=3D"text-align: center;"><span style=3D"color: #737373; font-size:=
+ 12px; font-weight: normal;">Please do not respond to this email.</span><br=
+><span style=3D"color: #737373; font-size: 12px; font-weight: normal;">For =
+consistent delivery, add </span><span style=3D"text-decoration: underline; =
+color: #737373; font-size: 12px; font-weight: normal;"><a href=3D"mailto:or=
+ders@mattel.com" style=3D"color:#737373; text-decoration:underline">orders@=
+mattel.com</a></span><span style=3D"color: #737373; font-size: 12px; font-w=
+eight: normal;"> to your address book.</span><span style=3D"color: #737373;=
+ font-size: 12px; font-weight: normal;">
+<h3 style=3D"text-align: center;">&nbsp;</h3>
+</span></h3></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"mob-no-spc" style=3D"background-color:#000000;vertical-align:t=
+op;padding-top:10px;padding-right:20px;padding-bottom:10px;padding-left:20p=
+x;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"left" class=3D"kl-text" style=3D"font-size:0px;padding:0px;pad=
+ding-top:0px;padding-right:0px;padding-bottom:0px;padding-left:0px;word-bre=
+ak:break-word;">
+<div style=3D"font-family:Arial, 'Helvetica Neue', Helvetica, sans-serif;fo=
+nt-size:20px;font-style:normal;font-weight:400;letter-spacing:0px;line-heig=
+ht:1.3;text-align:left;color:#000000;"><h3 style=3D"text-align: center;"><s=
+pan style=3D"color: #737373; font-size: 12px; font-weight: normal;">=C2=A92=
+026 Mattel</span><br><span style=3D"color: #737373; font-size: 12px; font-w=
+eight: normal;">Mattel, Inc. 333 Continental Blvd.,</span><br><span style=
+=3D"color: #737373; font-size: 12px; font-weight: normal;">El Segundo, CA 9=
+0245, USA</span></h3></div>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class=3D"mj-column-per-100 mj-outlook-group-fix component-wrapper" sty=
+le=3D"font-size:0px;text-align:left;direction:ltr;vertical-align:top;width:=
+100%;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"width:100%;" width=3D"100%">
+<tbody>
+<tr>
+<td class=3D"" style=3D"background-color:#000000;vertical-align:top;padding=
+-top:20px;padding-right:0px;padding-bottom:45px;padding-left:0px;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentatio=
+n" style=3D"" width=3D"100%">
+<tbody>
+<tr>
+<td align=3D"center" class=3D"kl-image" style=3D"font-size:0px;word-break:b=
+reak-word;">
+<table border=3D"0" cellpadding=3D"0" cellspacing=3D"0" style=3D"border-col=
+lapse:collapse;border-spacing:0px;">
+<tbody>
+<tr>
+<td class=3D"" style=3D"border:0;padding:0px 0px 0px 0px;width:60px;" valig=
+n=3D"top">
+<a class=3D"kl-img-link" style=3D"color:#000; text-decoration:none; display=
+:block" href=3D"https://trk-creations.mattel.com/ls/click?upn=3DREDACTED">
+<img alt=3D"Mattel Creations Logo" src=3D"https://d3k81ch9hvuctc.cloudfront=
+.net/company/RbzuTn/images/1f9edd20-9104-427e-9906-3e526a547a5b.png" style=
+=3D"display:block;outline:none;text-decoration:none;height:auto;font-size:1=
+3px;width:100%;" title=3D"Mattel Creations Logo" width=3D"60">
+</a>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!--[if true]></td><![endif]-->
+</div>
+<!--[if true]></tr></table><![endif]-->
+</div>
+<!--[if mso | IE]></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!--[if mso | IE]></td></tr></table><![endif]-->
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- TRACKING_PIXEL_BOTTOM -->
+
+<img src=3D"https://trk-creations.mattel.com/wf/open?upn=3DREDACTED" alt=3D"" width=3D"1" height=3D"1" bord=
+er=3D"0" style=3D"height:1px !important;width:1px !important;border-width:0=
+ !important;margin-top:0 !important;margin-bottom:0 !important;margin-right=
+:0 !important;margin-left:0 !important;padding-top:0 !important;padding-bot=
+tom:0 !important;padding-right:0 !important;padding-left:0 !important;"/></=
+body></html>
+--fd892bc4b0a531aac220b6933a0f31971d0dd27ed6cc19979dd87f307a70--

@@ -3,9 +3,9 @@ import sys
 import socket
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
-from flask import Flask, jsonify, request, render_template
+from flask import Flask, jsonify, request, render_template, send_from_directory, Response
 from flask_cors import CORS
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -13,6 +13,13 @@ import paths
 import database
 import email_parser as ep
 import ebay_api
+import ebay_listing
+import listing_ai
+import kmart_tracker
+import courier_tracker
+import db_sync
+import drop_recap
+import product_images
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -89,7 +96,11 @@ def _wait_for_flask(port: int, timeout: float = 10.0) -> bool:
     return False
 
 
-_DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU"}
+_VALID_THEMES = ("money-ink", "daylight", "midnight")
+_DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU", "tax_rate": None,
+                        "onboarding_complete": False, "theme": "money-ink",
+                        "fx_margin_pct": 3.0,
+                        "presale_window_business_days": 40}
 
 
 def load_config():
@@ -144,11 +155,122 @@ def reschedule_checker(cfg):
         )
 
 
+def run_kmart_check():
+    try:
+        result = kmart_tracker.check_open_orders(load_config(), database)
+        logging.getLogger("margin_mate").info("kmart tracker run: %s", result)
+    except Exception as e:
+        logging.getLogger("margin_mate").error("kmart tracker run failed: %s", e)
+
+
+def reschedule_kmart_tracker(cfg):
+    kmart = cfg.get("kmart", {})
+    if scheduler.get_job("kmart_check"):
+        scheduler.remove_job("kmart_check")
+    if kmart.get("auto_check") and kmart.get("email") and kmart.get("password"):
+        hours = max(1, int(kmart.get("check_interval_hours", 6)))
+        scheduler.add_job(
+            run_kmart_check, "interval", hours=hours,
+            id="kmart_check", misfire_grace_time=600,
+        )
+
+
+def run_courier_check():
+    try:
+        verify = load_config().get("tracking", {}).get("verify")
+        result = courier_tracker.poll_open_trackings(database, verify=verify)
+        logging.getLogger("margin_mate").info("courier tracker run: %s", result)
+    except Exception as e:
+        logging.getLogger("margin_mate").error("courier tracker run failed: %s", e)
+
+
+def reschedule_courier_tracker(cfg):
+    tracking = cfg.get("tracking", {})
+    if scheduler.get_job("courier_check"):
+        scheduler.remove_job("courier_check")
+    if tracking.get("auto_check", True):
+        hours = max(1, int(tracking.get("check_interval_hours", 6)))
+        scheduler.add_job(
+            run_courier_check, "interval", hours=hours,
+            id="courier_check", misfire_grace_time=600,
+        )
+
+
+def run_daily_reminders():
+    """Discord alerts for presell lead time and upcoming subscription charges."""
+    try:
+        import discord_notify
+        import reminders
+        result = reminders.run_daily_reminders(load_config(), database, discord_notify)
+        logging.getLogger("margin_mate").info("daily reminders: %s", result)
+    except Exception as e:
+        logging.getLogger("margin_mate").error("daily reminders failed: %s", e)
+
+
+def reschedule_reminders(cfg):
+    """Daily reminder sweep at a predictable local hour, PLUS a catch-up shortly
+    after launch.
+
+    The cron alone isn't enough on the desktop: this app is opened and closed,
+    not left running, so a 9am job simply never fires and due subscription
+    charges are never posted. The catch-up makes "open the app" the trigger.
+    Both paths are idempotent — posting is guarded by the cycle roll and alerts
+    by the notifications log — so running twice in a day is harmless."""
+    discord = cfg.get("discord", {})
+    for job_id in ("daily_reminders", "reminders_catchup"):
+        if scheduler.get_job(job_id):
+            scheduler.remove_job(job_id)
+    if discord.get("enabled", True):
+        hour = max(0, min(23, int(discord.get("hour", 9))))
+        scheduler.add_job(
+            run_daily_reminders, "cron", hour=hour, minute=0,
+            id="daily_reminders", misfire_grace_time=6 * 3600,
+        )
+        # 20s in, so the UI is up first and a slow webhook can't delay launch.
+        scheduler.add_job(
+            run_daily_reminders, "date",
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=20),
+            id="reminders_catchup", misfire_grace_time=300,
+        )
+
+
+def run_kmart_catalog_sync():
+    try:
+        import kmart_catalog
+        result = kmart_catalog.sync_categories(load_config(), database)
+        logging.getLogger("margin_mate").info("kmart catalog sync: %s", result)
+    except Exception as e:
+        logging.getLogger("margin_mate").error("kmart catalog sync failed: %s", e)
+
+
+def reschedule_kmart_catalog_sync(cfg):
+    sync = cfg.get("kmart", {}).get("catalog_sync", {})
+    if scheduler.get_job("kmart_catalog_sync"):
+        scheduler.remove_job("kmart_catalog_sync")
+    if sync.get("enabled"):
+        hours = max(6, int(sync.get("interval_hours", 24)))
+        scheduler.add_job(
+            run_kmart_catalog_sync, "interval", hours=hours,
+            id="kmart_catalog_sync", misfire_grace_time=3600,
+        )
+
+
 # ── Frontend ──────────────────────────────────────────────────────────────────
 
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/sw.js")
+def service_worker():
+    """Serve the service worker from the root so its scope covers the whole app
+    (a worker under /static/ could only control /static/)."""
+    resp = send_from_directory(app.static_folder + "/js", "sw.js",
+                               mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"      # always revalidate the worker itself
+    return resp
 
 
 # ── Orders API ────────────────────────────────────────────────────────────────
@@ -176,8 +298,12 @@ def api_add_order():
 
 @app.route("/api/orders/<int:order_id>", methods=["PUT"])
 def api_update_order(order_id):
-    ok = database.update_order(order_id, request.json or {})
-    return jsonify({"success": ok})
+    result = database.update_order(order_id, request.json or {})
+    if not result:
+        return jsonify({"success": False, "error": "Order not found"}), 404
+    # `warning` is set when the edit changed stock we couldn't safely rebuild
+    # (e.g. units already sold) — the UI surfaces it rather than failing.
+    return jsonify({"success": True, "warning": result.get("warning")})
 
 
 @app.route("/api/orders/<int:order_id>", methods=["DELETE"])
@@ -223,21 +349,463 @@ def api_dashboard():
     return jsonify(database.get_dashboard())
 
 
+@app.route("/api/demo/load", methods=["POST"])
+def api_demo_load():
+    return jsonify({"success": True, "counts": database.load_demo_data()})
+
+
+@app.route("/api/demo/clear", methods=["POST"])
+def api_demo_clear():
+    return jsonify({"success": True, "counts": database.clear_demo_data()})
+
+
+@app.route("/api/demo/status", methods=["GET"])
+def api_demo_status():
+    return jsonify(database.demo_status())
+
+
+# ── Parse-failure review queue ───────────────────────────────────────────────
+
+@app.route("/api/review", methods=["GET"])
+def api_review_list():
+    return jsonify(database.get_parse_failures())
+
+
+@app.route("/api/review/<int:failure_id>/resolve", methods=["POST"])
+def api_review_resolve(failure_id):
+    database.resolve_parse_failure(failure_id)
+    return jsonify({"success": True})
+
+
 # ── Email API ─────────────────────────────────────────────────────────────────
 
 @app.route("/api/email/check", methods=["POST"])
 def api_email_check():
+    """Scan the inbox. `since` (YYYY-MM-DD) scans from that date to today;
+    `today_only` scans just today; neither uses the configured scan_days_back."""
     data = request.json or {}
-    days = 0 if data.get("today_only") else None
+    days = None
+    if data.get("today_only"):
+        days = 0
+    elif data.get("since"):
+        try:
+            start = datetime.strptime(str(data["since"])[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"error": "since must be YYYY-MM-DD"}), 400
+        today = datetime.now(timezone.utc).date()
+        if start > today:
+            return jsonify({"error": "That date is in the future."}), 400
+        days = (today - start).days
     t = threading.Thread(target=run_email_check, kwargs={"days_override": days}, daemon=True)
     t.start()
-    return jsonify({"success": True})
+    return jsonify({"success": True, "days": days})
 
 
 
 @app.route("/api/email/status", methods=["GET"])
 def api_email_status():
     return jsonify(email_status)
+
+
+@app.route("/api/ebay/trailing-sales", methods=["GET"])
+def api_ebay_trailing_sales():
+    """Trailing-12-month eBay sales + the fee tier they imply, so the Settings
+    toggle can be checked against reality rather than guessed."""
+    return jsonify(database.get_ebay_trailing_sales())
+
+
+# ── Bot service income ───────────────────────────────────────────────────────
+
+@app.route("/api/bot-income", methods=["GET"])
+def api_get_bot_income():
+    return jsonify(database.get_bot_income(request.args.get("status")))
+
+
+@app.route("/api/bot-income/parse", methods=["POST"])
+def api_parse_bot_message():
+    """Preview a pasted cook report. Parses only — nothing is saved until the
+    user confirms, so a misread can't quietly create income rows."""
+    import bot_message
+    data = request.json or {}
+    text = data.get("text", "")
+    if not str(text).strip():
+        return jsonify({"error": "Paste a message first"}), 400
+    # use_ai: None lets the rules parser win when it reads the message cleanly
+    # and only pays for a model call when it doesn't; True forces a re-read.
+    return jsonify(bot_message.parse_report(
+        text, cfg=load_config(), use_ai=data.get("use_ai")))
+
+
+@app.route("/api/bot-income/import", methods=["POST"])
+def api_import_bot_message():
+    """Create one income row per job from a reviewed report."""
+    data = request.json or {}
+    client = (data.get("client") or "").strip()
+    jobs = data.get("jobs") or []
+    if not jobs:
+        return jsonify({"error": "Nothing to import"}), 400
+    # A per-checkout report names a different client on every block, so the
+    # top-level one is only required when the jobs don't carry their own.
+    if not client and not all((j.get("client") or "").strip() for j in jobs):
+        return jsonify({"error": "Client is required"}), 400
+
+    created, errors = [], []
+    for job in jobs:
+        try:
+            created.append(database.add_bot_income({
+                "client": (job.get("client") or "").strip() or client,
+                "drop_name": job.get("drop_name"),
+                "fee": job.get("fee"),
+                "checkouts": job.get("checkouts"),
+                "income_date": data.get("income_date"),
+                "status": data.get("status") or "unpaid",
+                # Checkout links are used to verify the count at parse time but
+                # deliberately not stored — they're dead URLs once the drop is
+                # over and only bloat the notes field.
+                "notes": job.get("notes") or None,
+            }))
+        except ValueError as e:
+            errors.append(f"{job.get('drop_name', '?')}: {e}")
+    return jsonify({"success": True, "created": len(created), "errors": errors}), 201
+
+
+@app.route("/api/bot-income/stats", methods=["GET"])
+def api_bot_income_stats():
+    return jsonify(database.get_bot_income_stats(
+        request.args.get("start"), request.args.get("end")))
+
+
+@app.route("/api/bot-income", methods=["POST"])
+def api_add_bot_income():
+    try:
+        new_id = database.add_bot_income(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, "id": new_id}), 201
+
+
+@app.route("/api/bot-income/<int:income_id>", methods=["PUT"])
+def api_update_bot_income(income_id):
+    try:
+        ok = database.update_bot_income(income_id, request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not ok:
+        return jsonify({"error": "Entry not found or nothing to update"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/bot-income/<int:income_id>", methods=["DELETE"])
+def api_delete_bot_income(income_id):
+    if not database.delete_bot_income(income_id):
+        return jsonify({"error": "Entry not found"}), 404
+    return jsonify({"success": True})
+
+
+# ── Presales ─────────────────────────────────────────────────────────────────
+
+@app.route("/api/presales/candidates", methods=["GET"])
+def api_presale_candidates():
+    """Orders you can presell against: shipped, or landing inside the window."""
+    cfg = load_config()
+    return jsonify({
+        "window_business_days": database.presale_window_days(cfg),
+        "items": database.get_presale_candidates(cfg),
+    })
+
+
+@app.route("/api/orders/<int:order_id>/expected-arrival", methods=["PUT"])
+def api_set_expected_arrival(order_id):
+    """The user's own arrival date, for orders no email or courier dated.
+    Empty clears it and hands the order back to the parsed sources."""
+    value = (request.json or {}).get("expected_arrival") or None
+    if not database.update_order(order_id, {"expected_arrival": value}):
+        return jsonify({"error": "Order not found"}), 404
+    return jsonify({"success": True, "expected_arrival": value})
+
+
+@app.route("/api/presales", methods=["GET"])
+def api_get_presales():
+    return jsonify(database.get_presales(request.args.get("status")))
+
+
+@app.route("/api/presales", methods=["POST"])
+def api_add_presale():
+    try:
+        pid = database.add_presale(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, "id": pid}), 201
+
+
+@app.route("/api/presales/<int:presale_id>/status", methods=["POST"])
+def api_set_presale_status(presale_id):
+    status = (request.json or {}).get("status", "")
+    try:
+        ok = database.set_presale_status(presale_id, status)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not ok:
+        return jsonify({"error": "Presale not found"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/presales/bundle", methods=["POST"])
+def api_add_presale_bundle():
+    """Several items sold to one customer for one price."""
+    try:
+        result = database.add_presale_bundle(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, **result}), 201
+
+
+@app.route("/api/presales/<int:presale_id>/arrived", methods=["POST"])
+def api_presale_arrived(presale_id):
+    """The goods landed: stock comes in and the presold units become a sale."""
+    data = request.json or {}
+    result, err = database.mark_presale_arrived(presale_id, data.get("sale_date"))
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(result)
+
+
+@app.route("/api/presales/<int:presale_id>", methods=["DELETE"])
+def api_delete_presale(presale_id):
+    if not database.delete_presale(presale_id):
+        return jsonify({"error": "Presale not found"}), 404
+    return jsonify({"success": True})
+
+
+# ── Product name matching ────────────────────────────────────────────────────
+
+@app.route("/api/matching/queue", methods=["GET"])
+def api_match_queue():
+    """Names the matcher wasn't confident enough to link on its own."""
+    return jsonify(database.get_match_queue(request.args.get("status", "pending")))
+
+
+@app.route("/api/matching/queue/<int:queue_id>/resolve", methods=["POST"])
+def api_resolve_match(queue_id):
+    """Apply the user's choice. inventory_id null records a confirmed 'no match'
+    so the same wording is never queued again."""
+    data = request.json or {}
+    inv_id = data.get("inventory_id")
+    if not database.resolve_match(queue_id, inv_id):
+        return jsonify({"error": "Queue item not found"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/matching/test", methods=["POST"])
+def api_match_test():
+    """Resolve a single name — used by the UI to preview a match."""
+    import product_matcher
+    data = request.json or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "name is required"}), 400
+    try:
+        return jsonify(product_matcher.match_product(
+            database, name, retailer=data.get("retailer"), cfg=load_config()))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route("/api/inventory/duplicates", methods=["GET"])
+def api_inventory_duplicates():
+    """Inventory rows that look like the same product split across two lines."""
+    import inventory_dedupe
+    try:
+        return jsonify(inventory_dedupe.find_duplicates(
+            database, cfg=load_config(),
+            recheck=request.args.get("recheck") == "1"))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route("/api/inventory/merge", methods=["POST"])
+def api_inventory_merge():
+    """Fold one inventory row into another. Destructive, so the UI confirms."""
+    data = request.json or {}
+    try:
+        return jsonify(database.merge_inventory_items(
+            data.get("keep_id"), data.get("drop_id")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/inventory/not-duplicate", methods=["POST"])
+def api_inventory_not_duplicate():
+    """Remember that two names are different products, so the scan drops them."""
+    data = request.json or {}
+    a, b = (data.get("name_a") or "").strip(), (data.get("name_b") or "").strip()
+    if not a or not b:
+        return jsonify({"error": "name_a and name_b are required"}), 400
+    database.reject_duplicate(a, b)
+    return jsonify({"success": True})
+
+
+# ── Fetcher: review order emails before importing ────────────────────────────
+
+@app.route("/api/fetcher/merchants", methods=["GET"])
+def api_fetcher_merchants():
+    """The retailers we have parsers for, for the Fetcher's dropdown."""
+    cfg = load_config()
+    names = [m for m in cfg.get("merchants", {}).keys()
+             if ep.PARSERS.get(m.lower()) or ep.rp.find_parser is not None]
+    return jsonify(sorted(names))
+
+
+@app.route("/api/fetcher/accounts", methods=["GET"])
+def api_fetcher_accounts():
+    """The configured mailboxes, for the Fetcher's account picker. Usernames
+    only — passwords never leave the config."""
+    accounts = ep._get_imap_accounts(load_config().get("imap", {}))
+    return jsonify([{"username": a.get("username"), "host": a.get("host")}
+                    for a in accounts])
+
+
+@app.route("/api/fetcher/fetch", methods=["POST"])
+def api_fetcher_fetch():
+    """Dry-run: fetch + parse order emails for a date range / retailer / mailbox
+    and return them for review. Writes nothing."""
+    data = request.json or {}
+    since = data.get("since")
+    before = data.get("before")
+    merchant = data.get("merchant") or None
+    account = data.get("account") or None
+    for label, val in (("since", since), ("before", before)):
+        if val:
+            try:
+                datetime.strptime(str(val)[:10], "%Y-%m-%d")
+            except ValueError:
+                return jsonify({"error": f"{label} must be YYYY-MM-DD"}), 400
+    try:
+        checker = ep.EmailChecker(load_config())
+        candidates = checker.collect_candidates(
+            merchant_filter=merchant, since=since, before=before,
+            account_filter=account)
+        return jsonify({"candidates": candidates, "count": len(candidates)})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Fetch failed: {e}"}), 502
+
+
+@app.route("/api/fetcher/commit", methods=["POST"])
+def api_fetcher_commit():
+    """Import only the candidates the user selected. Each item is the `order`
+    payload (plus optional `items`) from a prior /fetch response."""
+    data = request.json or {}
+    selected = data.get("orders") or []
+    added, skipped = 0, 0
+    for entry in selected:
+        order = entry.get("order") or entry
+        items = entry.get("items") or []
+        if not order.get("email_uid"):
+            skipped += 1
+            continue
+        try:
+            if database.save_order_record(order, items) is not None:
+                added += 1
+            else:
+                skipped += 1          # duplicate email_uid, already imported
+        except Exception:
+            skipped += 1
+    return jsonify({"success": True, "added": added, "skipped": skipped})
+
+
+
+# ── Database sync (two machines, one ledger) ──────────────────────────────────
+
+@app.route("/api/sync/status", methods=["GET"])
+def api_sync_status():
+    return jsonify(db_sync.status(database.DB_PATH, load_config()))
+
+
+@app.route("/api/sync/pull", methods=["POST"])
+def api_sync_pull():
+    """Bring the shared copy down. Refuses on a conflict unless forced; a
+    backup of the local database is taken either way."""
+    force = bool((request.json or {}).get("force"))
+    result = db_sync.pull(database.DB_PATH, load_config(), force=force)
+    if result.get("ok") and result.get("changed"):
+        database.init_db()      # a pulled file may predate a schema change
+    return jsonify(result), (200 if result.get("ok") else 409)
+
+
+@app.route("/api/sync/push", methods=["POST"])
+def api_sync_push():
+    force = bool((request.json or {}).get("force"))
+    result = db_sync.push(database.DB_PATH, load_config(), force=force)
+    return jsonify(result), (200 if result.get("ok") else 409)
+
+
+
+
+@app.route("/api/product-image", methods=["GET"])
+def api_product_image():
+    """This product's thumbnail, fetched from the retailer on first request.
+
+    A missing picture is normal — most products won't have one — so this 404s
+    quietly rather than erroring, and the UI just shows a placeholder.
+    """
+    name = (request.args.get("name") or "").strip()
+    if not name:
+        return ("", 404)
+    path = product_images.thumbnail(database, name)
+    if not path or not os.path.exists(path):
+        return ("", 404)
+    return send_from_directory(os.path.dirname(path), os.path.basename(path),
+                               max_age=86400)
+
+
+# ── Drop recap card ───────────────────────────────────────────────────────────
+
+def _recap_args():
+    """(since, before, merchant) from the query string; a drop is one day by
+    default, so `before` falls back to `since`."""
+    since = (request.args.get("since") or "").strip()
+    before = (request.args.get("before") or "").strip() or since
+    merchant = (request.args.get("merchant") or "").strip() or None
+    for label, val in (("since", since), ("before", before)):
+        try:
+            datetime.strptime(val[:10], "%Y-%m-%d")
+        except ValueError:
+            raise ValueError(f"{label} must be YYYY-MM-DD")
+    return since, before, merchant
+
+
+@app.route("/api/recap/stats", methods=["GET"])
+def api_recap_stats():
+    try:
+        since, before, merchant = _recap_args()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(database.get_drop_recap(since, before, merchant))
+
+
+@app.route("/api/recap.png", methods=["GET"])
+def api_recap_png():
+    """The shareable card. Rendered server-side so it's a real file at exact
+    dimensions rather than a screenshot the user has to crop."""
+    try:
+        since, before, merchant = _recap_args()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    cfg = load_config()
+    stats = database.get_drop_recap(since, before, merchant)
+    try:
+        png = drop_recap.render(stats, cfg)
+    except Exception as e:                      # noqa: BLE001 - reported, not hidden
+        logger.exception("recap render failed")
+        return jsonify({"error": f"Couldn't render the card: {e}"}), 500
+    name = f"drop-recap-{since}{'' if since == before else '_' + before}.png"
+    disposition = "attachment" if request.args.get("download") else "inline"
+    return Response(png, mimetype="image/png", headers={
+        "Content-Disposition": f'{disposition}; filename="{name}"',
+        "Cache-Control": "no-store",
+    })
 
 
 # ── Inventory API ─────────────────────────────────────────────────────────────
@@ -361,6 +929,155 @@ def api_scan_emails_for_preorders():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/api/preorders/sync-ebgames", methods=["POST"])
+def api_sync_ebgames_preorders():
+    import ebgames_account as ebg
+    try:
+        records = ebg.get_open_preorders(load_config())
+    except ebg.EbGamesError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"EB Games sync failed: {e}"}), 502
+    result = database.sync_ebgames_preorders(records)
+    result["fetched"] = len(records)
+    return jsonify(result)
+
+
+@app.route("/api/ebgames/status", methods=["GET"])
+def api_ebgames_status():
+    """Whether the managed Chrome profile exists and is currently running.
+
+    There are no stored credentials — the EB World session lives in Chrome's own
+    profile, created when the user signs in once via /api/ebgames/connect.
+    """
+    import os
+
+    import ebgames_account as ebg
+    cfg = load_config()
+    profile = ebg._profile_dir(cfg)
+    return jsonify({
+        "connected": os.path.isdir(profile),
+        "chrome_running": ebg._port_open(ebg._cdp_port(cfg)),
+        "background": bool(cfg.get("ebgames", {}).get("background")),
+        "profile": profile,
+    })
+
+
+@app.route("/api/ebgames/connect", methods=["POST"])
+def api_ebgames_connect():
+    """Open EB Games sign-in in the managed Chrome so the user can log in once.
+    We never receive or store the password."""
+    import ebgames_account as ebg
+    try:
+        return jsonify({"message": ebg.open_signin(load_config())})
+    except ebg.EbGamesError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Could not open Chrome: {e}"}), 502
+
+
+# ── Preorder payments (incremental pay-off) ──────────────────────────────────
+
+@app.route("/api/preorders/<int:item_id>/payments", methods=["GET"])
+def api_get_preorder_payments(item_id):
+    return jsonify(database.get_preorder_payments(item_id))
+
+
+@app.route("/api/preorders/<int:item_id>/payments", methods=["POST"])
+def api_add_preorder_payment(item_id):
+    data = request.json or {}
+    try:
+        result = database.add_preorder_payment(
+            item_id,
+            data.get("amount"),
+            paid_date=data.get("paid_date"),
+            notes=data.get("notes"),
+        )
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if result is None:
+        return jsonify({"error": "Pre-order not found"}), 404
+    return jsonify({"success": True, **result}), 201
+
+
+@app.route("/api/preorder-payments/<int:payment_id>", methods=["DELETE"])
+def api_delete_preorder_payment(payment_id):
+    if not database.delete_preorder_payment(payment_id):
+        return jsonify({"error": "Payment not found"}), 404
+    return jsonify({"success": True})
+
+
+# ── Subscriptions ────────────────────────────────────────────────────────────
+
+@app.route("/api/subscriptions", methods=["GET"])
+def api_get_subscriptions():
+    return jsonify(database.get_subscriptions())
+
+
+@app.route("/api/subscriptions", methods=["POST"])
+def api_add_subscription():
+    data = request.json or {}
+    if not (data.get("name") or "").strip():
+        return jsonify({"error": "name is required"}), 400
+    return jsonify({"success": True, "id": database.add_subscription(data)}), 201
+
+
+@app.route("/api/subscriptions/<int:sub_id>", methods=["PUT"])
+def api_update_subscription(sub_id):
+    if not database.update_subscription(sub_id, request.json or {}):
+        return jsonify({"error": "Subscription not found or nothing to update"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/subscriptions/<int:sub_id>", methods=["DELETE"])
+def api_delete_subscription(sub_id):
+    if not database.delete_subscription(sub_id):
+        return jsonify({"error": "Subscription not found"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/subscriptions/<int:sub_id>/advance", methods=["POST"])
+def api_advance_subscription(sub_id):
+    nxt = database.advance_subscription(sub_id)
+    if nxt is None:
+        return jsonify({"error": "Subscription not found or has no charge date"}), 404
+    return jsonify({"success": True, "next_charge_date": nxt})
+
+
+# ── Discord reminders ────────────────────────────────────────────────────────
+
+@app.route("/api/discord/status", methods=["GET"])
+def api_discord_status():
+    import discord_notify
+    cfg = load_config()
+    return jsonify({
+        "configured": bool(discord_notify.webhook_url(cfg)),
+        "expenses_configured": bool(discord_notify.webhook_url(cfg, "expenses")),
+        "enabled": bool(cfg.get("discord", {}).get("enabled", True)),
+        "hour": int(cfg.get("discord", {}).get("hour", 9)),
+    })
+
+
+@app.route("/api/discord/test", methods=["POST"])
+def api_discord_test():
+    import discord_notify
+    kind = (request.json or {}).get("kind", "default")
+    if not discord_notify.send_test(load_config(), kind):
+        return jsonify({"error": "Could not post to Discord — check the webhook URL."}), 400
+    return jsonify({"success": True})
+
+
+@app.route("/api/reminders/run", methods=["POST"])
+def api_run_reminders():
+    """Run the daily sweep now (the scheduled job calls the same code)."""
+    import discord_notify
+    import reminders
+    try:
+        return jsonify(reminders.run_daily_reminders(load_config(), database, discord_notify))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/api/preorders/<int:item_id>/duplicate", methods=["POST"])
 def api_duplicate_preorder(item_id):
     new_id = database.duplicate_preorder(item_id)
@@ -387,6 +1104,58 @@ def api_fy_summary():
     return jsonify(database.get_fy_summary(year, month))
 
 
+# ── Analytics API ────────────────────────────────────────────────────────────
+
+@app.route("/api/analytics/profit", methods=["GET"])
+def api_analytics_profit():
+    top_n = int(request.args.get("top_n", 5))
+    trend_months = int(request.args.get("trend_months", 6))
+    return jsonify(database.get_profit_analytics(top_n=top_n, trend_months=trend_months))
+
+
+@app.route("/api/analytics/inventory", methods=["GET"])
+def api_analytics_inventory():
+    aging_days = int(request.args.get("aging_days", 60))
+    low = int(request.args.get("low_stock_threshold", 3))
+    return jsonify(database.get_inventory_intelligence(aging_days=aging_days, low_stock_threshold=low))
+
+
+# ── Dev: product-name cache manager ──────────────────────────────────────────
+
+@app.route("/api/dev/product-cache", methods=["GET"])
+def api_dev_product_cache_list():
+    return jsonify(database.list_cached_products(
+        retailer=request.args.get("retailer") or None,
+        search=request.args.get("search") or None))
+
+
+@app.route("/api/dev/product-cache", methods=["POST"])
+def api_dev_product_cache_add():
+    data = request.get_json(force=True) or {}
+    retailer = (data.get("retailer") or "").strip()
+    sku = str(data.get("sku") or "").strip()
+    name = (data.get("product_name") or "").strip()
+    if not (retailer and sku and name):
+        return jsonify({"error": "retailer, sku and product_name are required"}), 400
+    database.cache_product(retailer, sku, name)
+    return jsonify({"ok": True, "retailer": retailer, "sku": sku, "product_name": name})
+
+
+@app.route("/api/dev/product-cache/<retailer>/<sku>", methods=["DELETE"])
+def api_dev_product_cache_delete(retailer, sku):
+    return jsonify({"deleted": database.delete_cached_product(retailer, sku)})
+
+
+@app.route("/api/dev/kmart-catalog-sync", methods=["POST"])
+def api_dev_kmart_catalog_sync():
+    """Manually trigger a targeted Kmart category sync (reseller niches only)."""
+    try:
+        import kmart_catalog
+        return jsonify(kmart_catalog.sync_categories(load_config(), database))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+
+
 # ── Expenses API ─────────────────────────────────────────────────────────────
 
 @app.route("/api/expenses", methods=["GET"])
@@ -399,12 +1168,20 @@ def api_expense_stats():
 
 @app.route("/api/expenses", methods=["POST"])
 def api_add_expense():
-    expense_id = database.add_expense(request.json or {})
+    try:
+        expense_id = database.add_expense(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     return jsonify({"success": True, "id": expense_id}), 201
 
 @app.route("/api/expenses/<int:expense_id>", methods=["PUT"])
 def api_update_expense(expense_id):
-    database.update_expense(expense_id, request.json or {})
+    try:
+        updated = database.update_expense(expense_id, request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not updated:
+        return jsonify({"error": "Expense not found or nothing to update"}), 404
     return jsonify({"success": True})
 
 @app.route("/api/expenses/<int:expense_id>", methods=["DELETE"])
@@ -426,6 +1203,13 @@ def api_get_config():
     for acc in imap.get("accounts", []):
         if acc.get("password"):
             acc["password"] = "••••••••"
+    if masked.get("anthropic", {}).get("api_key"):
+        masked["anthropic"]["api_key"] = "••••••••"
+    if masked.get("kmart", {}).get("password"):
+        masked["kmart"]["password"] = "••••••••"
+    for _k in ("webhook_url", "expenses_webhook_url"):
+        if masked.get("discord", {}).get(_k):
+            masked["discord"][_k] = "••••••••"
     return jsonify(masked)
 
 
@@ -461,28 +1245,109 @@ def api_update_config():
             prefs["currency"] = str(incoming["currency"])[:8]
         if incoming.get("locale"):
             prefs["locale"] = str(incoming["locale"])[:16]
+        if "tax_rate" in incoming:
+            tr = incoming["tax_rate"]
+            if tr in (None, ""):
+                prefs["tax_rate"] = None
+            else:
+                try:
+                    prefs["tax_rate"] = max(0.0, min(100.0, float(tr)))
+                except (TypeError, ValueError):
+                    prefs["tax_rate"] = None
+        if "onboarding_complete" in incoming:
+            prefs["onboarding_complete"] = bool(incoming["onboarding_complete"])
+        # Stored server-side, not just in localStorage: the desktop app binds a
+        # new random port each launch, and localStorage is keyed by origin
+        # (port included), so a browser-only preference is lost every restart.
+        if incoming.get("theme") in _VALID_THEMES:
+            prefs["theme"] = incoming["theme"]
+        # Same reason: the install banner was dismissed per-session, so it came
+        # back on every launch.
+        if "install_prompt_dismissed" in incoming:
+            prefs["install_prompt_dismissed"] = bool(incoming["install_prompt_dismissed"])
+        # Card/PayPal international margin on top of the mid-market FX rate.
+        if "presale_window_business_days" in incoming:
+            try:
+                prefs["presale_window_business_days"] = max(1, min(365, int(
+                    incoming["presale_window_business_days"])))
+            except (TypeError, ValueError):
+                pass
+        if "fx_margin_pct" in incoming:
+            try:
+                prefs["fx_margin_pct"] = max(0.0, min(15.0, float(incoming["fx_margin_pct"])))
+            except (TypeError, ValueError):
+                pass
+    if "anthropic" in data:
+        incoming = data["anthropic"] or {}
+        anth = cfg.setdefault("anthropic", {})
+        # The masked placeholder from GET must never clobber the stored key
+        if "api_key" in incoming and incoming["api_key"] != "••••••••":
+            anth["api_key"] = incoming["api_key"] or ""
+        if incoming.get("model"):
+            anth["model"] = str(incoming["model"])[:64]
+    if "kmart" in data:
+        incoming = data["kmart"] or {}
+        kmart = cfg.setdefault("kmart", {})
+        if "email" in incoming:
+            kmart["email"] = incoming["email"] or ""
+        if "password" in incoming and incoming["password"] != "••••••••":
+            kmart["password"] = incoming["password"] or ""
+        if "auto_check" in incoming:
+            kmart["auto_check"] = bool(incoming["auto_check"])
+        if "check_interval_hours" in incoming:
+            try:
+                kmart["check_interval_hours"] = max(1, int(incoming["check_interval_hours"]))
+            except (TypeError, ValueError):
+                pass
+    if "ebgames" in data:
+        # No credentials here by design: the EB World session lives in the
+        # managed Chrome profile, so the app never handles the password.
+        incoming = data["ebgames"] or {}
+        ebg = cfg.setdefault("ebgames", {})
+        if "background" in incoming:
+            ebg["background"] = bool(incoming["background"])
+    if "discord" in data:
+        incoming = data["discord"] or {}
+        dis = cfg.setdefault("discord", {})
+        # The masked placeholder from GET must never clobber a stored URL
+        for key in ("webhook_url", "expenses_webhook_url"):
+            if key in incoming and incoming[key] != "••••••••":
+                dis[key] = (incoming[key] or "").strip()
+        if "enabled" in incoming:
+            dis["enabled"] = bool(incoming["enabled"])
+        if "hour" in incoming:
+            try:
+                dis["hour"] = max(0, min(23, int(incoming["hour"])))
+            except (TypeError, ValueError):
+                pass
+        if "cdp_port" in incoming:
+            try:
+                ebg["cdp_port"] = int(incoming["cdp_port"])
+            except (TypeError, ValueError):
+                pass
+    if "tracking" in data:
+        incoming = data["tracking"] or {}
+        tracking = cfg.setdefault("tracking", {})
+        if "auto_check" in incoming:
+            tracking["auto_check"] = bool(incoming["auto_check"])
+        if "check_interval_hours" in incoming:
+            try:
+                tracking["check_interval_hours"] = max(1, int(incoming["check_interval_hours"]))
+            except (TypeError, ValueError):
+                pass
     save_config(cfg)
     reschedule_checker(cfg)
+    reschedule_kmart_tracker(cfg)
+    reschedule_courier_tracker(cfg)
+    reschedule_reminders(cfg)
+    reschedule_kmart_catalog_sync(cfg)
     return jsonify({"success": True})
 
 
 # ── eBay API ──────────────────────────────────────────────────────────────────
 
-import re as _re_ebay
-
-# Matches multi-pack / case listings that should be excluded from price stats.
-# Deliberately conservative to avoid flagging single boxes (e.g. "Box (36 packs)"
-# must NOT match, so bare "packs"/"Nx" are excluded).
-_MULTIPACK_RE = _re_ebay.compile(
-    r"\bcases?\b"                       # case / cases / sealed case
-    r"|\bcarton\b"
-    r"|\blot\s+of\b"
-    r"|\bbundle\s+of\b"
-    r"|\bset\s+of\s+\d+\b"
-    r"|\b([2-9]|\d{2,})\s*(?:x\s*)?(?:booster\s+)?boxes\b"   # "6 boxes", "2 booster boxes"
-    r"|\bx\s*([2-9]|\d{2,})\s*(?:booster\s+)?boxes\b",       # "x6 boxes"
-    _re_ebay.IGNORECASE,
-)
+# The sold-comps outlier filter + summary live in ebay_api.summarise_sold, shared
+# with the cloud API so both surfaces agree.
 
 
 def _ebay_cfg():
@@ -592,7 +1457,8 @@ def api_ebay_save_settings():
         ebay["app_token_env"] = ""
         ebay["app_token_client"] = ""
     for k in ("client_id", "client_secret", "ru_name", "environment", "marketplace",
-              "selling_plan", "below_standard", "abn_exempt"):
+              "selling_plan", "below_standard", "abn_exempt",
+              "below_standard_severe", "ad_rate_pct"):
         if k in data:
             ebay[k] = data[k]
     cfg["ebay"] = ebay
@@ -731,64 +1597,7 @@ def api_ebay_research():
     except Exception as e:
         return jsonify({"error": f"Could not authenticate with eBay: {e}"}), 502
 
-    def summarise(rows):
-        """Tag outliers and summarise on the remaining 'normal' prices.
-
-        Two-stage filter so high-priced multi-packs (e.g. a case of 6 booster
-        boxes) never inflate the average:
-          1. Title keywords flag obvious multi-packs/cases — reliable even when
-             they make up a large share of results (where IQR alone fails).
-          2. IQR removes any remaining statistical outliers from what's left.
-        Flagged items still appear in the list, just excluded from the stats."""
-        priced = [r for r in rows if r.get("price")]
-        for r in rows:
-            r["outlier"] = False
-        if not priced:
-            return {"count": 0, "avg": 0, "min": 0, "max": 0, "median": 0, "excluded": 0}
-
-        def _quantile(data, q):
-            if len(data) == 1:
-                return data[0]
-            pos = (len(data) - 1) * q
-            lo = int(pos)
-            frac = pos - lo
-            if lo + 1 < len(data):
-                return data[lo] + (data[lo + 1] - data[lo]) * frac
-            return data[lo]
-
-        # Stage 1 — keyword-based multipack/case detection
-        for r in priced:
-            if _MULTIPACK_RE.search(r.get("title", "")):
-                r["outlier"] = True
-
-        # Stage 2 — ratio-to-median band on the remaining prices.
-        # The median is robust to outliers, so anything priced far below or above
-        # it is almost certainly a different product (a single promo card, loose
-        # cards, a half box, or a case) rather than the item being researched.
-        normal = [r for r in priced if not r["outlier"]]
-        nprices = sorted(r["price"] for r in normal)
-        if len(nprices) >= 4:
-            med = _quantile(nprices, 0.5)
-            if med > 0:
-                lower, upper = med * 0.4, med * 2.5
-                for r in normal:
-                    if r["price"] < lower or r["price"] > upper:
-                        r["outlier"] = True
-
-        kept = sorted(r["price"] for r in priced if not r["outlier"])
-        if not kept:                       # everything flagged — fall back to all
-            for r in priced:
-                r["outlier"] = False
-            kept = sorted(r["price"] for r in priced)
-
-        return {
-            "count":    len(kept),
-            "avg":      round(sum(kept) / len(kept), 2),
-            "min":      round(kept[0], 2),
-            "max":      round(kept[-1], 2),
-            "median":   round(_quantile(kept, 0.5), 2),
-            "excluded": len(priced) - len(kept),
-        }
+    summarise = ebay_api.summarise_sold   # shared with the cloud API (tags outliers in place)
 
     result = {"ok": True, "item": item, "query": query, "marketplace": mkt, "environment": env}
 
@@ -825,129 +1634,303 @@ def api_ebay_research():
     return jsonify(result)
 
 
+# ── Listings API (eBay listing pipeline) ─────────────────────────────────────
+
+def _ebay_user_ctx():
+    """Return (access_token, environment, marketplace, ebay_cfg) or raise."""
+    ebay = _ebay_cfg()
+    if not ebay.get("access_token"):
+        raise ebay_listing.EbayListingError(
+            None, "eBay not connected — connect in Settings. (Listing needs new "
+                  "permissions, so reconnect even if orders sync already works.)")
+    ebay = _ensure_ebay_token(ebay)
+    return (ebay["access_token"], ebay.get("environment", "sandbox"),
+            ebay.get("marketplace", "EBAY_AU"), ebay)
+
+
+@app.route("/api/listings", methods=["GET"])
+def api_get_listings():
+    return jsonify(database.get_listings(request.args.get("status")))
+
+
+@app.route("/api/listings", methods=["POST"])
+def api_create_listing():
+    try:
+        listing_id = database.save_listing(request.json or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, "id": listing_id}), 201
+
+
+def _try_autofill_category(draft):
+    """Best-effort: use the product title to grab the eBay category and its
+    required/recommended item specifics, so a from-inventory draft comes back
+    with the impersonal listing details already filled. Silently leaves the
+    draft blank if eBay isn't configured/reachable."""
+    ebay = _ebay_cfg()
+    if not ebay.get("client_id") or not draft.get("title"):
+        return
+    try:
+        env = ebay.get("environment", "sandbox")
+        mkt = ebay.get("marketplace", "EBAY_AU")
+        token = _ensure_app_token(ebay)
+        cat = ebay_listing.best_category(token, env, mkt, draft["title"])
+        if not cat:
+            return
+        draft["category_id"] = cat["id"]
+        aspects = ebay_listing.get_item_aspects(token, env, mkt, cat["id"])
+        seeded = {a["name"]: "" for a in aspects if a.get("required") or a.get("recommended")}
+        if seeded:
+            draft["aspects"] = seeded
+    except Exception as e:
+        logging.getLogger("margin_mate").info("category auto-fill skipped: %s", e)
+
+
+@app.route("/api/listings/from-inventory/<int:inv_id>", methods=["POST"])
+def api_listing_from_inventory(inv_id):
+    """Draft an eBay listing from an inventory item — reuses an existing open
+    draft for that item rather than creating duplicates."""
+    inv = database.get_inventory_item(inv_id)
+    if not inv:
+        return jsonify({"error": "Inventory item not found"}), 404
+    existing = database.get_listing_for_inventory(inv_id)
+    if existing:
+        return jsonify({"success": True, "listing": existing, "reused": True}), 201
+    draft = database.build_listing_from_inventory(inv)
+    _try_autofill_category(draft)
+    listing_id = database.save_listing(draft)
+    return jsonify({"success": True, "listing": database.get_listing(listing_id)}), 201
+
+
+@app.route("/api/listings/<int:listing_id>", methods=["PUT"])
+def api_update_listing(listing_id):
+    data = dict(request.json or {})
+    data["id"] = listing_id
+    database.save_listing(data)
+    return jsonify({"success": True})
+
+
+@app.route("/api/listings/<int:listing_id>", methods=["DELETE"])
+def api_delete_listing(listing_id):
+    database.delete_listing(listing_id)
+    return jsonify({"success": True})
+
+
+@app.route("/api/listings/<int:listing_id>/images", methods=["POST"])
+def api_listing_upload_image(listing_id):
+    listing = database.get_listing(listing_id)
+    if not listing:
+        return jsonify({"error": "Listing not found"}), 404
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No file supplied"}), 400
+    try:
+        token, env, marketplace, _ = _ebay_user_ctx()
+        url = ebay_listing.upload_picture(token, env, f.read(),
+                                          filename=f.filename, marketplace=marketplace)
+    except ebay_listing.EbayListingError as e:
+        return jsonify({"error": str(e)}), 502
+    urls = (listing.get("image_urls") or []) + [url]
+    database.save_listing({"id": listing_id, "image_urls": urls})
+    return jsonify({"success": True, "image_urls": urls})
+
+
+@app.route("/api/listings/<int:listing_id>/generate-description", methods=["POST"])
+def api_listing_generate_description(listing_id):
+    listing = database.get_listing(listing_id)
+    if not listing:
+        return jsonify({"error": "Listing not found"}), 404
+    try:
+        description = listing_ai.generate_description(
+            listing, listing.get("image_urls") or [], load_config())
+    except listing_ai.ListingAiError as e:
+        return jsonify({"error": str(e)}), 502
+    database.save_listing({"id": listing_id, "description": description})
+    return jsonify({"success": True, "description": description})
+
+
+def _publish_one(listing):
+    token, env, _, ebay = _ebay_user_ctx()
+    location = ebay_listing.ensure_location(
+        token, env, ebay.get("location_postcode", "3000"))
+    result = ebay_listing.publish_listing(token, env, listing, location)
+    database.mark_listing_published(listing["id"], result["offer_id"], result["listing_id"])
+    return result
+
+
+@app.route("/api/listings/<int:listing_id>/publish", methods=["POST"])
+def api_listing_publish(listing_id):
+    listing = database.get_listing(listing_id)
+    if not listing:
+        return jsonify({"error": "Listing not found"}), 404
+    try:
+        result = _publish_one(listing)
+    except ebay_listing.EbayListingError as e:
+        database.mark_listing_error(listing_id, str(e))
+        return jsonify({"error": str(e)}), 502
+    return jsonify({"success": True, **result})
+
+
+@app.route("/api/listings/bulk-publish", methods=["POST"])
+def api_listing_bulk_publish():
+    ids = (request.json or {}).get("ids", [])
+    succeeded, failed = [], []
+    for listing_id in ids:
+        listing = database.get_listing(listing_id)
+        if not listing:
+            failed.append({"id": listing_id, "sku": None, "error": "Listing not found"})
+            continue
+        try:
+            result = _publish_one(listing)
+            succeeded.append({"id": listing_id, "sku": listing["sku"],
+                              "listing_id": result["listing_id"]})
+        except ebay_listing.EbayListingError as e:
+            database.mark_listing_error(listing_id, str(e))
+            failed.append({"id": listing_id, "sku": listing["sku"], "error": str(e)})
+    return jsonify({"succeeded": succeeded, "failed": failed})
+
+
+@app.route("/api/listings/<int:listing_id>/end", methods=["POST"])
+def api_listing_end(listing_id):
+    listing = database.get_listing(listing_id)
+    if not listing:
+        return jsonify({"error": "Listing not found"}), 404
+    if not listing.get("offer_id"):
+        return jsonify({"error": "Listing was never published"}), 400
+    try:
+        token, env, _, _ = _ebay_user_ctx()
+        ebay_listing.end_listing(token, env, listing["offer_id"])
+    except ebay_listing.EbayListingError as e:
+        return jsonify({"error": str(e)}), 502
+    database.mark_listing_ended(listing_id)
+    return jsonify({"success": True})
+
+
+@app.route("/api/listing-templates", methods=["GET"])
+def api_get_listing_templates():
+    return jsonify(database.get_listing_templates())
+
+
+@app.route("/api/listing-templates", methods=["POST"])
+def api_save_listing_template():
+    tpl_id = database.save_listing_template(request.json or {})
+    return jsonify({"success": True, "id": tpl_id})
+
+
+@app.route("/api/ebay/category-suggestions", methods=["GET"])
+def api_ebay_category_suggestions():
+    query = (request.args.get("q") or "").strip()
+    if not query:
+        return jsonify({"error": "q is required"}), 400
+    ebay = _ebay_cfg()
+    try:
+        token = _ensure_app_token(ebay)
+        suggestions = ebay_listing.suggest_categories(
+            token, ebay.get("environment", "sandbox"),
+            ebay.get("marketplace", "EBAY_AU"), query)
+    except (ebay_listing.EbayListingError, Exception) as e:
+        return jsonify({"error": str(e)}), 502
+    return jsonify(suggestions)
+
+
+@app.route("/api/ebay/category-aspects", methods=["GET"])
+def api_ebay_category_aspects():
+    category_id = (request.args.get("category_id") or "").strip()
+    if not category_id:
+        return jsonify({"error": "category_id is required"}), 400
+    ebay = _ebay_cfg()
+    try:
+        token = _ensure_app_token(ebay)
+        aspects = ebay_listing.get_item_aspects(
+            token, ebay.get("environment", "sandbox"),
+            ebay.get("marketplace", "EBAY_AU"), category_id)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+    return jsonify(aspects)
+
+
+@app.route("/api/ebay/policies", methods=["GET"])
+def api_ebay_policies():
+    try:
+        token, env, marketplace, _ = _ebay_user_ctx()
+        return jsonify(ebay_listing.get_policies(token, env, marketplace))
+    except ebay_listing.EbayListingError as e:
+        return jsonify({"error": str(e)}), 502
+
+
 # ── Utilities API ────────────────────────────────────────────────────────────
-
-# State → representative (capital city) postcode for Click & Collect lookups
-_KMART_STATE_POSTCODES = {
-    "NSW": "2000", "VIC": "3000", "QLD": "4000", "SA": "5000",
-    "WA":  "6000", "TAS": "7000", "NT":  "0800", "ACT": "2600",
-}
-_KMART_GQL = "https://api.kmart.com.au/gateway/graphql"
-_kmart_session = None
+# Kmart stock lookup lives in kmart_stock.py (shared with the cloud API).
 
 
-def _kmart_prime():
-    """Create a curl_cffi session impersonating Chrome and prime Akamai cookies."""
-    from curl_cffi import requests as creq
-    sess = creq.Session(impersonate="chrome")
-    sess.get("https://www.kmart.com.au/", timeout=20)
-    return sess
+@app.route("/api/tracking", methods=["GET"])
+def api_tracking_timeline():
+    """Unified 'all orders + latest status' view — email/scrape data + courier
+    snapshot per order."""
+    return jsonify(courier_tracker.get_order_timeline(database))
 
 
-def _kmart_query(keycode, postcode):
-    """Run getProductAvailability for one keycode + postcode. Returns availability dict."""
-    import json as _json, urllib.parse
-    global _kmart_session
+@app.route("/api/tracking/check", methods=["POST"])
+def api_tracking_check():
+    """Poll couriers for every open shipped order with a tracking number."""
+    try:
+        verify = load_config().get("tracking", {}).get("verify")
+        return jsonify(courier_tracker.poll_open_trackings(database, verify=verify))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
 
-    query = ("query getProductAvailability($input:ProductAvailabilityQueryInput!)"
-             "{getProductAvailability(input:$input){availability{"
-             "HOME_DELIVERY{keycode poolName stock{available}} "
-             "CLICK_AND_COLLECT{stock{totalAvailable} locations{location{state postcode}}}}}}")
-    variables = {"input": {
-        "country": "AU",
-        "fulfilmentMethods": ["HOME_DELIVERY", "CLICK_AND_COLLECT"],
-        "products": [{
-            # quantity caps the returned "available" figure, so request a huge
-            # number to surface the true national stock level.
-            "keycode": keycode, "quantity": 999999,
-            "isClickAndCollectOnly": False, "isNationalInventory": True,
-        }],
-        "postcode": postcode,
-    }}
-    qs = urllib.parse.urlencode({
-        "operationName": "getProductAvailability",
-        "query": query,
-        "variables": _json.dumps(variables),
-    })
-    url = f"{_KMART_GQL}?{qs}"
-    headers = {"Referer": "https://www.kmart.com.au/", "accept": "*/*"}
 
-    def _do():
-        return _kmart_session.get(url, headers=headers, timeout=25)
-
-    if _kmart_session is None:
-        _kmart_session = _kmart_prime()
-    resp = _do()
-    # Re-prime once if Akamai blocked (cookies expired)
-    if resp.status_code == 403:
-        _kmart_session = _kmart_prime()
-        resp = _do()
-
-    if resp.status_code != 200:
-        raise RuntimeError(f"Kmart returned HTTP {resp.status_code}")
-    data = _json.loads(resp.text)
-    if "errors" in data:
-        raise RuntimeError(data["errors"][0].get("message", "GraphQL error"))
-    avail = data.get("data", {}).get("getProductAvailability", {}).get("availability")
-    if avail is None:
-        raise RuntimeError("No availability data — SKU may not exist")
-    return avail
+@app.route("/api/kmart/check-orders", methods=["POST"])
+def api_kmart_check_orders():
+    """Poll the user's own Kmart account for status changes on open orders."""
+    try:
+        result = kmart_tracker.check_open_orders(load_config(), database)
+    except kmart_tracker.KmartTrackerError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": str(e)}), 502
+    return jsonify(result)
 
 
 @app.route("/api/utilities/kmart-stock", methods=["GET"])
 def api_kmart_stock():
+    import kmart_stock
     sku    = (request.args.get("sku")    or "").strip()
     region = (request.args.get("region") or "National").strip()
     if not sku:
         return jsonify({"error": "SKU is required"}), 400
-
     try:
-        # National Home Delivery number (postcode-independent pool).
-        base = _kmart_query(sku, "3000")
+        return jsonify(kmart_stock.check_stock(sku, region))
     except Exception as e:
         return jsonify({"error": str(e)}), 502
-
-    hd_list = base.get("HOME_DELIVERY") or []
-    hd = hd_list[0] if hd_list else {}
-    home_delivery = hd.get("stock", {}).get("available", 0)
-    pool = hd.get("poolName")
-
-    # Click & Collect per state (each state queried at its capital postcode).
-    states_to_check = (
-        list(_KMART_STATE_POSTCODES.items())
-        if region == "National"
-        else [(region, _KMART_STATE_POSTCODES.get(region, "3000"))]
-    )
-
-    state_rows = []
-    for st, pc in states_to_check:
-        try:
-            avail = _kmart_query(sku, pc)
-            cnc_list = avail.get("CLICK_AND_COLLECT") or []
-            cnc = cnc_list[0] if cnc_list else {}
-            total = cnc.get("stock", {}).get("totalAvailable", 0)
-            stores = len(cnc.get("locations") or [])
-        except Exception:
-            total, stores = None, None
-        state_rows.append({"state": st, "postcode": pc, "cnc_total": total, "stores": stores})
-
-    return jsonify({
-        "ok":            True,
-        "sku":           sku,
-        "region":        region,
-        "home_delivery": home_delivery,
-        "pool":          pool,
-        "states":        state_rows,
-    })
 
 
 # ── Startup ───────────────────────────────────────────────────────────────────
 
 def _start():
+    # Pull before init_db, so schema migrations run against whatever the other
+    # machine last pushed rather than a stale local file. Never fatal: losing
+    # the network must not stop the app opening on the data you already have.
+    try:
+        boot = db_sync.pull(database.DB_PATH, load_config())
+        if boot.get("changed"):
+            logger.info("startup sync: %s", boot.get("reason"))
+        elif boot.get("conflict"):
+            logger.warning("startup sync held back: %s", boot.get("reason"))
+    except Exception as e:                      # noqa: BLE001 - logged, not fatal
+        logger.warning("startup sync failed: %s", e)
+
     database.init_db()
     fixed = database.rebuild_tracking_urls()
     if fixed:
         print(f"Rebuilt tracking URLs for {fixed} order(s)")
+    try:
+        reschedule_courier_tracker(load_config())
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("courier tracker not scheduled at boot: %s", e)
+    try:
+        reschedule_reminders(load_config())
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("reminders not scheduled at boot: %s", e)
 scheduler.start()
 
 
@@ -975,7 +1958,11 @@ if __name__ == "__main__":
 
         # ── Attempt 1: pywebview native window ────────────────────────────────
         _webview_ok = False
-        os.environ.setdefault("PYWEBVIEW_GUI", "edgechromium")
+        # edgechromium is a Windows-only backend; forcing it on macOS made
+        # pywebview fail and fall through to a browser list that was also
+        # Windows-only. Let pywebview pick Cocoa/WebKit there.
+        if sys.platform == "win32":
+            os.environ.setdefault("PYWEBVIEW_GUI", "edgechromium")
         try:
             import webview
             window = webview.create_window(
@@ -992,13 +1979,20 @@ if __name__ == "__main__":
 
         # ── Attempt 2: Edge / Chrome in --app mode (no address bar) ──────────
         import subprocess
-        _edge_candidates = [
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            "msedge",
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            "chrome",
-        ]
+        if sys.platform == "darwin":
+            _edge_candidates = [
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            ]
+        else:
+            _edge_candidates = [
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                "msedge",
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                "chrome",
+            ]
         _app_opened = False
         for _browser in _edge_candidates:
             try:

@@ -8,6 +8,7 @@ const App = (() => {
   let _preorders  = [];
   let _config     = {};
   let _money      = { currency: "AUD", locale: "en-AU" };  // hydrated from /api/config at boot
+  let _prefs      = {};          // full preferences from /api/config (onboarding_complete, tax_rate, …)
   let _dashChart  = null;        // Chart.js instance for the dashboard trend
   let _statusPoll = null;
   let _expanded   = null;        // currently expanded order id
@@ -56,6 +57,7 @@ const App = (() => {
     try {
       const cfg = await api.get("/api/config");
       const p = cfg.preferences || {};
+      _prefs = p;
       _money = { currency: p.currency || "AUD", locale: p.locale || "en-AU" };
     } catch (e) { /* keep defaults */ }
     return _money;
@@ -69,11 +71,35 @@ const App = (() => {
     try { return localStorage.getItem("mm-theme") || "money-ink"; }
     catch (e) { return "money-ink"; }
   }
-  function setTheme(name) {
+  const THEME_COLORS = { "money-ink": "#14301F", "daylight": "#0E9F6E", "midnight": "#070A10" };
+  function _applyTheme(name) {
     if (!THEMES.includes(name)) name = "money-ink";
     document.documentElement.setAttribute("data-theme", name);
     try { localStorage.setItem("mm-theme", name); } catch (e) {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", THEME_COLORS[name] || "#14301F");
     _syncThemePicker(name);
+  }
+
+  function setTheme(name) {
+    if (!THEMES.includes(name)) name = "money-ink";
+    _applyTheme(name);
+    // localStorage alone isn't enough: the desktop app binds a new random port
+    // each launch, and storage is keyed by origin (port included), so the choice
+    // would be lost on every restart. config.json is the durable copy.
+    api.put("/api/config", { preferences: { theme: name } })
+       .catch(e => toast("Theme not saved: " + e.message, "error"));
+  }
+
+  async function loadSavedTheme() {
+    // localStorage has already been applied by the boot script (no flash);
+    // this corrects it from the server copy, which survives a port change.
+    try {
+      const cfg = await api.get("/api/config");
+      const saved = cfg && cfg.preferences && cfg.preferences.theme;
+      if (saved && THEMES.includes(saved) && saved !== getTheme()) _applyTheme(saved);
+      else _syncThemePicker(getTheme());
+    } catch (e) { /* offline: keep whatever the boot script applied */ }
   }
   function _syncThemePicker(name) {
     document.querySelectorAll(".theme-swatch").forEach(el =>
@@ -81,7 +107,19 @@ const App = (() => {
   }
 
   // ── eBay AU fee engine (shared by fee calculator, sale modal, research) ──────
-  let _ebaySelling = { selling_plan: "pro", below_standard: false, abn_exempt: false };
+  // ad_rate is a FRACTION here (0.03); config stores ad_rate_pct (3) because
+  // that's the number eBay shows and the user types.
+  let _ebaySelling = { selling_plan: "pro", below_standard: false, abn_exempt: false, ad_rate: 0 };
+  // Set when the user types their own selling fee; stops auto-fill overwriting it.
+  let _saleFeesTouched = false;
+  // eBay runs 'no final value fee' / '50% off' promos; percentage off the FVF.
+  let _saleFeeDiscount = 0;
+  const FEE_DISCOUNTS = [
+    { v: 0,   label: "None" },
+    { v: 50,  label: "50% off fees" },
+    { v: 80,  label: "80% off fees" },
+    { v: 100, label: "0% fees (free)" },
+  ];
 
   async function loadEbaySelling() {
     try {
@@ -91,39 +129,148 @@ const App = (() => {
         selling_plan:   e.selling_plan   || "pro",
         below_standard: !!e.below_standard,
         abn_exempt:     !!e.abn_exempt,
+        ad_rate:        _adRate(e.ad_rate_pct),
       };
     } catch(_) {}
     return _ebaySelling;
   }
 
-  function calcEbayFees({ salePrice = 0, postage = 0, plan, belowStandard, intl, abnExempt }) {
+  // Percent in config -> fraction for the engine. Clamped: an ad rate above
+  // 100% isn't a thing, and a negative one would pay the seller.
+  function _adRate(pct) {
+    return Math.min(1, Math.max(0, (parseFloat(pct) || 0) / 100));
+  }
+  // "3% + GST" — the rate as set on the eBay campaign, plus how it's billed.
+  const adRateLabel = r => `${+(r * 100).toFixed(4)}% + GST`;
+
+  // eBay AU fee structure, May 2026. Rates are GST-inclusive.
+  const EBAY_FIXED_FEE = 0.30;    // per order, Pro Starter only
+  const EBAY_BAND      = 4000;    // band boundary
+  const EBAY_RATE_LOW  = 0.134;   // to $4,000
+  const EBAY_RATE_HIGH = 0.025;   // above $4,000
+  const EBAY_AD_GST    = 0.10;    // added on top of the ad rate, unlike the FVF
+
+  function calcEbayFees({ salePrice = 0, postage = 0, plan, belowStandard, intl, abnExempt,
+                          fvfDiscount = 0, severeBelowStandard, adRate, promoted }) {
     plan          = plan          ?? _ebaySelling.selling_plan;
     belowStandard = belowStandard ?? _ebaySelling.below_standard;
     abnExempt     = abnExempt     ?? _ebaySelling.abn_exempt;
+    severeBelowStandard = severeBelowStandard ?? _ebaySelling.below_standard_severe;
+    // Promoted Listings Standard: the seller's ad rate off the whole sale.
+    // Defaults to the store-wide rate, since every listing is promoted, but a
+    // sale eBay didn't attribute to the ad carries no ad fee — hence the flag.
+    adRate        = adRate ?? _ebaySelling.ad_rate ?? 0;
+    adRate        = Math.min(1, Math.max(0, parseFloat(adRate) || 0));
+    promoted      = promoted ?? true;
     intl          = !!intl;
+    // Promotions ("0% final value fees", "50% off FVF") discount the final
+    // value fee only — the below-standard penalty and international surcharge
+    // still apply, and GST is charged on the fee actually payable.
+    fvfDiscount   = Math.min(1, Math.max(0, parseFloat(fvfDiscount) || 0));
 
+    // eBay AU, May 2026 rules. Every rate below is GST-INCLUSIVE — the previous
+    // model added 10% GST on top of 13.4%, making it 14.74% and overstating
+    // every eBay sale's fees.
     const total = (parseFloat(salePrice) || 0) + (parseFloat(postage) || 0);
+    const isPro = plan === "pro";
 
-    let fvf1 = 0, fvf2 = 0, fvf = 0, fvfCapped = false;
-    if (plan === "pro" && total > 0) {
-      fvf1 = Math.min(total, 4000) * 0.134;
-      fvf2 = Math.max(0, total - 4000) * 0.024;
+    // Pro Starter: a fixed charge per order, plus a banded percentage.
+    const fixedFee = isPro && total > 0 ? EBAY_FIXED_FEE : 0;
+
+    let fvf1 = 0, fvf2 = 0, fvf = 0;
+    if (isPro && total > 0) {
+      fvf1 = Math.min(total, EBAY_BAND) * EBAY_RATE_LOW;    // 13.4% to $4,000
+      fvf2 = Math.max(0, total - EBAY_BAND) * EBAY_RATE_HIGH; // 2.5% above
       fvf  = fvf1 + fvf2;
-      if (fvf > 440) { fvf = 440; fvfCapped = true; }
     }
-    const penalty = belowStandard ? total * 0.055 : 0;
-    const intlFee = intl          ? total * 0.03  : 0;
-    const gst     = abnExempt ? 0 : (fvf + penalty + intlFee) * 0.10;
-    const totalFees = fvf + penalty + intlFee + gst;
+    // Free tier pays no final value fee at all — only the international
+    // surcharge below, if the buyer is overseas.
+
+    const fvfBeforeDiscount = fvf;
+    const fvfDiscountAmount = fvf * fvfDiscount;
+    fvf -= fvfDiscountAmount;
+
+    // Below Standard escalates to 6.6% after 4+ consecutive months.
+    const penaltyRate = belowStandard ? (severeBelowStandard ? 0.066 : 0.055) : 0;
+    const penalty = total * penaltyRate;
+    const intlFee = intl ? total * 0.03 : 0;    // 3% incl GST, any tier
+
+    // The ad fee is charged on the whole sale, independent of the final value
+    // fee — an FVF promo doesn't discount it, and the free tier still pays it.
+    //
+    // GST is added ON TOP of the ad rate, unlike the FVF rates above which
+    // eBay already quotes GST-inclusive. Verified against a real invoice: a
+    // $129.99 sale at a 3% ad rate is billed $4.29 = 129.99 x 0.03 x 1.1, not
+    // $3.90. So the rate stored is the one set on the eBay campaign.
+    const adFee = promoted ? total * adRate * (1 + EBAY_AD_GST) : 0;
+
+    const gst = 0;      // retained for callers/UI; rates above already include it
+    const totalFees = fixedFee + fvf + penalty + intlFee + adFee;
     const takeHome  = total - totalFees;
     return {
-      total, plan, belowStandard, intl, abnExempt,
-      fvf1, fvf2, fvf, fvfCapped, penalty, intlFee, gst,
+      total, plan, belowStandard, severeBelowStandard, intl, abnExempt,
+      fixedFee, fvf1, fvf2, fvf, fvfCapped: false, penalty, penaltyRate, intlFee, gst,
+      fvfDiscount, fvfBeforeDiscount, fvfDiscountAmount,
+      adRate, promoted, adFee,
       totalFees, takeHome,
     };
   }
 
   const planLabel = p => (p === "free" ? "Free Selling" : "Pro Plan");
+
+  // ── Shared eBay fee options ─────────────────────────────────────
+  // The sale modal grew international / promoted / fee-promo controls; the
+  // presale ones only ever passed a price, so a presale and the sale it turns
+  // into could price the same goods differently. One block, used by all of
+  // them, so they can't drift apart again.
+  function ebayFeeOptionsHtml(prefix, opts = {}) {
+    const onchange = opts.onchange || "";
+    const promoted = opts.promoted ?? (_ebaySelling.ad_rate > 0);
+    return `<div id="${prefix}-wrap" class="ebay-fee-opts">
+      <label class="sale-intl-toggle">
+        <input type="checkbox" id="${prefix}-intl" ${opts.intl ? "checked" : ""}
+               onchange="${onchange}" />
+        International sale (+3% fee)
+      </label>
+      ${_ebaySelling.ad_rate > 0 ? `
+      <label class="sale-intl-toggle" style="margin-top:4px">
+        <input type="checkbox" id="${prefix}-promoted" ${promoted ? "checked" : ""}
+               onchange="${onchange}" />
+        Promoted sale (${adRateLabel(_ebaySelling.ad_rate)} ad fee)
+      </label>` : ""}
+      <label class="sale-intl-toggle" style="margin-top:4px">
+        Fee promo
+        <select id="${prefix}-discount" class="select"
+                style="margin-left:8px;padding:2px 6px;font-size:12px" onchange="${onchange}">
+          ${FEE_DISCOUNTS.map(d =>
+            `<option value="${d.v}" ${(opts.discount || 0) === d.v ? "selected" : ""}>${d.label}</option>`).join("")}
+        </select>
+      </label>
+    </div>`;
+  }
+
+  function readEbayFeeOptions(prefix) {
+    // The toggle only exists once the block has rendered; before then fall
+    // back to the store default rather than reading `false` off nothing.
+    const promotedEl = document.getElementById(`${prefix}-promoted`);
+    return {
+      intl: !!document.getElementById(`${prefix}-intl`)?.checked,
+      promoted: promotedEl ? promotedEl.checked : _ebaySelling.ad_rate > 0,
+      fvfDiscount: (parseFloat(document.getElementById(`${prefix}-discount`)?.value) || 0) / 100,
+    };
+  }
+
+  // A one-line summary of what makes up an auto-filled fee, so the number
+  // isn't just asserted.
+  function ebayFeeSummary(f) {
+    const bits = [];
+    if (f.fvfDiscountAmount > 0)
+      bits.push(`${Math.round(f.fvfDiscount * 100)}% off fees saves ${fmtMoney(f.fvfDiscountAmount)}`);
+    if (f.adFee > 0) bits.push(`${fmtMoney(f.adFee)} ad fee`);
+    if (f.intlFee > 0) bits.push(`${fmtMoney(f.intlFee)} international`);
+    return bits.length ? ` (incl. ${bits.join(", ")})` : "";
+  }
+
 
   const MERCHANT_EMOJI  = { Amazon:"📦", Target:"🛒", Kmart:"🛍️", Shopify:"🏪", BigW:"🏬", eBay:"🏷️" };
   const MERCHANT_ABBREV = { Amazon:"AMZ", Target:"TGT", Kmart:"KMT", Shopify:"SHF", BigW:"BGW", eBay:"EBY" };
@@ -199,11 +346,16 @@ const App = (() => {
     if (name === "inventory") { loadStats(); loadInventory(); }
     if (name === "sales")     { loadStats(); loadSalesTab(); }
     if (name === "preorders") { loadPreorders(); }
-    if (name === "expenses")  { loadExpenses(); }
-    if (name === "summary")   { loadSummary(); }
-    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); }
+    if (name === "expenses")  { loadExpenses(); loadSubscriptions(); }
+    if (name === "reports")   { loadReports(); }
+    if (name === "listings")  { loadListings(); }
+    if (name === "tracking")  { loadTracking(); }
+    if (name === "fetcher")   { _initFetcher(); }
+    if (name === "presales")  { loadPresales(); }
+    if (name === "botincome") { loadBotIncome(); }
+    if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); refreshDiscordStatus(); loadSyncStatus(); }
     if (name === "feecalc")   { _initFeeCalc(); }
-    // utilities tab shows kmart checker directly — no index needed
+    if (name === "utilities") { _initRecap(); }
   }
 
   // ── Stats ──────────────────────────────────────────────────────
@@ -237,20 +389,25 @@ const App = (() => {
       document.getElementById("sales-stats").innerHTML = [
         { label:"Revenue",  value:fmtMoney(s.revenue), icon:"↑",  cls:"green",                            accentCls:"stat-card--revenue" },
         { label:"Cost",     value:fmtMoney(s.cost),    icon:"↓",  cls:"yellow",                           accentCls:"stat-card--inv"     },
-        { label:"Net Profit", value:fmtMoney(s.profit), icon: s.profit>=0?"↗":"↘", cls: s.profit>=0?"green":"red", accentCls:"stat-card--profit stat-card--glow" },
+        // Net means net: product margin + service fees, less business expenses.
+        { label:"Net Profit", value:fmtMoney(s.profit), icon: s.profit>=0?"↗":"↘", cls: s.profit>=0?"green":"red", accentCls:"stat-card--profit stat-card--glow",
+          sub: s.bot_income || s.expenses_total
+            ? `${fmtMoney(s.product_profit)} product${s.bot_income ? " + " + fmtMoney(s.bot_income) + " bot" : ""}${s.expenses_total ? " − " + fmtMoney(s.expenses_total) + " expenses" : ""}`
+            : "" },
         { label:"Margin",   value:s.margin_pct.toFixed(1)+"%", icon:"%", cls: s.margin_pct>=0?"green":"red", accentCls:"stat-card--margin" },
       ].map((c,i) => statCard(c, i)).join("");
 
     } catch(e) { console.error(e); }
   }
 
-  function statCard({label, value, icon, cls, accentCls}, i) {
+  function statCard({label, value, icon, cls, accentCls, sub}, i) {
     return `<div class="stat-card ${accentCls||""}" style="animation-delay:${i*0.06}s">
       <div class="stat-card-top">
         <p class="stat-label">${label}</p>
         ${icon ? `<span class="stat-icon">${icon}</span>` : ""}
       </div>
       <p class="stat-value ${cls||""}">${value}</p>
+      ${sub ? `<p class="stat-sub">${sub}</p>` : ""}
     </div>`;
   }
 
@@ -285,7 +442,12 @@ const App = (() => {
 
     try {
       _orders = await api.get("/api/orders?" + params);
+      // Drop selections for orders the current filter hides, so a bulk delete
+      // can never reach something you can't see.
+      const visible = new Set(_orders.map(o => o.id));
+      [..._selectedOrders].forEach(id => { if (!visible.has(id)) _selectedOrders.delete(id); });
       renderOrders();
+      _updateBulkBar();
     } catch(e) { toast("Failed to load orders", "error"); }
   }
 
@@ -503,11 +665,15 @@ const App = (() => {
           notes:            document.getElementById("o-notes").value,
         };
         try {
-          if (isEdit) await api.put(`/api/orders/${id}`, data);
-          else        await api.post("/api/orders", data);
-          toast(isEdit ? "Order updated" : "Order added", "success");
+          let res;
+          if (isEdit) res = await api.put(`/api/orders/${id}`, data);
+          else        res = await api.post("/api/orders", data);
+          // Set when the edit changed stock we couldn't safely rebuild
+          // (e.g. units already sold) — the order saved, inventory didn't move.
+          if (res && res.warning) toast(res.warning, "error");
+          else toast(isEdit ? "Order updated" : "Order added", "success");
           _hideModal();
-          loadOrders(); loadStats();
+          loadOrders(); loadStats(); loadInventory();
         } catch(err) { toast(err.message, "error"); }
       };
     };
@@ -542,6 +708,22 @@ const App = (() => {
     const n = _selectedOrders.size;
     if (bar) bar.style.display = n > 0 ? "flex" : "none";
     if (label) label.textContent = `${n} selected`;
+
+    const btn = document.getElementById("select-all-btn");
+    if (btn) {
+      const all = _orders.length > 0 && _orders.every(o => _selectedOrders.has(o.id));
+      btn.textContent = all ? "☐ Deselect all" : "☑ Select all";
+    }
+  }
+
+  function toggleSelectAllOrders() {
+    // Operates on what's currently shown, so it respects the active filters and
+    // search rather than silently selecting orders you can't see.
+    const all = _orders.length > 0 && _orders.every(o => _selectedOrders.has(o.id));
+    if (all) _selectedOrders.clear();
+    else _orders.forEach(o => _selectedOrders.add(o.id));
+    document.querySelectorAll(".order-cb").forEach(cb => cb.checked = !all);
+    _updateBulkBar();
   }
 
   function clearOrderSelection() {
@@ -595,7 +777,127 @@ const App = (() => {
       <button class="btn btn-ghost btn-sm" id="inv-oos-toggle" onclick="App._toggleOutOfStock()">
         ${_invShowOutOfStock ? "Hide out of stock" : "Show out of stock"}
       </button>
+      <button class="btn btn-secondary btn-sm" onclick="App.openDuplicatesModal()">⧉ Find duplicates</button>
       <button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`;
+  }
+
+  // ── Duplicate inventory rows ───────────────────────────────────
+  // The same product bought from two retailers is worded differently, so it
+  // lands as two rows with split stock and cost basis. Claude judges the
+  // pairs; merging is destructive so the user confirms every one.
+  let _dupes = null;
+
+  function openDuplicatesModal() {
+    _dupes = null;
+    showModal("Duplicate products", `
+      <p class="muted" style="font-size:12px;margin:0 0 12px">
+        Checking your inventory for the same product listed twice…
+      </p>
+      <div id="dupe-body"><div class="skeleton" style="height:70px"></div></div>`);
+    _scanDuplicates(false);
+  }
+
+  async function _scanDuplicates(recheck) {
+    const box = () => document.getElementById("dupe-body");
+    try {
+      _dupes = await api.get(`/api/inventory/duplicates${recheck ? "?recheck=1" : ""}`);
+    } catch (e) {
+      if (box()) box().innerHTML = `<div class="banner">${esc(e.message)}</div>`;
+      return;
+    }
+    _renderDuplicates();
+  }
+
+  function _renderDuplicates() {
+    const box = document.getElementById("dupe-body");
+    if (!box || !_dupes) return;
+    const pairs = _dupes.pairs || [];
+
+    const err = _dupes.error
+      ? `<div class="banner" style="margin-bottom:10px">${esc(_dupes.error)}</div>` : "";
+
+    if (!pairs.length) {
+      box.innerHTML = `${err}
+        <div class="empty" style="padding:18px;text-align:center">
+          No duplicates found — checked ${_dupes.checked} similar pair${_dupes.checked === 1 ? "" : "s"}.
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Close</button>
+        </div>`;
+      return;
+    }
+
+    const rows = pairs.map((p, i) => `
+      <div class="card" style="padding:12px;margin-bottom:10px" id="dupe-${i}">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+          <div style="min-width:0">
+            <div style="font-size:13px;font-weight:600">${esc(p.keep.product_name)}</div>
+            <div class="muted" style="font-size:11px">
+              keep · ${esc(p.keep.retailer || "—")} · ${p.keep.quantity || 0} in stock · ${fmtMoney(p.keep.cost_price)}
+            </div>
+            <div style="font-size:13px;margin-top:6px">${esc(p.drop.product_name)}</div>
+            <div class="muted" style="font-size:11px">
+              merge in · ${esc(p.drop.retailer || "—")} · ${p.drop.quantity || 0} in stock · ${fmtMoney(p.drop.cost_price)}
+            </div>
+          </div>
+          <div style="text-align:right;white-space:nowrap">
+            <span class="${p.unsure ? "yellow" : "green"}" style="font-size:11px">
+              ${p.unsure ? "unsure" : "same product"} ${Math.round(p.confidence * 100)}%
+            </span>
+          </div>
+        </div>
+        ${p.reason ? `<div class="muted" style="font-size:11px;margin-top:6px">“${esc(p.reason)}”</div>` : ""}
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn btn-primary btn-sm" onclick="App.mergeDuplicate(${i})">Merge</button>
+          <button class="btn btn-ghost btn-sm" onclick="App.swapDuplicate(${i})">↕ Keep the other</button>
+          <button class="btn btn-ghost btn-sm" onclick="App.rejectDuplicate(${i})">Not the same</button>
+        </div>
+      </div>`).join("");
+
+    box.innerHTML = `${err}
+      <p class="muted" style="font-size:12px;margin:0 0 10px">
+        ${pairs.length} to review · ${_dupes.checked} similar pair${_dupes.checked === 1 ? "" : "s"} checked${
+          _dupes.asked ? `, ${_dupes.asked} sent to Claude` : " (all cached)"}.
+        Merging keeps the stock, batches and sales of both.
+      </p>
+      ${rows}
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Close</button>
+        <button type="button" class="btn btn-secondary" onclick="App._scanDuplicates(true)">Re-check with AI</button>
+      </div>`;
+  }
+
+  function swapDuplicate(i) {
+    const p = _dupes.pairs[i];
+    [p.keep, p.drop] = [p.drop, p.keep];
+    _renderDuplicates();
+  }
+
+  async function mergeDuplicate(i) {
+    const p = _dupes.pairs[i];
+    if (!confirm(`Merge "${p.drop.product_name}" into "${p.keep.product_name}"?\n\n`
+                 + `Stock, batches and sales move across. This can't be undone.`)) return;
+    try {
+      const r = await api.post("/api/inventory/merge",
+                               { keep_id: p.keep.id, drop_id: p.drop.id });
+      toast(`Merged — ${r.quantity} in stock @ ${fmtMoney(r.cost_price)}`, "success");
+      _dupes.pairs.splice(i, 1);
+      // Any other suggested pair naming the row we just deleted is now stale.
+      _dupes.pairs = _dupes.pairs.filter(
+        q => q.keep.id !== p.drop.id && q.drop.id !== p.drop.id);
+      _renderDuplicates();
+      loadInventory(); loadStats();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function rejectDuplicate(i) {
+    const p = _dupes.pairs[i];
+    try {
+      await api.post("/api/inventory/not-duplicate",
+                     { name_a: p.keep.product_name, name_b: p.drop.product_name });
+      _dupes.pairs.splice(i, 1);
+      _renderDuplicates();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   function _toggleOutOfStock() {
@@ -652,12 +954,19 @@ const App = (() => {
     const srcBadge = item.retailer
       ? `<span class="ic-badge ${srcCls}">${esc(item.retailer)}</span>`
       : "";
+    // Most products have no picture, so the thumbnail removes itself on a 404.
+    // Deliberately NOT loading="lazy": that defers the request, so for an
+    // offscreen card the error never fires and an empty white tile sits there
+    // forever. Inventory lists are small enough that eager loading is free.
+    const thumb = `<img class="ic-thumb" alt=""
+      src="/api/product-image?name=${encodeURIComponent(item.product_name || "")}"
+      onerror="this.remove()" />`;
     return `<div class="ic">
       <div class="ic-head">
         <div class="ic-head-left">${srcBadge}</div>
         ${statusBadge}
       </div>
-      <p class="ic-title">${esc(item.product_name)}</p>
+      <div class="ic-title-row">${thumb}<p class="ic-title">${esc(item.product_name)}</p></div>
       <div class="ic-stats">
         <div class="ic-stat">
           <span class="ic-stat-label">Cost</span>
@@ -673,11 +982,26 @@ const App = (() => {
           <button class="btn-icon" title="Delete" onclick="App.deleteInventoryItem(${item.id})">🗑</button>
         </div>
       </div>
-      <button class="ic-research-btn" onclick="App.openEbayResearch(${item.id})">
-        <svg width="13" height="13" viewBox="0 0 15 15" fill="none"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        eBay Research
-      </button>
+      <div class="ic-btn-row">
+        <button class="ic-research-btn" onclick="App.openEbayResearch(${item.id})">
+          <svg width="13" height="13" viewBox="0 0 15 15" fill="none"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          Research
+        </button>
+        <button class="ic-list-btn" onclick="App.listFromInventory(${item.id})">
+          <svg width="13" height="13" viewBox="0 0 15 15" fill="none"><path d="M7.6 1.5H12a1.5 1.5 0 0 1 1.5 1.5v4.4a1.5 1.5 0 0 1-.44 1.06l-5.1 5.1a1.5 1.5 0 0 1-2.12 0l-3.4-3.4a1.5 1.5 0 0 1 0-2.12l5.1-5.1A1.5 1.5 0 0 1 7.6 1.5Z" stroke="currentColor" stroke-width="1.4"/><circle cx="10.4" cy="4.6" r="1.1" fill="currentColor"/></svg>
+          List on eBay
+        </button>
+      </div>
     </div>`;
+  }
+
+  async function listFromInventory(inventoryId) {
+    try {
+      const r = await api.post(`/api/listings/from-inventory/${inventoryId}`, {});
+      if (r.reused) toast("Opened existing draft for this item", "info");
+      await loadListings();
+      openListingModal(r.listing.id);
+    } catch (e) { toast(_apiErr(e), "error"); }
   }
 
   function openInventoryModal(id = null) {
@@ -1024,29 +1348,42 @@ const App = (() => {
   }
 
   function _saleTotalProfit() {
-    let totalProfit = 0, totalSale = 0, totalCost = 0;
+    let totalSale = 0, totalCost = 0;
     let anyPrice = false;
     const shipping = parseFloat(document.getElementById("s-shipping")?.value) || 0;
     const perRow   = _saleRowIds.length > 0 ? shipping / _saleRowIds.length : 0;
 
-    _saleRowIds.forEach(id => {
-      const opt   = document.getElementById(`smr-item-${id}`)?.options[document.getElementById(`smr-item-${id}`)?.selectedIndex];
+    // First pass reads the rows; the selling fee isn't known until the totals
+    // are, and the profit shown must be after fees — it used to be before them,
+    // so the headline figure disagreed with the breakdown right below it.
+    const rows = _saleRowIds.map(id => {
+      const sel   = document.getElementById(`smr-item-${id}`);
+      const opt   = sel?.options[sel.selectedIndex];
       const price = parseFloat(document.getElementById(`smr-price-${id}`)?.value) || 0;
       const qty   = parseInt(document.getElementById(`smr-qty-${id}`)?.value) || 1;
       // Use FIFO cost if available, fall back to avg cost from option data
       const rowCost = _saleRowFifoCost[id] !== undefined
         ? _saleRowFifoCost[id]
         : (parseFloat(opt?.dataset.cost) || 0) * qty;
-      const profit = price - rowCost - perRow;
-      const pEl   = document.getElementById(`smr-profit-${id}`);
+      totalSale += price;
+      totalCost += rowCost;
+      if (price) anyPrice = true;
+      return { id, price, rowCost };
+    });
+
+    const fees = _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice);
+    // Split evenly across rows, exactly as the save path does.
+    const perRowFee = _saleRowIds.length > 0 ? fees / _saleRowIds.length : 0;
+
+    let totalProfit = 0;
+    rows.forEach(({ id, price, rowCost }) => {
+      const profit = price - rowCost - perRow - perRowFee;
+      totalProfit += profit;
+      const pEl = document.getElementById(`smr-profit-${id}`);
       if (pEl && price) {
         pEl.textContent = `${profit>=0?"+":""}${fmtMoney(profit)}`;
         pEl.style.color = profit >= 0 ? "var(--green)" : "var(--red)";
       } else if (pEl) { pEl.textContent = ""; }
-      totalProfit += profit;
-      totalSale   += price;
-      totalCost   += rowCost;
-      if (price) anyPrice = true;
     });
 
     const el = document.getElementById("profit-preview");
@@ -1055,41 +1392,109 @@ const App = (() => {
       else {
         const pos = totalProfit >= 0;
         el.innerHTML = `<div class="profit-preview ${pos?"pos":"neg"}">
-          <span style="color:var(--t3);font-size:12px">${_saleRowIds.length > 1 ? "Total estimated profit" : "Estimated profit"}</span>
+          <span style="color:var(--t3);font-size:12px">${_saleRowIds.length > 1 ? "Total estimated profit" : "Estimated profit"}${fees > 0 ? " (after fees)" : ""}</span>
           <span style="font-size:16px;font-weight:700;color:${pos?"var(--green)":"var(--red)"}">${pos?"+":""}${fmtMoney(totalProfit)}</span>
         </div>`;
       }
     }
-
-    _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice);
   }
 
+  function _onFeeDiscountChange(value) {
+    _saleFeeDiscount = parseFloat(value) || 0;
+    // A promo change must recompute the fee even if it was auto-filled before,
+    // so drop the manual flag unless the user actually typed a figure.
+    _saleTotalProfit();
+  }
+
+  function _onFeesEdited() {
+    // Once you type your own number we stop overwriting it, so an auto-fill
+    // can never silently replace a fee you entered by hand.
+    _saleFeesTouched = true;
+    const hint = document.getElementById("s-fees-auto");
+    if (hint) hint.textContent = "— manual";
+    _saleTotalProfit();
+  }
+
+  // Returns the selling fee that will actually be saved, so the caller can
+  // show profit after it.
   function _renderSaleEbayFees(totalSale, totalCost, shipping, anyPrice) {
     const box = document.getElementById("ebay-fee-preview");
-    if (!box) return;
+    const feesEl = document.getElementById("s-fees");
+    if (!box) return parseFloat(feesEl?.value) || 0;
     const platform = (document.getElementById("s-platform")?.value || "").toLowerCase();
     const isEbay = platform.includes("ebay");
+    const hint = document.getElementById("s-fees-auto");
+
     box.style.display = isEbay && anyPrice ? "" : "none";
-    if (!isEbay || !anyPrice) return;
+    if (!isEbay || !anyPrice) {
+      // Leaving eBay (or no price yet): clear an auto-filled figure so a
+      // Facebook sale doesn't silently carry eBay commission.
+      if (feesEl && !_saleFeesTouched) feesEl.value = "";
+      if (hint && !_saleFeesTouched) hint.textContent = "";
+      // A hand-typed fee on a non-eBay sale is still saved, so still counts.
+      return _saleFeesTouched ? (parseFloat(feesEl?.value) || 0) : 0;
+    }
 
     const intl = !!document.getElementById("s-ebay-intl")?.checked;
-    const fees = calcEbayFees({ salePrice: totalSale, intl });
-    const netRevenue = totalSale - fees.totalFees;
+    // The toggle only exists once the box has rendered; before then fall back
+    // to the store default rather than reading `false` off a missing element.
+    const promotedEl = document.getElementById("s-ebay-promoted");
+    const promoted = promotedEl ? promotedEl.checked : _ebaySelling.ad_rate > 0;
+    const fees = calcEbayFees({ salePrice: totalSale, intl, promoted,
+                                fvfDiscount: _saleFeeDiscount / 100 });
+
+    if (feesEl && !_saleFeesTouched) {
+      feesEl.value = fees.totalFees.toFixed(2);
+      if (hint) {
+        hint.textContent = _saleFeeDiscount > 0
+          ? `— auto, ${_saleFeeDiscount}% off fees`
+          : `— auto (${planLabel(_ebaySelling.selling_plan)})`;
+      }
+    }
+
+    // Honour a manual override in the preview, so the numbers shown match what
+    // will actually be saved.
+    const applied = _saleFeesTouched
+      ? (parseFloat(feesEl?.value) || 0)
+      : fees.totalFees;
+    const netRevenue = totalSale - applied;
     const profit = netRevenue - totalCost - shipping;
     const pcls = profit >= 0 ? "green" : "red";
 
+    const promo = _saleFeeDiscount > 0;
     box.innerHTML = `
       <label class="sale-intl-toggle">
         <input type="checkbox" id="s-ebay-intl" ${intl ? "checked" : ""} onchange="App._saleTotalProfit()" />
         International sale (+3% fee)
       </label>
+      ${_ebaySelling.ad_rate > 0 ? `
+      <label class="sale-intl-toggle" style="margin-top:4px">
+        <input type="checkbox" id="s-ebay-promoted" ${promoted ? "checked" : ""}
+               onchange="App._saleTotalProfit()" />
+        Promoted sale (${adRateLabel(_ebaySelling.ad_rate)} ad fee)
+      </label>` : ""}
+      <label class="sale-intl-toggle" style="margin-top:4px">
+        Fee promo
+        <select id="s-fee-discount" class="select" style="margin-left:8px;padding:2px 6px;font-size:12px"
+                onchange="App._onFeeDiscountChange(this.value)">
+          ${FEE_DISCOUNTS.map(d =>
+            `<option value="${d.v}" ${_saleFeeDiscount === d.v ? "selected" : ""}>${d.label}</option>`).join("")}
+        </select>
+      </label>
       <div class="sale-fee-rows">
         <div class="sfr"><span>Sale Price</span><span>${fmtMoney(totalSale)}</span></div>
-        <div class="sfr"><span>eBay Fees</span><span class="red">-${fmtMoney(fees.totalFees)}</span></div>
+        ${promo ? `
+        <div class="sfr"><span>Final value fee</span><span>-${fmtMoney(fees.fvfBeforeDiscount)}</span></div>
+        <div class="sfr"><span>Promo (${_saleFeeDiscount}% off)</span><span class="green">+${fmtMoney(fees.fvfDiscountAmount)}</span></div>` : ""}
+        ${fees.adFee > 0 && !_saleFeesTouched ? `
+        <div class="sfr"><span>Promoted Listings ad fee</span><span class="red">-${fmtMoney(fees.adFee)}</span></div>` : ""}
+        <div class="sfr"><span>eBay Fees${_saleFeesTouched ? " (manual)" : ""}</span><span class="red">-${fmtMoney(applied)}</span></div>
         <div class="sfr"><span>Net Revenue</span><span class="green">${fmtMoney(netRevenue)}</span></div>
         <div class="sfr sfr-profit"><span>Profit</span><span class="${pcls}">${profit>=0?"+":""}${fmtMoney(profit)}</span></div>
       </div>
-      <p class="sale-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}</p>`;
+      <p class="sale-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}${
+        promo ? ` · promo applies to the final value fee, not the ad fee` : ""}</p>`;
+    return applied;
   }
 
   function _saleModeChange() {
@@ -1110,6 +1515,8 @@ const App = (() => {
       _saleRowIds      = [0];
       _saleNextId      = 1;
       _saleIsPresale   = false;
+      _saleFeesTouched = false;
+      _saleFeeDiscount = 0;
       _saleRowFifoCost = {};
 
       const today = new Date().toISOString().slice(0,10);
@@ -1124,9 +1531,16 @@ const App = (() => {
         </div>
         <div id="s-rows"></div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="App._addSaleRow()" style="margin:4px 0 12px">+ Add Item</button>
-        <div class="form-group">
-          <label class="label">Shipping Cost (AUD) <span style="color:var(--t4);font-weight:400;font-size:11px">— total for this sale</span></label>
-          <input id="s-shipping" class="input input-full" type="number" step="0.01" placeholder="0.00" oninput="App._saleTotalProfit()" />
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label">Shipping Cost (AUD) <span style="color:var(--t4);font-weight:400;font-size:11px">— total for this sale</span></label>
+            <input id="s-shipping" class="input input-full" type="number" step="0.01" placeholder="0.00" oninput="App._saleTotalProfit()" />
+          </div>
+          <div class="form-group">
+            <label class="label">Selling Fees (AUD) <span id="s-fees-auto" style="color:var(--t4);font-weight:400;font-size:11px"></span></label>
+            <input id="s-fees" class="input input-full" type="number" step="0.01" placeholder="0.00"
+                   oninput="App._onFeesEdited()" />
+          </div>
         </div>
         <div id="profit-preview"></div>
         <div class="form-row" style="margin-top:12px">
@@ -1173,6 +1587,11 @@ const App = (() => {
         const totalShipping = parseFloat(document.getElementById("s-shipping").value) || 0;
         const perRowShipping = _saleRowIds.length > 0
           ? Math.round(totalShipping / _saleRowIds.length * 100) / 100 : 0;
+        // Fees are entered once for the whole sale; split per row like shipping
+        // so a multi-item sale doesn't charge the full commission to each line.
+        const totalFees = parseFloat(document.getElementById("s-fees")?.value) || 0;
+        const perRowFees = _saleRowIds.length > 0
+          ? Math.round(totalFees / _saleRowIds.length * 100) / 100 : 0;
 
         const rows = _saleRowIds.map(id => {
           const sel   = document.getElementById(`smr-item-${id}`);
@@ -1201,6 +1620,7 @@ const App = (() => {
               quantity_sold:  row.qty,
               sale_price:     row.price,
               shipping_cost:  perRowShipping,
+              fees:           perRowFees,
               sale_date:     saleDate,
               platform,
               order_ref:     orderRef,
@@ -1351,7 +1771,8 @@ const App = (() => {
         </div>
         <div class="ic-actions">
           ${p.status === "pending"
-            ? `<button class="btn btn-success btn-sm" onclick="App.markPreorderArrived(${p.id})" title="Mark as arrived and add to inventory">✓ Arrived</button>`
+            ? `<button class="btn btn-ghost btn-sm" onclick="App.openPreorderPaymentModal(${p.id})" title="Record a payment against this pre-order">$ Pay</button>
+               <button class="btn btn-success btn-sm" onclick="App.markPreorderArrived(${p.id})" title="Mark as arrived and add to inventory">✓ Arrived</button>`
             : ""}
           <button class="btn-icon" title="Duplicate" onclick="App.duplicatePreorder(${p.id})">⧉</button>
           <button class="btn-icon" title="Edit"      onclick="App.openPreorderModal(${p.id})">✏</button>
@@ -1514,6 +1935,320 @@ const App = (() => {
     loadPreorders();
   }
 
+  // ── Discord reminders ───────────────────────────────────────────
+  async function refreshDiscordStatus() {
+    const el = document.getElementById("discord-status");
+    if (!el) return;
+    try {
+      const s = await api.get("/api/discord/status");
+      el.textContent = s.configured
+        ? `Webhook set${s.expenses_configured ? " (separate expenses channel)" : ""} — daily check at ${String(s.hour).padStart(2, "0")}:00${s.enabled ? "" : " (disabled)"}.`
+        : "No webhook yet — paste one below to start getting reminders.";
+      const hour = document.getElementById("dc-hour");
+      const en = document.getElementById("dc-enabled");
+      if (hour) hour.value = s.hour;
+      if (en) en.value = s.enabled ? "1" : "0";
+    } catch { el.textContent = ""; }
+  }
+
+  async function saveDiscordSettings() {
+    const discord = {
+      enabled: document.getElementById("dc-enabled").value === "1",
+      hour: parseInt(document.getElementById("dc-hour").value) || 9,
+    };
+    // Blank means "leave the stored URL alone" — same rule as the other secrets
+    const url = document.getElementById("dc-webhook").value.trim();
+    const exp = document.getElementById("dc-webhook-exp").value.trim();
+    if (url) discord.webhook_url = url;
+    if (exp) discord.expenses_webhook_url = exp;
+    try {
+      await api.put("/api/config", { discord });
+      document.getElementById("dc-webhook").value = "";
+      document.getElementById("dc-webhook-exp").value = "";
+      toast("Discord settings saved", "success");
+      refreshDiscordStatus();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function testDiscord() {
+    try {
+      await api.post("/api/discord/test", {});
+      toast("Test message sent — check your channel", "success");
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function runRemindersNow() {
+    toast("Checking reminders…", "info");
+    try {
+      const r = await api.post("/api/reminders/run", {});
+      const total = (r.presell || 0) + (r.subscription || 0);
+      toast(total
+        ? `Sent ${r.presell} presell + ${r.subscription} subscription alert(s)`
+        : "Nothing due right now", total ? "success" : "info");
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Subscriptions ───────────────────────────────────────────────
+  let _subscriptions = [];
+
+  async function loadSubscriptions() {
+    const el = document.getElementById("subscription-list");
+    if (!el) return;
+    try { _subscriptions = await api.get("/api/subscriptions"); }
+    catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+
+    if (!_subscriptions.length) {
+      el.innerHTML = `<div class="empty"><strong>No subscriptions yet</strong>
+        Add your recurring costs to get a Discord nudge before each charge.</div>`;
+      return;
+    }
+    el.innerHTML = `<div class="ic-grid">${_subscriptions.map((s, i) => {
+      const due = s.next_charge_date ? _daysUntil(s.next_charge_date) : null;
+      const soon = due !== null && due <= 7;   // includes overdue (negative)
+      return `<div class="ic" style="animation-delay:${i * 0.04}s">
+        <div class="ic-head">
+          <div class="ic-head-left">
+            <span class="ic-badge ic-badge-src">${esc(s.cycle || "monthly")}</span>
+          </div>
+          ${s.active ? "" : `<span class="badge">Paused</span>`}
+        </div>
+        <p class="ic-title">${esc(s.name)}</p>
+        <p class="ic-sub-meta">
+          ${s.next_charge_date
+            ? `Charges ${fmtDate(s.next_charge_date)}${due !== null
+                ? ` · <span class="${soon ? "red" : ""}">${_dueLabel(due)}</span>` : ""}`
+            : "No charge date set"}
+        </p>
+        <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
+          <div class="ic-stat">
+            <span class="ic-stat-label">Amount</span>
+            <span class="ic-stat-value">${fmtMoney(s.amount)}</span>
+          </div>
+          <div class="ic-actions">
+            ${s.next_charge_date
+              ? `<button class="btn btn-ghost btn-sm" onclick="App.advanceSubscription(${s.id})" title="Charge has gone through — roll to the next cycle">↻ Next cycle</button>`
+              : ""}
+            <button class="btn-icon" title="Edit"   onclick="App.openSubscriptionModal(${s.id})">✏</button>
+            <button class="btn-icon" title="Delete" onclick="App.deleteSubscription(${s.id})">🗑</button>
+          </div>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  }
+
+  function _dueLabel(due) {
+    // A past charge date is normal between the charge and the next app launch,
+    // so it needs real wording — "in -1 days" read like a bug.
+    if (due < -1) return `${Math.abs(due)} days overdue`;
+    if (due === -1) return "overdue since yesterday";
+    if (due === 0) return "today";
+    if (due === 1) return "tomorrow";
+    return `in ${due} days`;
+  }
+
+  function _daysUntil(iso) {
+    const d = new Date(iso + "T00:00:00");
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    return Math.round((d - today) / 86400000);
+  }
+
+  function openSubscriptionModal(id = null) {
+    const isEdit = id !== null;
+    const s = isEdit ? (_subscriptions.find(x => x.id === id) || {}) : {};
+    showModal(isEdit ? "Edit Subscription" : "Add Subscription", `<form id="sub-form">
+      <div class="form-group">
+        <label class="label">Name *</label>
+        <input id="s-name" class="input input-full" required placeholder="e.g. Adobe Creative Cloud" value="${esc(s.name)}" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Amount (AUD)</label>
+          <input id="s-amount" class="input input-full" type="number" step="0.01" min="0" value="${s.amount ?? ""}" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="label">Cycle</label>
+          <select id="s-cycle" class="select input-full">
+            ${["monthly","yearly","weekly"].map(c =>
+              `<option value="${c}" ${(s.cycle||"monthly")===c?"selected":""}>${c[0].toUpperCase()+c.slice(1)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Next charge date</label>
+          <input id="s-date" class="input input-full" type="date" value="${esc(s.next_charge_date)}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Active</label>
+          <select id="s-active" class="select input-full">
+            <option value="1" ${(s.active ?? 1) ? "selected" : ""}>Active</option>
+            <option value="0" ${(s.active ?? 1) ? "" : "selected"}>Paused</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="s-notes" class="input input-full" value="${esc(s.notes)}" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Add Subscription"}</button>
+      </div>
+    </form>`);
+
+    document.getElementById("sub-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const body = {
+        name: document.getElementById("s-name").value.trim(),
+        amount: parseFloat(document.getElementById("s-amount").value) || 0,
+        cycle: document.getElementById("s-cycle").value,
+        next_charge_date: document.getElementById("s-date").value || null,
+        active: parseInt(document.getElementById("s-active").value),
+        notes: document.getElementById("s-notes").value.trim() || null,
+        category: "Subscriptions",
+      };
+      try {
+        if (isEdit) await api.put(`/api/subscriptions/${id}`, body);
+        else await api.post("/api/subscriptions", body);
+        _hideModal();
+        toast(isEdit ? "Subscription updated" : "Subscription added", "success");
+        loadSubscriptions();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  async function advanceSubscription(id) {
+    try {
+      const r = await api.post(`/api/subscriptions/${id}/advance`, {});
+      toast(`Next charge ${fmtDate(r.next_charge_date)}`, "success");
+      loadSubscriptions();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function deleteSubscription(id) {
+    if (!confirm("Delete this subscription?")) return;
+    try {
+      await api.del(`/api/subscriptions/${id}`);
+      toast("Subscription deleted", "success");
+      loadSubscriptions();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Pre-order pay-off ledger ────────────────────────────────────
+  async function openPreorderPaymentModal(id) {
+    const p = _preorders.find(x => x.id === id);
+    if (!p) return;
+    let payments = [];
+    try { payments = await api.get(`/api/preorders/${id}/payments`); }
+    catch (e) { toast(e.message, "error"); return; }
+
+    const rows = payments.length
+      ? payments.map(pay => `<tr>
+          <td>${fmtDate(pay.paid_date)}</td>
+          <td>${fmtMoney(pay.amount)}</td>
+          <td>${esc(pay.notes || "")}</td>
+          <td><button class="btn-icon" title="Remove"
+              onclick="App.deletePreorderPayment(${pay.id}, ${id})">🗑</button></td>
+        </tr>`).join("")
+      : `<tr><td colspan="4" class="muted" style="padding:14px 0">No payments recorded yet.</td></tr>`;
+
+    showModal(`Payments — ${p.product_name}`, `
+      <div class="ic-stats" style="margin-bottom:16px">
+        <div class="ic-stat"><span class="ic-stat-label">Total</span>
+          <span class="ic-stat-value">${fmtMoney(p.total_cost)}</span></div>
+        <div class="ic-stat"><span class="ic-stat-label">Paid</span>
+          <span class="ic-stat-value green">${fmtMoney(p.amount_paid)}</span></div>
+        <div class="ic-stat"><span class="ic-stat-label">Owed</span>
+          <span class="ic-stat-value ${(p.amount_owed || 0) > 0 ? "red" : "green"}">${fmtMoney(p.amount_owed)}</span></div>
+      </div>
+      <table class="data-table" style="margin-bottom:18px"><thead><tr>
+        <th>Date</th><th>Amount</th><th>Note</th><th></th>
+      </tr></thead><tbody>${rows}</tbody></table>
+      <form id="payment-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label">Amount (AUD) * <span class="muted">— pay any part of the balance</span></label>
+            <input id="pay-amount" class="input input-full" type="number" step="0.01" min="0.01" required
+                   placeholder="0.00" oninput="App._payCalc(${id})" />
+            <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="App._payFill(${id}, 0.25)">25%</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="App._payFill(${id}, 0.5)">50%</button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="App._payFill(${id}, 1)">Remaining</button>
+            </div>
+            <div id="pay-preview" class="muted" style="margin-top:8px;font-size:12px"></div>
+          </div>
+          <div class="form-group">
+            <label class="label">Date</label>
+            <input id="pay-date" class="input input-full" type="date" value="${new Date().toISOString().slice(0,10)}" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="label">Note</label>
+          <input id="pay-notes" class="input input-full" placeholder="e.g. instalment 2 of 4" />
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Record payment</button>
+        </div>
+      </form>`);
+
+    _payCalc(id);
+
+    document.getElementById("payment-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const amount = parseFloat(document.getElementById("pay-amount").value);
+      try {
+        await api.post(`/api/preorders/${id}/payments`, {
+          amount,
+          paid_date: document.getElementById("pay-date").value || null,
+          notes: document.getElementById("pay-notes").value.trim() || null,
+        });
+        _hideModal();
+        toast(`Recorded ${fmtMoney(amount)}`, "success");
+        loadPreorders();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  function _payOwed(id) {
+    const p = _preorders.find(x => x.id === id);
+    return p ? (p.amount_owed || 0) : 0;
+  }
+
+  function _payFill(id, fraction) {
+    const amount = Math.round(_payOwed(id) * fraction * 100) / 100;
+    document.getElementById("pay-amount").value = amount > 0 ? amount.toFixed(2) : "";
+    _payCalc(id);
+  }
+
+  function _payCalc(id) {
+    const el = document.getElementById("pay-preview");
+    if (!el) return;
+    const owed = _payOwed(id);
+    const amount = parseFloat(document.getElementById("pay-amount").value);
+    if (!amount || amount <= 0) { el.textContent = `${fmtMoney(owed)} still owed.`; el.classList.remove("red"); return; }
+    const left = Math.round((owed - amount) * 100) / 100;
+    if (left < 0) {
+      el.textContent = `That's ${fmtMoney(-left)} more than the ${fmtMoney(owed)} owed — allowed, but check it's right.`;
+      el.classList.add("red");
+    } else {
+      el.classList.remove("red");
+      el.textContent = left === 0
+        ? "This clears the balance."
+        : `${fmtMoney(left)} would still be owed after this payment.`;
+    }
+  }
+
+  async function deletePreorderPayment(paymentId, preorderId) {
+    if (!confirm("Remove this payment?")) return;
+    try {
+      await api.del(`/api/preorder-payments/${paymentId}`);
+      toast("Payment removed", "success");
+      openPreorderPaymentModal(preorderId);
+      loadPreorders();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
   function openPreorderModal(id = null, prefill = null) {
     const isEdit = id !== null;
     const go = async () => {
@@ -1629,8 +2364,9 @@ const App = (() => {
   async function markPreorderArrived(id) {
     try {
       await api.put(`/api/preorders/${id}`, { status: "arrived" });
-      toast("Pre-order marked as arrived — stock added to inventory", "success");
-      loadPreorders(); loadInventory(); loadStats();
+      toast("Arrived — it's an order now, and the stock is in inventory", "success");
+      // Orders too: the pre-order leaves this tab and turns up there.
+      loadPreorders(); loadInventory(); loadOrders(); loadStats();
     } catch(e) { toast(e.message, "error"); }
   }
 
@@ -1651,6 +2387,1020 @@ const App = (() => {
     } catch(e) { toast(e.message, "error"); }
   }
 
+  // ── Presales ────────────────────────────────────────────────────
+  // Sell before the goods exist: an order that has shipped, or is due inside
+  // the window, can be committed to a customer. Marking it arrived lands the
+  // stock and completes the sale in one step.
+  let _presaleCandidates = [];
+  let _presales = [];
+  let _presaleWindow = 40;
+
+  // Where the arrival date came from, so a hand-typed date is never mistaken
+  // for one the courier confirmed.
+  const ARRIVAL_SOURCE_LABEL = {
+    manual:   { text: "you set this", cls: "" },
+    courier:  { text: "courier ETA",  cls: "green" },
+    email:    { text: "from the order email", cls: "" },
+    preorder: { text: "release date", cls: "" },
+  };
+
+  async function loadPresales() {
+    try {
+      const [cand, list] = await Promise.all([
+        api.get("/api/presales/candidates"),
+        api.get("/api/presales"),
+      ]);
+      _presaleCandidates = cand.items || [];
+      _presaleWindow = cand.window_business_days || 40;
+      _presales = list || [];
+      const sub = document.getElementById("presale-sub");
+      if (sub) sub.textContent =
+        `Orders that have shipped or land within ${_presaleWindow} business days — presell them before they arrive.`;
+      _renderPresaleStats();
+      _renderPresaleCandidates();
+      _renderPresaleList();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function _renderPresaleStats() {
+    const el = document.getElementById("presale-stats");
+    if (!el) return;
+    const open = _presales.filter(p => p.status === "presold");
+    const owed = open.reduce((n, p) => n + (p.owed || 0), 0);
+    const profit = open.reduce((n, p) => n + (p.profit || 0), 0);
+    const overdue = _presaleCandidates.filter(c => c.overdue).length;
+    const undated = _presaleCandidates.filter(c => !c.expected_arrival).length;
+    el.innerHTML = `
+      <div class="stat-card"><div class="stat-label">Ready to presell</div>
+        <div class="stat-value">${_presaleCandidates.length}</div>
+        <div class="stat-sub ${overdue ? "red" : ""}">${
+          overdue ? overdue + " overdue" : undated ? undated + " need a date" : "in window"}</div></div>
+      <div class="stat-card"><div class="stat-label">Presold (open)</div>
+        <div class="stat-value">${open.length}</div><div class="stat-sub">awaiting arrival</div></div>
+      <div class="stat-card"><div class="stat-label">Owed by customers</div>
+        <div class="stat-value">${fmtMoney(owed)}</div><div class="stat-sub">balance to collect</div></div>
+      <div class="stat-card"><div class="stat-label">Projected profit</div>
+        <div class="stat-value green">${fmtMoney(profit)}</div>
+        <div class="stat-sub">on open presales</div></div>`;
+  }
+
+  function _arrivalLine(c) {
+    if (!c.expected_arrival) {
+      return `<span class="yellow">No arrival date yet</span>`;
+    }
+    const src = ARRIVAL_SOURCE_LABEL[c.arrival_source] || { text: c.arrival_source || "", cls: "" };
+    const d = c.business_days_to_arrival;
+    const urgent = c.overdue || d <= 10 ? "red" : "";
+    return `Lands ${fmtDate(c.expected_arrival)}
+      <span class="muted">(${esc(src.text)})</span> ·
+      <span class="${urgent}">${c.overdue
+        ? Math.abs(d) + " business days overdue"
+        : d + " business day" + (d === 1 ? "" : "s") + " away"}</span>`;
+  }
+
+  // Bundle selection: tick several candidates, sell them as one lot.
+  let _bundlePick = new Set();
+
+  function _bundleBar() {
+    const n = _bundlePick.size;
+    if (!n) return "";
+    const picked = _presaleCandidates.filter(c => _bundlePick.has(c.id));
+    const cost = picked.reduce((t, c) => t + (c.unit_cost || 0), 0);
+    return `<div class="fetch-toolbar" style="margin-bottom:14px">
+      <div><strong>${n}</strong> item${n === 1 ? "" : "s"} picked
+        <span class="muted">· ${fmtMoney(cost)} cost at one unit each</span></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost btn-sm" onclick="App.clearBundlePick()">Clear</button>
+        <button class="btn btn-primary btn-sm" ${n < 2 ? "disabled" : ""}
+                onclick="App.openBundleModal()">Presell as bundle</button>
+      </div>
+    </div>`;
+  }
+
+  function toggleBundlePick(orderId, on) {
+    if (on) _bundlePick.add(orderId); else _bundlePick.delete(orderId);
+    _renderPresaleCandidates();
+  }
+
+  function clearBundlePick() { _bundlePick.clear(); _renderPresaleCandidates(); }
+
+  function _renderPresaleCandidates() {
+    const el = document.getElementById("presale-candidates");
+    if (!el) return;
+    if (!_presaleCandidates.length) {
+      el.innerHTML = emptyState("📅", "Nothing to presell yet",
+        `Orders appear here once they ship, or once their arrival date is within ${_presaleWindow} business days.`);
+      return;
+    }
+    el.innerHTML = `${_bundleBar()}<div class="ic-grid">${_presaleCandidates.map((c, i) => {
+      const sold = c.presold_quantity;
+      const left = c.available_quantity;
+      return `<div class="ic" style="animation-delay:${i * 0.04}s">
+        <div class="ic-head">
+          <div class="ic-head-left">
+            ${left ? `<label class="bundle-pick" title="Add to a bundle">
+              <input type="checkbox" ${_bundlePick.has(c.id) ? "checked" : ""}
+                     onchange="App.toggleBundlePick(${c.id}, this.checked)" /></label>` : ""}
+            ${c.merchant ? `<span class="ic-badge ic-badge-src">${esc(c.merchant)}</span>` : ""}
+            ${c.shipped ? `<span class="badge badge-shipped"><span class="badge-dot"></span>Shipped</span>` : ""}
+          </div>
+          ${sold > 0 ? `<span class="badge badge-delivered">${sold} presold</span>` : ""}
+        </div>
+        <p class="ic-title">${esc(c.item_description || "(no description)")}</p>
+        <p class="ic-sub-meta">${_arrivalLine(c)}</p>
+        <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
+          <div class="ic-stat">
+            <span class="ic-stat-label">Cost each</span>
+            <span class="ic-stat-value">${fmtMoney(c.unit_cost)}</span>
+          </div>
+          <div class="ic-stat">
+            <span class="ic-stat-label">Left to sell</span>
+            <span class="ic-stat-value ${left ? "" : "red"}">${left} of ${c.quantity}</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+          <input type="date" class="input" style="flex:1;font-size:12px;padding:5px 8px"
+                 value="${esc(c.expected_arrival || "")}"
+                 title="Expected arrival — yours overrides the parsed date"
+                 onchange="App.setExpectedArrival(${c.id}, this.value)" />
+          <button class="btn btn-primary btn-sm" ${left ? "" : "disabled"}
+                  onclick="App.openPresellModal(${c.id})">Presell</button>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  }
+
+  async function setExpectedArrival(orderId, value) {
+    try {
+      await api.put(`/api/orders/${orderId}/expected-arrival`, { expected_arrival: value || null });
+      toast(value ? "Arrival date saved" : "Arrival date cleared", "success");
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function _renderPresaleList() {
+    const el = document.getElementById("presale-list");
+    if (!el) return;
+    const open = _presales.filter(p => p.status === "presold");
+    if (!open.length) {
+      el.innerHTML = `<div class="empty-state" style="padding:28px"><p>No open presales yet.</p></div>`;
+      return;
+    }
+    // Bundle lines are one commitment, so show them as one row.
+    const groups = [];
+    const byBundle = {};
+    open.forEach(p => {
+      if (!p.bundle_id) { groups.push([p]); return; }
+      if (!byBundle[p.bundle_id]) { byBundle[p.bundle_id] = []; groups.push(byBundle[p.bundle_id]); }
+      byBundle[p.bundle_id].push(p);
+    });
+
+    el.innerHTML = `<div class="card fetch-list">${groups.map(g => {
+      const p = g[0];
+      const bundled = g.length > 1;
+      const sum = (k) => g.reduce((t, x) => t + (x[k] || 0), 0);
+      const total = g.reduce((t, x) => t + (x.sale_price || 0) * (x.quantity || 0), 0);
+      const title = bundled
+        ? `${esc(p.customer)} — <span class="badge badge-delivered">Bundle</span> ${g.length} items`
+        : `${esc(p.customer)}${p.product_name ? " — " + esc(p.product_name) : ""}`;
+      const meta = bundled
+        ? g.map(x => `${x.quantity}× ${esc((x.product_name || "").slice(0, 34))}`).join(" · ")
+        : `${p.quantity} × ${fmtMoney(p.sale_price)}${p.platform ? " · " + esc(p.platform) : ""}`;
+      return `
+      <div class="fetch-row" style="cursor:default">
+        <div class="fetch-row-info">
+          <div class="fetch-row-title">${title}</div>
+          <div class="fetch-row-meta">
+            ${meta}
+            ${bundled ? " · " + fmtMoney(total) + " total" : ""}
+            ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
+            · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(sum("deposit_amount"))}
+            ${sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : ""}
+          </div>
+        </div>
+        <div class="fetch-row-amt green">+${fmtMoney(sum("profit"))}</div>
+        <div class="row-actions">
+          <button class="btn btn-success btn-sm" onclick="App.markPresaleArrived(${p.id})">Mark arrived</button>
+          <button class="btn-icon" title="${bundled ? "Cancel the whole bundle" : "Cancel this presale"}"
+                  onclick="App.deletePresale(${p.id})">🗑</button>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  }
+
+
+  function openPresellModal(orderId) {
+    const c = _presaleCandidates.find(o => o.id === orderId) || {};
+    const platforms = ["eBay", "Facebook", "Discord", "Instagram", "In person", "Other"];
+    showModal(`Presell — ${c.item_description || ""}`, `<form id="presell-form">
+      <p class="muted" style="font-size:12px;margin:0 0 12px">
+        ${c.available_quantity} of ${c.quantity} still unsold from this
+        ${esc(c.merchant || "order")}${c.expected_arrival ? `, landing ${fmtDate(c.expected_arrival)}` : ""}.
+        Nothing touches inventory until you mark it arrived.
+      </p>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Customer *</label>
+          <input id="ps-customer" class="input input-full" required placeholder="Name or @handle" />
+        </div>
+        <div class="form-group">
+          <label class="label">Quantity</label>
+          <input id="ps-qty" class="input input-full" type="number" min="1"
+                 max="${c.available_quantity || 1}" value="1" oninput="App._presellCalc()" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Item</label>
+        <input id="ps-item" class="input input-full" value="${esc(c.item_description || "")}" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Sold on</label>
+          <select id="ps-platform" class="select input-full" onchange="App._presellCalc()">
+            ${platforms.map(p => `<option value="${p}">${p}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="label">Payment</label>
+          <select id="ps-payment" class="select input-full" onchange="App._presellCalc()">
+            <option value="deposit">Deposit taken</option>
+            <option value="full">Paid in full</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Cost price (each)</label>
+          <input id="ps-cost" class="input input-full" type="number" step="0.01"
+                 value="${c.unit_cost ?? ""}" oninput="App._presellCalc()" />
+        </div>
+        <div class="form-group">
+          <label class="label">Sale price (each) *</label>
+          <input id="ps-sale" class="input input-full" type="number" step="0.01" required
+                 placeholder="0.00" oninput="App._presellCalc()" />
+        </div>
+      </div>
+      ${ebayFeeOptionsHtml("ps-ebay", { onchange: "App._presellCalc()" })}
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Selling fees <span id="ps-fees-auto" class="muted" style="font-size:11px"></span></label>
+          <input id="ps-fees" class="input input-full" type="number" step="0.01"
+                 placeholder="0.00" oninput="App._presellFeesEdited()" />
+        </div>
+        <div class="form-group">
+          <label class="label">Postage cost</label>
+          <input id="ps-shipping" class="input input-full" type="number" step="0.01"
+                 placeholder="0.00" oninput="App._presellCalc()" />
+        </div>
+      </div>
+      <div class="form-group" id="ps-deposit-wrap">
+        <label class="label">Deposit taken</label>
+        <input id="ps-deposit" class="input input-full" type="number" step="0.01"
+               placeholder="0.00" oninput="App._presellCalc()" />
+      </div>
+      <div id="ps-preview" class="muted" style="font-size:12px;margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="ps-notes" class="input input-full" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Mark presold</button>
+      </div>
+    </form>`);
+    _presellFeesTouched = false;
+    _presellCalc();
+
+    document.getElementById("presell-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        await api.post("/api/presales", {
+          order_id: orderId,
+          customer: document.getElementById("ps-customer").value.trim(),
+          product_name: document.getElementById("ps-item").value.trim(),
+          quantity: parseInt(document.getElementById("ps-qty").value) || 1,
+          platform: document.getElementById("ps-platform").value,
+          payment_type: document.getElementById("ps-payment").value,
+          deposit_amount: parseFloat(document.getElementById("ps-deposit").value) || 0,
+          cost_price: parseFloat(document.getElementById("ps-cost").value) || 0,
+          sale_price: parseFloat(document.getElementById("ps-sale").value) || 0,
+          fees: parseFloat(document.getElementById("ps-fees").value) || 0,
+          shipping_cost: parseFloat(document.getElementById("ps-shipping").value) || 0,
+          notes: document.getElementById("ps-notes").value.trim() || null,
+        });
+        _hideModal();
+        toast("Marked presold — mark it arrived when the stock lands", "success");
+        loadPresales();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  function openBundleModal() {
+    const picked = _presaleCandidates.filter(c => _bundlePick.has(c.id));
+    if (picked.length < 2) return;
+    const platforms = ["eBay", "Facebook", "Discord", "Instagram", "In person", "Other"];
+    const latest = picked.map(c => c.expected_arrival).filter(Boolean).sort().pop();
+
+    showModal(`Presell a bundle — ${picked.length} items`, `<form id="bundle-form">
+      <p class="muted" style="font-size:12px;margin:0 0 12px">
+        One customer, one price. The price, fees and postage are split across the
+        lines by cost, so each product keeps a sensible margin of its own.
+        ${latest ? `Ships once everything lands — the last item is due ${fmtDate(latest)}.` : ""}
+      </p>
+      <div class="card fetch-list" style="margin-bottom:12px">
+        ${picked.map(c => `
+          <div class="fetch-row" style="cursor:default">
+            <div class="fetch-row-info">
+              <div class="fetch-row-title">${esc(c.item_description || "(no description)")}</div>
+              <div class="fetch-row-meta">
+                ${esc(c.merchant || "")} · ${fmtMoney(c.unit_cost)} each ·
+                ${c.available_quantity} available
+                ${c.expected_arrival ? " · lands " + fmtDate(c.expected_arrival) : ""}
+              </div>
+            </div>
+            <input type="number" class="input" style="width:74px" min="1"
+                   max="${c.available_quantity}" value="1"
+                   id="bl-qty-${c.id}" oninput="App._bundleCalc()" />
+          </div>`).join("")}
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Customer *</label>
+          <input id="bl-customer" class="input input-full" required placeholder="Name or @handle" />
+        </div>
+        <div class="form-group">
+          <label class="label">Sold on</label>
+          <select id="bl-platform" class="select input-full" onchange="App._bundleCalc()">
+            ${platforms.map(p => `<option value="${p}">${p}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Bundle price (total) *</label>
+          <input id="bl-price" class="input input-full" type="number" step="0.01" required
+                 placeholder="0.00" oninput="App._bundleCalc()" />
+        </div>
+        <div class="form-group">
+          <label class="label">Payment</label>
+          <select id="bl-payment" class="select input-full" onchange="App._bundleCalc()">
+            <option value="deposit">Deposit taken</option>
+            <option value="full">Paid in full</option>
+          </select>
+        </div>
+      </div>
+      ${ebayFeeOptionsHtml("bl-ebay", { onchange: "App._bundleCalc()" })}
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Selling fees <span id="bl-fees-auto" class="muted" style="font-size:11px"></span></label>
+          <input id="bl-fees" class="input input-full" type="number" step="0.01"
+                 placeholder="0.00" oninput="App._bundleFeesEdited()" />
+        </div>
+        <div class="form-group">
+          <label class="label">Postage cost</label>
+          <input id="bl-shipping" class="input input-full" type="number" step="0.01"
+                 placeholder="0.00" oninput="App._bundleCalc()" />
+        </div>
+      </div>
+      <div class="form-group" id="bl-deposit-wrap">
+        <label class="label">Deposit taken</label>
+        <input id="bl-deposit" class="input input-full" type="number" step="0.01"
+               placeholder="0.00" oninput="App._bundleCalc()" />
+      </div>
+      <div id="bl-preview" class="muted" style="font-size:12px;margin-bottom:12px"></div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="bl-notes" class="input input-full" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">Mark bundle presold</button>
+      </div>
+    </form>`);
+    _bundleFeesTouched = false;
+    _bundleCalc();
+
+    document.getElementById("bundle-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        await api.post("/api/presales/bundle", {
+          customer: document.getElementById("bl-customer").value.trim(),
+          platform: document.getElementById("bl-platform").value,
+          payment_type: document.getElementById("bl-payment").value,
+          sale_price: parseFloat(document.getElementById("bl-price").value) || 0,
+          fees: parseFloat(document.getElementById("bl-fees").value) || 0,
+          shipping_cost: parseFloat(document.getElementById("bl-shipping").value) || 0,
+          deposit_amount: parseFloat(document.getElementById("bl-deposit").value) || 0,
+          notes: document.getElementById("bl-notes").value.trim() || null,
+          lines: picked.map(c => ({
+            order_id: c.id,
+            quantity: parseInt(document.getElementById(`bl-qty-${c.id}`).value) || 1,
+          })),
+        });
+        _hideModal();
+        _bundlePick.clear();
+        toast("Bundle presold — mark it arrived when everything lands", "success");
+        loadPresales();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  let _bundleFeesTouched = false;
+  function _bundleFeesEdited() { _bundleFeesTouched = true; _bundleCalc(); }
+
+  function _bundleCalc() {
+    const picked = _presaleCandidates.filter(c => _bundlePick.has(c.id));
+    if (!picked.length) return;
+    const price = parseFloat(document.getElementById("bl-price")?.value) || 0;
+    const ship = parseFloat(document.getElementById("bl-shipping")?.value) || 0;
+    const full = document.getElementById("bl-payment")?.value === "full";
+    const wrap = document.getElementById("bl-deposit-wrap");
+    const dep = document.getElementById("bl-deposit");
+    const feesEl = document.getElementById("bl-fees");
+    const feeHint = document.getElementById("bl-fees-auto");
+
+    // A bundle sells as ONE eBay listing, so the fee is charged on the whole
+    // price once — not per line.
+    const isEbay = (document.getElementById("bl-platform")?.value || "") === "eBay";
+    const optsWrap = document.getElementById("bl-ebay-wrap");
+    if (optsWrap) optsWrap.style.display = isEbay ? "" : "none";
+    let breakdown = "";
+    if (feesEl && !_bundleFeesTouched) {
+      if (isEbay && price > 0) {
+        // Charged on the whole bundle price — it sells as one listing.
+        const f = calcEbayFees({ salePrice: price, ...readEbayFeeOptions("bl-ebay") });
+        feesEl.value = f.totalFees.toFixed(2);
+        breakdown = ebayFeeSummary(f);
+        if (feeHint) feeHint.textContent = `— auto (${planLabel(_ebaySelling.selling_plan)})`;
+      } else {
+        feesEl.value = "";
+        if (feeHint) feeHint.textContent = "";
+      }
+    } else if (feeHint && _bundleFeesTouched) {
+      feeHint.textContent = "— manual";
+    }
+    const fees = parseFloat(feesEl?.value) || 0;
+
+    if (wrap) wrap.style.display = full ? "none" : "";
+    if (full && dep) dep.value = price.toFixed(2);
+
+    const qtyOf = (c) => parseInt(document.getElementById(`bl-qty-${c.id}`)?.value) || 1;
+    const cost = picked.reduce((t, c) => t + (c.unit_cost || 0) * qtyOf(c), 0);
+    const profit = price - cost - fees - ship;
+    const paid = full ? price : (parseFloat(dep?.value) || 0);
+
+    // Show the split, since that's what actually gets stored per product.
+    const rows = picked.map(c => {
+      const w = (c.unit_cost || 0) * qtyOf(c);
+      const share = cost > 0 ? w / cost : 1 / picked.length;
+      return `${qtyOf(c)}× ${esc((c.item_description || "").slice(0, 26))} → ${fmtMoney(price * share)}`;
+    }).join("<br>");
+
+    const el = document.getElementById("bl-preview");
+    if (!el) return;
+    el.innerHTML = `<strong>${fmtMoney(price)}</strong> for ${picked.length} lines ·
+      profit <span class="${profit >= 0 ? "green" : "red"}">${fmtMoney(profit)}</span>
+      after ${fmtMoney(cost)} cost${fees ? " + " + fmtMoney(fees) + " fees" + breakdown : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
+      · ${fmtMoney(Math.max(price - paid, 0))} still owed
+      <div style="margin-top:6px;line-height:1.6">${rows}</div>`;
+  }
+
+  let _presellFeesTouched = false;
+  function _presellFeesEdited() { _presellFeesTouched = true; _presellCalc(); }
+
+  function _presellCalc() {
+    const qty  = parseInt(document.getElementById("ps-qty")?.value) || 1;
+    const sale = parseFloat(document.getElementById("ps-sale")?.value) || 0;
+    const cost = parseFloat(document.getElementById("ps-cost")?.value) || 0;
+    const ship = parseFloat(document.getElementById("ps-shipping")?.value) || 0;
+    const full = document.getElementById("ps-payment")?.value === "full";
+    const wrap = document.getElementById("ps-deposit-wrap");
+    const dep  = document.getElementById("ps-deposit");
+    const feesEl = document.getElementById("ps-fees");
+    const feeHint = document.getElementById("ps-fees-auto");
+
+    // eBay commission is knowable from the price, so fill it in — the same
+    // engine the sale modal uses, so a presale and a sale never disagree.
+    const isEbay = (document.getElementById("ps-platform")?.value || "") === "eBay";
+    const optsWrap = document.getElementById("ps-ebay-wrap");
+    if (optsWrap) optsWrap.style.display = isEbay ? "" : "none";
+    let breakdown = "";
+    if (feesEl && !_presellFeesTouched) {
+      if (isEbay && sale > 0) {
+        const f = calcEbayFees({ salePrice: sale * qty, ...readEbayFeeOptions("ps-ebay") });
+        feesEl.value = f.totalFees.toFixed(2);
+        breakdown = ebayFeeSummary(f);
+        if (feeHint) feeHint.textContent = `— auto (${planLabel(_ebaySelling.selling_plan)})`;
+      } else {
+        feesEl.value = "";
+        if (feeHint) feeHint.textContent = "";
+      }
+    } else if (feeHint && _presellFeesTouched) {
+      feeHint.textContent = "— manual";
+    }
+    const fees = parseFloat(feesEl?.value) || 0;
+
+    // "Paid in full" means the deposit IS the whole amount — leaving the box
+    // editable there just invites an inconsistent pair of numbers.
+    if (wrap) wrap.style.display = full ? "none" : "";
+    if (full && dep) dep.value = (sale * qty).toFixed(2);
+
+    const el = document.getElementById("ps-preview");
+    if (!el) return;
+    const totalSale = sale * qty, totalCost = cost * qty;
+    const paid = full ? totalSale : (parseFloat(dep?.value) || 0);
+    const profit = totalSale - totalCost - fees - ship;
+    el.innerHTML = `${qty} × ${fmtMoney(sale)} = <strong>${fmtMoney(totalSale)}</strong>
+      · profit <span class="${profit >= 0 ? "green" : "red"}">${fmtMoney(profit)}</span>
+      after ${fmtMoney(totalCost)} cost${fees ? " + " + fmtMoney(fees) + " fees" + breakdown : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
+      · ${fmtMoney(Math.max(totalSale - paid, 0))} still owed`;
+  }
+
+  async function markPresaleArrived(id) {
+    const p = _presales.find(x => x.id === id) || {};
+    if (!confirm(`Mark "${p.product_name || "this presale"}" as arrived?\n\n`
+                 + `The order's stock comes into inventory and ${p.quantity} unit(s) `
+                 + `are sold to ${p.customer} at ${fmtMoney(p.sale_price)} each.`)) return;
+    try {
+      // Send the date from here: the server stamps UTC, which is still
+      // yesterday for an AU seller doing this before ~10am.
+      const today = new Date();
+      const local = new Date(today.getTime() - today.getTimezoneOffset() * 60000)
+        .toISOString().slice(0, 10);
+      const r = await api.post(`/api/presales/${id}/arrived`, { sale_date: local });
+      toast(`Arrived — sold ${r.quantity} at ${fmtMoney(r.unit_cost)} cost each`, "success");
+      loadPresales(); loadInventory(); loadSalesTab(); loadStats(); loadOrders();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function setPresaleStatus(id, status) {
+    try {
+      await api.post(`/api/presales/${id}/status`, { status });
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function deletePresale(id) {
+    if (!confirm("Cancel this presale? The units go back to the pool you can sell.")) return;
+    try {
+      await api.del(`/api/presales/${id}`);
+      toast("Presale cancelled", "info");
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Bot income ──────────────────────────────────────────────────
+  let _botIncome = [];
+
+  async function loadBotIncome() {
+    const status = document.getElementById("bot-filter")?.value || "";
+    try {
+      const [rows, stats] = await Promise.all([
+        api.get("/api/bot-income" + (status ? "?status=" + status : "")),
+        api.get("/api/bot-income/stats"),
+      ]);
+      _botIncome = rows || [];
+      _renderBotStats(stats);
+      _renderBotList();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function _renderBotStats(s) {
+    const el = document.getElementById("bot-stats");
+    if (!el) return;
+    el.innerHTML = `
+      <div class="stat-card"><div class="stat-label">Received</div>
+        <div class="stat-value green">${fmtMoney(s.paid)}</div>
+        <div class="stat-sub">${s.jobs} job${s.jobs === 1 ? "" : "s"}</div></div>
+      <div class="stat-card"><div class="stat-label">Outstanding</div>
+        <div class="stat-value ${s.unpaid > 0 ? "red" : ""}">${fmtMoney(s.unpaid)}</div>
+        <div class="stat-sub">${s.unpaid > 0 ? "not yet paid" : "all collected"}</div></div>
+      <div class="stat-card"><div class="stat-label">Checkouts</div>
+        <div class="stat-value">${s.checkouts}</div>
+        <div class="stat-sub">${s.clients} client${s.clients === 1 ? "" : "s"}</div></div>
+      <div class="stat-card"><div class="stat-label">Avg per checkout</div>
+        <div class="stat-value">${fmtMoney(s.avg_per_checkout)}</div>
+        <div class="stat-sub">your effective rate</div></div>`;
+  }
+
+  function _renderBotList() {
+    const el = document.getElementById("bot-list");
+    if (!el) return;
+    if (!_botIncome.length) {
+      el.innerHTML = emptyState("🤖", "No checkouts logged",
+        "Log a cook and the fee lands here — kept separate from resale profit so each stream stays visible.",
+        { label: "+ Log Checkout", onclick: "App.openBotIncomeModal()" });
+      return;
+    }
+    el.innerHTML = `<div class="card fetch-list">${_botIncome.map(b => `
+      <div class="fetch-row" style="cursor:default">
+        <div class="fetch-row-info">
+          <div class="fetch-row-title">${esc(b.client)}${b.drop_name ? " — " + esc(b.drop_name) : ""}</div>
+          <div class="fetch-row-meta">
+            ${b.income_date ? fmtDate(b.income_date) : ""}
+            · ${b.checkouts} checkout${b.checkouts === 1 ? "" : "s"}
+            ${b.notes ? " · " + esc(b.notes) : ""}
+          </div>
+        </div>
+        <div class="fetch-row-amt ${b.status === "paid" ? "green" : "red"}">${fmtMoney(b.fee)}</div>
+        <div class="row-actions">
+          <button class="btn btn-ghost btn-sm" onclick="App.toggleBotPaid(${b.id}, '${b.status}')">
+            ${b.status === "paid" ? "Mark unpaid" : "Mark paid"}
+          </button>
+          <button class="btn-icon" title="Edit"   onclick="App.openBotIncomeModal(${b.id})">✏</button>
+          <button class="btn-icon" title="Delete" onclick="App.deleteBotIncome(${b.id})">🗑</button>
+        </div>
+      </div>`).join("")}</div>`;
+  }
+
+  function openBotIncomeModal(id = null) {
+    const isEdit = id !== null;
+    const b = isEdit ? (_botIncome.find(x => x.id === id) || {}) : {};
+    const today = new Date().toISOString().slice(0, 10);
+    showModal(isEdit ? "Edit checkout" : "Log a checkout", `<form id="bot-form">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Client *</label>
+          <input id="bi-client" class="input input-full" required placeholder="@handle" value="${esc(b.client)}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Drop / release</label>
+          <input id="bi-drop" class="input input-full" placeholder="e.g. Jordan 4 Bred" value="${esc(b.drop_name)}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Fee charged (AUD) *</label>
+          <input id="bi-fee" class="input input-full" type="number" step="0.01" min="0" required value="${b.fee ?? ""}" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="label">Checkouts</label>
+          <input id="bi-checkouts" class="input input-full" type="number" min="0" value="${b.checkouts ?? 1}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Date</label>
+          <input id="bi-date" class="input input-full" type="date" value="${esc(b.income_date || today)}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Status</label>
+          <select id="bi-status" class="select input-full">
+            <option value="unpaid" ${b.status === "paid" ? "" : "selected"}>Unpaid</option>
+            <option value="paid" ${b.status === "paid" ? "selected" : ""}>Paid</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="bi-notes" class="input input-full" value="${esc(b.notes)}" />
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Log Checkout"}</button>
+      </div>
+    </form>`);
+
+    document.getElementById("bot-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const body = {
+        client: document.getElementById("bi-client").value.trim(),
+        drop_name: document.getElementById("bi-drop").value.trim() || null,
+        fee: parseFloat(document.getElementById("bi-fee").value) || 0,
+        checkouts: parseInt(document.getElementById("bi-checkouts").value) || 1,
+        income_date: document.getElementById("bi-date").value || null,
+        status: document.getElementById("bi-status").value,
+        notes: document.getElementById("bi-notes").value.trim() || null,
+      };
+      try {
+        if (isEdit) await api.put("/api/bot-income/" + id, body);
+        else await api.post("/api/bot-income", body);
+        _hideModal();
+        toast(isEdit ? "Updated" : "Checkout logged", "success");
+        loadBotIncome();
+        loadStats();
+      } catch (e) { toast(e.message, "error"); }
+    };
+  }
+
+  // ── Paste a cook report ─────────────────────────────────────────
+  let _botParsed = null;
+
+  function openBotPasteModal() {
+    _botParsed = null;
+    const today = new Date().toISOString().slice(0, 10);
+    showModal("Paste a cook report", `
+      <p class="muted" style="font-size:12px;margin:0 0 10px">
+        Paste the message you send the client. Each fee line becomes one entry, and
+        the maths is checked against the links before anything is saved. If the
+        message doesn't follow the usual shape, Claude reads it instead.
+      </p>
+      <textarea id="bot-paste" class="input input-full" rows="10"
+                placeholder="ClientName&#10;Product x8&#10;  https://.../thank_you&#10;$30 x 8 = $240"></textarea>
+      <div class="form-row" style="margin-top:12px">
+        <div class="form-group">
+          <label class="label">Date</label>
+          <input id="bot-paste-date" class="input input-full" type="date" value="${today}" />
+        </div>
+        <div class="form-group">
+          <label class="label">Status</label>
+          <select id="bot-paste-status" class="select input-full">
+            <option value="unpaid">Unpaid</option>
+            <option value="paid">Paid</option>
+          </select>
+        </div>
+      </div>
+      <div id="bot-paste-preview" style="margin-top:12px"></div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="bot-paste-ai"
+                onclick="App.previewBotPaste(true)" title="Force a re-read with Claude">✨ Read with AI</button>
+        <button type="button" class="btn btn-secondary" onclick="App.previewBotPaste()">Preview</button>
+        <button type="button" class="btn btn-primary" id="bot-paste-import"
+                onclick="App.importBotPaste()" disabled>Import</button>
+      </div>`);
+  }
+
+  async function previewBotPaste(useAi) {
+    const text = document.getElementById("bot-paste").value;
+    const btn = document.getElementById("bot-paste-import");
+    const ai = document.getElementById("bot-paste-ai");
+    if (useAi && ai) { ai.disabled = true; ai.textContent = "Reading…"; }
+    try {
+      _botParsed = await api.post("/api/bot-income/parse",
+                                  useAi ? { text, use_ai: true } : { text });
+      _renderBotPastePreview();
+    } catch (e) {
+      document.getElementById("bot-paste-preview").innerHTML =
+        `<div class="banner">${esc(e.message)}</div>`;
+      btn.disabled = true;
+    } finally {
+      if (ai) { ai.disabled = false; ai.textContent = "✨ Read with AI"; }
+    }
+  }
+
+  function _renderBotPastePreview() {
+    const box = document.getElementById("bot-paste-preview");
+    const btn = document.getElementById("bot-paste-import");
+    const r = _botParsed;
+    if (!box || !r) return;
+
+    const jobs = r.jobs || [];
+    const rows = jobs.map((j, i) => `
+      <div class="fetch-row" style="cursor:default">
+        <div class="fetch-row-info">
+          <div class="fetch-row-title">${j.client ? esc(j.client) + " — " : ""}${esc(j.drop_name)}</div>
+          <div class="fetch-row-meta">
+            ${j.order_ref ? `<span class="order-num">${esc(j.order_ref)}</span> · ` : ""}
+            ${j.checkouts} checkout${j.checkouts === 1 ? "" : "s"} @ ${fmtMoney(j.rate)}
+            ${j.multiplier !== 1 ? " × " + j.multiplier + (j.multiplier_label ? " (" + esc(j.multiplier_label) + ")" : "") : ""}
+          </div>
+        </div>
+        <div class="fetch-row-amt green">${fmtMoney(j.fee)}</div>
+        <button class="btn-icon" title="Remove this section"
+                onclick="App.removeBotPasteJob(${i})">✕</button>
+      </div>`).join("");
+
+    // Warnings are shown but never block: the message is the user's source of
+    // truth, they just need to see where it disagrees with itself.
+    const warn = (r.warnings || []).length
+      ? `<div class="banner" style="margin:10px 0">${r.warnings.map(esc).join("<br>")}</div>` : "";
+    const aiErr = r.ai_error
+      ? `<div class="banner" style="margin:10px 0">${esc(r.ai_error)}</div>` : "";
+
+    const total = jobs.reduce((n, j) => n + (j.fee || 0), 0);
+    const checkouts = jobs.reduce((n, j) => n + (j.checkouts || 0), 0);
+    // Once a section is removed the message total no longer applies, so only
+    // compare against it while the parse is untouched.
+    const mismatch = !r._edited && r.stated_total != null
+                     && Math.abs(r.stated_total - total) > 0.02;
+
+    box.innerHTML = `${aiErr}${warn}
+      <div class="card fetch-list">${rows ||
+        '<div class="empty" style="padding:14px">Nothing left to import.</div>'}</div>
+      <p style="margin:10px 0 0;font-size:13px">
+        <strong>${r.client ? esc(r.client)
+                  : (r.clients && r.clients.length ? r.clients.length + " clients" : "No client")}</strong> ·
+        ${checkouts} checkout${checkouts === 1 ? "" : "s"} ·
+        <strong>${fmtMoney(total)}</strong>
+        ${mismatch ? ` <span class="red">(message says ${fmtMoney(r.stated_total)})</span>` : ""}
+        ${r.allocated_from_total
+          ? ` <span class="muted">· no per-line prices, so ${fmtMoney(r.stated_total)} split evenly
+              at ${fmtMoney(r.allocation_rate)} per ${esc(r.allocation_unit)}</span>` : ""}
+        ${r.source === "claude" ? ` <span class="muted">· read by Claude</span>` : ""}
+        ${r._edited ? ` <span class="muted">· ${r.jobs.length} of ${r._originalCount} sections kept</span>` : ""}
+      </p>`;
+    btn.disabled = !(jobs.length && (r.client || jobs.every(j => j.client)));
+  }
+
+  function removeBotPasteJob(index) {
+    if (!_botParsed) return;
+    if (_botParsed._originalCount == null) _botParsed._originalCount = _botParsed.jobs.length;
+    _botParsed.jobs.splice(index, 1);
+    _botParsed._edited = true;
+    _renderBotPastePreview();
+  }
+
+  async function importBotPaste() {
+    if (!_botParsed) return;
+    const btn = document.getElementById("bot-paste-import");
+    btn.disabled = true; btn.textContent = "Importing…";
+    try {
+      const r = await api.post("/api/bot-income/import", {
+        client: _botParsed.client || "",   // per-checkout rows carry their own
+        jobs: _botParsed.jobs,
+        income_date: document.getElementById("bot-paste-date").value || null,
+        status: document.getElementById("bot-paste-status").value,
+      });
+      _hideModal();
+      toast(`Imported ${r.created} entr${r.created === 1 ? "y" : "ies"}`, "success");
+      loadBotIncome();
+      loadStats();
+    } catch (e) {
+      toast(e.message, "error");
+      btn.disabled = false; btn.textContent = "Import";
+    }
+  }
+
+  async function toggleBotPaid(id, current) {
+    try {
+      await api.put("/api/bot-income/" + id, { status: current === "paid" ? "unpaid" : "paid" });
+      loadBotIncome();
+      loadStats();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function deleteBotIncome(id) {
+    if (!confirm("Delete this entry?")) return;
+    try {
+      await api.del("/api/bot-income/" + id);
+      toast("Deleted", "info");
+      loadBotIncome();
+      loadStats();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Fetcher (review order emails before importing) ──────────────
+  let _fetchCandidates = [];
+  let _fetcherLoaded = false;
+  // True when the last fetch spanned more than one mailbox, so rows say which.
+  let _fetchMultiAccount = false;
+
+  async function _initFetcher() {
+    if (_fetcherLoaded) return;
+    _fetcherLoaded = true;
+    // default the date range to the last 7 days
+    const to = document.getElementById("fetch-to");
+    const from = document.getElementById("fetch-from");
+    const today = new Date();
+    const wk = new Date(today.getTime() - 6 * 86400000);
+    if (to && !to.value) to.value = today.toISOString().slice(0, 10);
+    if (from && !from.value) from.value = wk.toISOString().slice(0, 10);
+    try {
+      const merchants = await api.get("/api/fetcher/merchants");
+      const sel = document.getElementById("fetch-merchant");
+      merchants.forEach(m => {
+        const o = document.createElement("option");
+        o.value = m; o.textContent = m; sel.appendChild(o);
+      });
+    } catch (e) { /* leave "All retailers" */ }
+    try {
+      const accounts = await api.get("/api/fetcher/accounts");
+      const sel = document.getElementById("fetch-account");
+      accounts.forEach(a => {
+        const o = document.createElement("option");
+        o.value = a.username; o.textContent = a.username; sel.appendChild(o);
+      });
+      // One mailbox: the picker is noise, so hide it rather than offer a
+      // choice of one.
+      if (accounts.length < 2) sel.closest(".form-group")?.style.setProperty("display", "none");
+    } catch (e) { /* leave "All accounts" */ }
+  }
+
+  async function runFetcher() {
+    const btn = document.getElementById("fetch-run-btn");
+    const box = document.getElementById("fetcher-results");
+    const since = document.getElementById("fetch-from").value || null;
+    const before = document.getElementById("fetch-to").value || null;
+    const merchant = document.getElementById("fetch-merchant").value || null;
+    const account = document.getElementById("fetch-account")?.value || null;
+
+    btn.disabled = true; btn.textContent = "Fetching…";
+    box.innerHTML = `<div class="empty-state"><div class="empty-state-icon">📨</div>
+      <p>Scanning ${account ? esc(account) : "your inbox"}…</p></div>`;
+    try {
+      const r = await api.post("/api/fetcher/fetch", { since, before, merchant, account });
+      _fetchCandidates = r.candidates || [];
+      _fetchMultiAccount = new Set(_fetchCandidates.map(c => c.account).filter(Boolean)).size > 1;
+      _renderFetcherResults();
+    } catch (e) {
+      box.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><p>${esc(e.message)}</p></div>`;
+    } finally {
+      btn.disabled = false; btn.textContent = "🔍 Fetch orders";
+    }
+  }
+
+  function _renderFetcherResults() {
+    const box = document.getElementById("fetcher-results");
+    if (!_fetchCandidates.length) {
+      box.innerHTML = emptyState("📭", "No order emails found",
+        "Nothing matched that date range and retailer. Widen the dates, or check the retailer is enabled in Settings.");
+      return;
+    }
+    // new (not-yet-imported, not flagged) candidates are ticked by default
+    _fetchCandidates.forEach((c, i) => {
+      c._id = i;
+      if (c._selected === undefined) c._selected = !c.already_imported && !c.needs_review;
+    });
+
+    const rows = _fetchCandidates.map(c => {
+      const badges = [];
+      if (c.already_imported) badges.push(`<span class="badge badge-cancelled">Already imported</span>`);
+      if (c.needs_review) badges.push(`<span class="badge badge-shipped">Needs review</span>`);
+      const dim = c.already_imported ? ' style="opacity:.55"' : "";
+      // Only worth showing when more than one mailbox is in play — otherwise
+      // it's the same string on every row.
+      const acct = _fetchMultiAccount && c.account
+        ? ` · <span class="muted">${esc(c.account)}</span>` : "";
+      return `<label class="fetch-row"${dim}>
+        <input type="checkbox" class="fetch-cb" data-id="${c._id}" ${c._selected ? "checked" : ""}
+               onchange="App._onFetchSelect(${c._id}, this.checked)" />
+        <span class="order-merchant-tag ${MERCHANT_TAG_CLS[c.merchant] || "m-def"}">${MERCHANT_ABBREV[c.merchant] || (c.merchant||"?").slice(0,3).toUpperCase()}</span>
+        <div class="fetch-row-info">
+          <div class="fetch-row-title">${esc(c.item_description || c.email_subject || "Untitled order")}</div>
+          <div class="fetch-row-meta">
+            ${c.order_number ? `<span class="order-num">${esc(c.order_number)}</span> · ` : ""}
+            ${c.status || "?"}${c.quantity ? ` · qty ${c.quantity}` : ""}${c.order_date ? ` · ${fmtDate(c.order_date)}` : ""}${c.email_count > 1 ? ` · ${c.email_count} emails` : ""}${acct}
+            ${badges.length ? " · " + badges.join(" ") : ""}
+          </div>
+        </div>
+        <div class="fetch-row-amt">${c.amount != null ? fmtMoney(c.amount) : "—"}</div>
+      </label>`;
+    }).join("");
+
+    box.innerHTML = `
+      <div class="fetch-toolbar">
+        <div>
+          <span id="fetch-count-label" class="fetch-count"></span>
+          <button class="btn btn-ghost btn-sm" onclick="App._fetchSelectAll(true)">Select all</button>
+          <button class="btn btn-ghost btn-sm" onclick="App._fetchSelectAll(false)">Select none</button>
+          <button class="btn btn-ghost btn-sm" onclick="App._fetchSelectNew()">Only new</button>
+        </div>
+        <button id="fetch-add-btn" class="btn btn-primary" onclick="App.commitFetched()">+ Add selected</button>
+      </div>
+      <div class="card fetch-list">${rows}</div>`;
+    _updateFetchCount();
+  }
+
+  function _onFetchSelect(id, checked) {
+    const c = _fetchCandidates.find(x => x._id === id);
+    if (c) c._selected = checked;
+    _updateFetchCount();
+  }
+
+  function _fetchSelectAll(on) {
+    _fetchCandidates.forEach(c => c._selected = on);
+    document.querySelectorAll(".fetch-cb").forEach(cb => cb.checked = on);
+    _updateFetchCount();
+  }
+
+  function _fetchSelectNew() {
+    _fetchCandidates.forEach(c => c._selected = !c.already_imported && !c.needs_review);
+    document.querySelectorAll(".fetch-cb").forEach(cb => {
+      const c = _fetchCandidates.find(x => x._id === Number(cb.dataset.id));
+      cb.checked = c ? c._selected : false;
+    });
+    _updateFetchCount();
+  }
+
+  function _updateFetchCount() {
+    const n = _fetchCandidates.filter(c => c._selected).length;
+    const label = document.getElementById("fetch-count-label");
+    if (label) label.textContent = `${n} of ${_fetchCandidates.length} selected`;
+    const btn = document.getElementById("fetch-add-btn");
+    if (btn) { btn.disabled = n === 0; btn.textContent = n ? `+ Add ${n} to Margin Mate` : "+ Add selected"; }
+  }
+
+  async function commitFetched() {
+    const chosen = _fetchCandidates.filter(c => c._selected)
+      .map(c => ({ order: c.order, items: c.items }));
+    if (!chosen.length) return;
+    const btn = document.getElementById("fetch-add-btn");
+    btn.disabled = true; btn.textContent = "Adding…";
+    try {
+      const r = await api.post("/api/fetcher/commit", { orders: chosen });
+      toast(`Added ${r.added} order${r.added === 1 ? "" : "s"}${r.skipped ? `, skipped ${r.skipped}` : ""}`, "success");
+      // drop the imported ones from the list and refresh their flags
+      _fetchCandidates = _fetchCandidates.filter(c => !c._selected);
+      _fetchCandidates.forEach(c => c._id = undefined);
+      _renderFetcherResults();
+      loadStats?.();
+    } catch (e) {
+      toast(e.message, "error");
+      btn.disabled = false; btn.textContent = "+ Add selected";
+    }
+  }
+
   // ── Email check ────────────────────────────────────────────────
   async function checkEmails() {
     const icon = document.getElementById("sync-icon");
@@ -1658,6 +3408,18 @@ const App = (() => {
     try {
       await api.post("/api/email/check", {});
       toast("Email check started…", "info");
+      pollEmailStatus();
+    } catch(e) { toast(e.message, "error"); }
+  }
+
+  async function checkEmailsSince() {
+    const since = document.getElementById("email-since").value;
+    if (!since) { toast("Pick a date first", "info"); return; }
+    const icon = document.getElementById("sync-icon");
+    if (icon) icon.classList.add("spin");
+    try {
+      const r = await api.post("/api/email/check", { since });
+      toast(`Scanning emails from ${fmtDate(since)} (${r.days} day${r.days === 1 ? "" : "s"})…`, "info");
       pollEmailStatus();
     } catch(e) { toast(e.message, "error"); }
   }
@@ -1780,6 +3542,12 @@ const App = (() => {
       };
       document.getElementById("cfg-interval").value = imap.check_interval_seconds || 300;
       document.getElementById("cfg-days").value      = imap.scan_days_back || 30;
+      const fxEl = document.getElementById("cfg-fx-margin");
+      if (fxEl) {
+        const pct = (_config.preferences || {}).fx_margin_pct;
+        fxEl.value = pct == null ? 3 : pct;
+        _renderFxHint();
+      }
       const container = document.getElementById("merchant-toggles");
       container.innerHTML = Object.entries(_config.merchants || {}).map(([name, cfg]) => `
         <div class="merchant-row">
@@ -1814,11 +3582,23 @@ const App = (() => {
     catch(e) { toast(e.message, "error"); }
   }
 
+  function _renderFxHint() {
+    const el = document.getElementById("fx-margin-hint");
+    const pct = parseFloat(document.getElementById("cfg-fx-margin")?.value);
+    if (!el) return;
+    if (!pct) { el.textContent = "0% uses the raw mid-market rate — usually under-states what your card charges."; return; }
+    // A worked example makes an abstract percentage checkable against a statement.
+    el.textContent = `Example: NZ$100 at a 0.823 mid-market rate becomes ${fmtMoney(100 * 0.823 * (1 + pct / 100))}.`;
+  }
+
   async function saveMoneyPrefs() {
     const currency = document.getElementById("cfg-currency")?.value || "AUD";
     const locale   = document.getElementById("cfg-locale")?.value   || "en-AU";
+    const fxRaw    = document.getElementById("cfg-fx-margin")?.value;
+    const fx_margin_pct = fxRaw === "" || fxRaw == null ? undefined : parseFloat(fxRaw);
     try {
-      await api.put("/api/config", { preferences: { currency, locale } });
+      await api.put("/api/config", { preferences: { currency, locale, fx_margin_pct } });
+      _renderFxHint();
       _money = { currency, locale };
       toast("Currency updated", "success");
       loadStats();   // re-render the money on cards immediately
@@ -1854,14 +3634,18 @@ const App = (() => {
       if (planEl) planEl.value = ebay.selling_plan || "pro";
       const bsEl = document.getElementById("ebay-below-standard");
       if (bsEl) bsEl.checked = !!ebay.below_standard;
-      const abnEl = document.getElementById("ebay-abn-exempt");
-      if (abnEl) abnEl.checked = !!ebay.abn_exempt;
+      const sevEl = document.getElementById("ebay-below-standard-severe");
+      if (sevEl) sevEl.checked = !!ebay.below_standard_severe;
+      _setVal("ebay-ad-rate", ebay.ad_rate_pct ?? "");
       // keep the shared fee engine in sync
       _ebaySelling = {
-        selling_plan:   ebay.selling_plan   || "pro",
-        below_standard: !!ebay.below_standard,
-        abn_exempt:     !!ebay.abn_exempt,
+        selling_plan:          ebay.selling_plan || "pro",
+        below_standard:        !!ebay.below_standard,
+        below_standard_severe: !!ebay.below_standard_severe,
+        abn_exempt:            !!ebay.abn_exempt,
+        ad_rate:               _adRate(ebay.ad_rate_pct),
       };
+      _renderEbayTierStatus();
 
       const urlEl = document.getElementById("ebay-callback-url");
       if (urlEl) urlEl.textContent = status.callback_url || "—";
@@ -1894,6 +3678,24 @@ const App = (() => {
       .catch(() => toast("Copy failed — select the URL manually", "error"));
   }
 
+  async function _renderEbayTierStatus() {
+    const el = document.getElementById("ebay-tier-status");
+    if (!el) return;
+    try {
+      const t = await api.get("/api/ebay/trailing-sales");
+      const chosen = document.getElementById("ebay-plan")?.value || _ebaySelling.selling_plan;
+      const mismatch = chosen !== t.implied_plan;
+      // eBay moves you automatically at the threshold, so surface the real
+      // number rather than making the toggle a guess.
+      el.innerHTML = `Trailing 12 months on eBay: <strong>${fmtMoney(t.total)}</strong>
+        across ${t.sales_count} sale${t.sales_count === 1 ? "" : "s"} ·
+        ${t.total > t.threshold
+            ? `above the ${fmtMoney(t.threshold)} threshold`
+            : `${fmtMoney(t.remaining_to_threshold)} below the ${fmtMoney(t.threshold)} threshold`}
+        ${mismatch ? `<br><span class="red">Your sales suggest <strong>${t.implied_plan === "pro" ? "Pro Starter" : "Free Selling"}</strong> — the tier below doesn't match.</span>` : ""}`;
+    } catch { el.textContent = ""; }
+  }
+
   async function saveEbaySettings() {
     const env    = document.getElementById("ebay-env")?.value || "sandbox";
     const cid    = document.getElementById("ebay-client-id")?.value.trim()     || "";
@@ -1906,8 +3708,12 @@ const App = (() => {
     if (planEl) {
       data.selling_plan   = planEl.value;
       data.below_standard = !!document.getElementById("ebay-below-standard")?.checked;
-      data.abn_exempt     = !!document.getElementById("ebay-abn-exempt")?.checked;
-      _ebaySelling = { selling_plan: data.selling_plan, below_standard: data.below_standard, abn_exempt: data.abn_exempt };
+      data.below_standard_severe = !!document.getElementById("ebay-below-standard-severe")?.checked;
+      data.ad_rate_pct    = parseFloat(document.getElementById("ebay-ad-rate")?.value) || 0;
+      _ebaySelling = { selling_plan: data.selling_plan, below_standard: data.below_standard,
+                       below_standard_severe: data.below_standard_severe,
+                       abn_exempt: !!_ebaySelling.abn_exempt,
+                       ad_rate: _adRate(data.ad_rate_pct) };
     }
     try {
       await api.post("/api/ebay/save-settings", data);
@@ -2024,7 +3830,9 @@ const App = (() => {
         ${e.notes ? `<p style="font-size:12px;color:var(--t3);line-height:1.4">${esc(e.notes)}</p>` : ""}
         <div style="display:flex;align-items:flex-end;justify-content:space-between;margin-top:auto">
           <p class="ic-amount">${fmtMoney(e.amount)}</p>
-          <div class="ic-actions" style="position:static;opacity:0">
+          <!-- no inline opacity: it beat the .ic:hover reveal rule, so these
+               two buttons were invisible even on hover -->
+          <div class="ic-actions" style="position:static">
             <button class="btn-icon" title="Edit"   onclick="App.openExpenseModal(${e.id})">✏</button>
             <button class="btn-icon" title="Delete" onclick="App.deleteExpense(${e.id})">🗑</button>
           </div>
@@ -2106,31 +3914,39 @@ const App = (() => {
   let _summaryMonth = new Date().getMonth() + 1;
   let _summaryChart = null;
 
-  async function loadSummary() {
+  // One page: the month's money at the top, then how the products and the
+  // stock are actually performing. Summary and Analytics were separate tabs
+  // showing the same profit figure and near-identical charts.
+  async function loadReports() {
     const label = document.getElementById("summary-month-label");
     if (label) label.textContent = `${MONTH_NAMES[_summaryMonth - 1]} ${_summaryYear}`;
-    const el = document.getElementById("summary-content");
+    const el = document.getElementById("reports-content");
     if (!el) return;
     el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⏳</div><p>Loading…</p></div>`;
+
+    const chartMonths = [];
+    for (let i = 5; i >= 0; i--) {
+      let m = _summaryMonth - i, y = _summaryYear;
+      while (m < 1) { m += 12; y--; }
+      chartMonths.push({ y, m });
+    }
+
     try {
-      // Fetch current month, FY total, and last 6 months for chart
-      const [s, fy] = await Promise.all([
+      // All of it in one flight — the analytics half no longer waits on a
+      // second tab switch.
+      const [s, fy, profit, inv, chartData] = await Promise.all([
         api.get(`/api/summary?year=${_summaryYear}&month=${_summaryMonth}`),
         api.get(`/api/summary/fy?year=${_summaryYear}&month=${_summaryMonth}`),
+        api.get("/api/analytics/profit").catch(() => null),
+        api.get("/api/analytics/inventory").catch(() => null),
+        Promise.all(chartMonths.map(({ y, m }) =>
+          api.get(`/api/summary?year=${y}&month=${m}`).catch(() => null))),
       ]);
-      // Fetch last 6 months for chart (in background)
-      const chartMonths = [];
-      for (let i = 5; i >= 0; i--) {
-        let m = _summaryMonth - i, y = _summaryYear;
-        while (m < 1) { m += 12; y--; }
-        chartMonths.push({ y, m });
-      }
-      const chartData = await Promise.all(
-        chartMonths.map(({y, m}) => api.get(`/api/summary?year=${y}&month=${m}`).catch(() => null))
-      );
-      el.innerHTML = _renderSummary(s, fy);
+      el.innerHTML = _renderSummary(s, fy)
+        + (profit && inv ? _renderAnalytics(profit, inv) : "");
       _drawSummaryChart(chartMonths, chartData);
-    } catch(e) { toast("Failed to load summary", "error"); }
+      if (profit && inv) _drawAgeChart(inv.age_buckets);
+    } catch (e) { toast("Failed to load reports", "error"); }
   }
 
   function _drawSummaryChart(months, data) {
@@ -2265,6 +4081,11 @@ const App = (() => {
           <p class="sfy-label">Gross Profit</p>
           <p class="sfy-value ${pc(fy.gross_profit)}">${fmtMoney(fy.gross_profit)}</p>
         </div>
+        ${fy.bot_income ? `
+        <div class="sfy-card">
+          <p class="sfy-label">Bot Income</p>
+          <p class="sfy-value green">${fmtMoney(fy.bot_income)}</p>
+        </div>` : ""}
         <div class="sfy-card">
           <p class="sfy-label">Total Expenses</p>
           <p class="sfy-value red">${fmtMoney(fy.expenses_total)}</p>
@@ -2319,6 +4140,9 @@ const App = (() => {
           s.net_profit >= 0 ? "scard-profit-pos" : "scard-profit-neg",
           fmtMoney(s.net_profit), pc(s.net_profit) + " scard-hero-xl",
           row("Gross Profit", fmtMoney(s.gross_profit), pc(s.gross_profit)) +
+          // Service fees are income with no cost of goods, so they sit beside
+          // product margin rather than inside it — but they are still profit.
+          (s.bot_income ? row("Bot income", fmtMoney(s.bot_income), "green") : "") +
           row("Expenses", fmtMoney(s.expenses_total), "red")
         )}
         ${card("Pre-orders", "scard-yellow", fmtMoney(s.preorder_spend), "",
@@ -2336,13 +4160,13 @@ const App = (() => {
   function summaryPrevMonth() {
     _summaryMonth--;
     if (_summaryMonth < 1) { _summaryMonth = 12; _summaryYear--; }
-    loadSummary();
+    loadReports();
   }
 
   function summaryNextMonth() {
     _summaryMonth++;
     if (_summaryMonth > 12) { _summaryMonth = 1; _summaryYear++; }
-    loadSummary();
+    loadReports();
   }
 
 // ── Utilities ──────────────────────────────────────────────────
@@ -2424,13 +4248,20 @@ const App = (() => {
   function openEbayResearch(itemId) {
     const item = _inventory.find(x => x.id === itemId);
     if (!item) { toast("Item not found", "error"); return; }
-    _researchCost = parseFloat(item.cost_price) || 0;
+    openEbayResearchQuery(item.product_name, item.cost_price);
+  }
+
+  // Generic price-research entry point — used by inventory cards AND the listing
+  // editor, so you can gauge sold + current comps from either place.
+  function openEbayResearchQuery(name, cost) {
+    if (!name || !name.trim()) { toast("Add a title first", "error"); return; }
+    _researchCost = parseFloat(cost) || 0;
     _researchData = null;
     _researchIntl = false;
     loadEbaySelling();   // refresh plan prefs
 
-    document.getElementById("research-item-name").textContent = item.product_name;
-    document.getElementById("research-query").value = item.product_name;
+    document.getElementById("research-item-name").textContent = name;
+    document.getElementById("research-query").value = name;
     document.getElementById("ebay-research-panel").classList.add("open");
     document.getElementById("ebay-research-scrim").classList.add("open");
     runEbayResearch();
@@ -2555,7 +4386,8 @@ const App = (() => {
         <input type="checkbox" ${_researchIntl ? "checked" : ""} onchange="App._toggleResearchIntl(this.checked)" />
         International sale (+3% fee)
       </label>
-      <p class="research-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}</p>`;
+      <p class="research-plan-label">Based on ${planLabel(_ebaySelling.selling_plan)}${
+        fees.adFee > 0 ? ` · incl. ${adRateLabel(fees.adRate)} ad fee` : ""}</p>`;
   }
 
   function _toggleResearchIntl(checked) {
@@ -2586,6 +4418,9 @@ const App = (() => {
     if (below) below.checked = _ebaySelling.below_standard;
     const abn = document.getElementById("fc-abn");
     if (abn) abn.checked = _ebaySelling.abn_exempt;
+    const ad = document.getElementById("fc-ad-rate");
+    if (ad && ad.value === "" && _ebaySelling.ad_rate > 0)
+      ad.value = +(_ebaySelling.ad_rate * 100).toFixed(2);
   }
 
   function _feeCalcInput() {
@@ -2602,6 +4437,7 @@ const App = (() => {
       el.innerHTML = `<div class="empty-state"><div class="empty-state-icon" style="font-size:40px">🧮</div><p>Enter a sale price to see your itemised eBay fee breakdown and take-home.</p></div>`;
       return;
     }
+    const adEl = document.getElementById("fc-ad-rate");
     const f = calcEbayFees({
       salePrice:     price,
       postage:       postage,
@@ -2609,6 +4445,8 @@ const App = (() => {
       intl:          !!document.getElementById("fc-intl")?.checked,
       belowStandard: !!document.getElementById("fc-below")?.checked,
       abnExempt:     !!document.getElementById("fc-abn")?.checked,
+      // Blank means "use my store rate"; a typed 0 means "not promoted".
+      adRate:        adEl && adEl.value !== "" ? _adRate(adEl.value) : undefined,
     });
     el.innerHTML = _feeBreakdownHtml(f, price, postage);
   }
@@ -2622,17 +4460,21 @@ const App = (() => {
     rows += line("Total Transaction Value", `<strong>${fmtMoney(f.total)}</strong>`);
     rows += `<div class="fc-divider"></div>`;
     if (f.plan === "pro") {
+      // Itemised without this the lines don't sum to the total shown below.
+      if (f.fixedFee > 0) rows += line("Fixed Fee (per order)", "-" + fmtMoney(f.fixedFee), "red");
       if (f.fvfCapped) {
         rows += line("Final Value Fee (capped at $440)", "-" + fmtMoney(f.fvf), "red");
       } else {
         rows += line("Final Value Fee (13.4%)", "-" + fmtMoney(f.fvf1), "red");
-        if (f.fvf2 > 0) rows += line("FVF Tier 2 (2.4%)", "-" + fmtMoney(f.fvf2), "red");
+        if (f.fvf2 > 0) rows += line("FVF Tier 2 (2.5%)", "-" + fmtMoney(f.fvf2), "red");
       }
     } else {
       rows += line("Transaction Fee (Free plan)", fmtMoney(0));
     }
     if (f.penalty > 0) rows += line("Below Standard Penalty (5.5%)", "-" + fmtMoney(f.penalty), "red");
     if (f.intlFee > 0) rows += line("International Fee (3%)", "-" + fmtMoney(f.intlFee), "red");
+    if (f.adFee > 0)
+      rows += line(`Promoted Listings (${adRateLabel(f.adRate)})`, "-" + fmtMoney(f.adFee), "red");
     if (f.gst > 0)     rows += line("GST on Fees (10%)", "-" + fmtMoney(f.gst), "red");
     rows += `<div class="fc-divider"></div>`;
     rows += line("Total Fees", "-" + fmtMoney(f.totalFees), "red");
@@ -2761,40 +4603,1071 @@ const App = (() => {
   }
 
 // ── Init ───────────────────────────────────────────────────────
+  // ── eBay Listings ──────────────────────────────────────────────
+  let _listings = [];
+  let _listingFilter = "all";
+  let _listingTemplates = [];
+  let _lstEditorId = null;
+  let _lstCategoryId = "";
+  let _policiesCache = null;
+
+  const _LST_STATUS_LABEL = { draft: "Draft", published: "Live", error: "Error", ended: "Ended" };
+  const _LST_DROP_HINT = "Drop photos here or click to browse — they upload straight to eBay Picture Services";
+
+  // api.get throws with the raw response body — unwrap {"error": "..."} JSON for display
+  function _apiErr(e) {
+    try { return JSON.parse(e.message).error || e.message; } catch (_) { return e.message; }
+  }
+
+  async function loadListings() {
+    try {
+      const [listings, templates] = await Promise.all([
+        api.get("/api/listings"),
+        _listingTemplates.length ? Promise.resolve(_listingTemplates) : api.get("/api/listing-templates"),
+      ]);
+      _listings = listings;
+      _listingTemplates = templates;
+      renderListings();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function setListingFilter(f, el) {
+    _listingFilter = f;
+    document.querySelectorAll("#lst-pills .filter-pill").forEach(p => p.classList.remove("active"));
+    el?.classList.add("active");
+    renderListings();
+  }
+
+  function renderListings() {
+    const counts = { all: _listings.length, draft: 0, published: 0, error: 0, ended: 0 };
+    _listings.forEach(l => { counts[l.status] = (counts[l.status] || 0) + 1; });
+    ["all", "draft", "published", "error", "ended"].forEach(k => {
+      const el = document.getElementById(`lc-${k}`);
+      if (el) el.textContent = counts[k] || 0;
+    });
+    const rows = _listingFilter === "all" ? _listings : _listings.filter(l => l.status === _listingFilter);
+    const grid = document.getElementById("listings-grid");
+    if (!rows.length) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
+        <div class="empty-state-icon" style="font-size:40px">🏷️</div>
+        <p>No listings${_listingFilter === "all" ? " yet" : " here"} — draft one, add your photos, let Claude write the words, and publish without leaving Margin Mate.</p>
+        <button class="btn btn-primary" onclick="App.openListingModal()" style="margin-top:10px">+ New Listing</button></div>`;
+      return;
+    }
+    grid.innerHTML = rows.map(_listingCard).join("");
+  }
+
+  function _listingCard(l) {
+    const img = (l.image_urls || [])[0];
+    const price = l.price != null ? fmtMoney(l.price) : "—";
+    const actions = [];
+    if (l.status !== "published")
+      actions.push(`<button class="btn btn-sm btn-secondary" onclick="App.openListingModal(${l.id})">Edit</button>`);
+    if (l.status === "draft" || l.status === "error")
+      actions.push(`<button class="btn btn-sm btn-primary" onclick="App.publishListing(${l.id})">Publish</button>`);
+    if (l.status === "published")
+      actions.push(`<button class="btn btn-sm btn-ghost" onclick="App.endListing(${l.id})">End</button>`);
+    actions.push(`<button class="btn btn-sm btn-ghost" title="Delete" onclick="App.deleteListing(${l.id})">✕</button>`);
+    return `
+      <div class="listing-card">
+        <div class="listing-thumb">
+          ${img ? `<img src="${esc(img)}" alt="" loading="lazy" />`
+                : `<span class="listing-thumb-empty">✦ no photos yet</span>`}
+          <span class="listing-status listing-status--${esc(l.status)}">${_LST_STATUS_LABEL[l.status] || esc(l.status)}</span>
+          ${(l.image_urls || []).length > 1 ? `<span class="listing-imgcount">⧉ ${l.image_urls.length}</span>` : ""}
+        </div>
+        <div class="listing-body">
+          <div class="listing-title">${esc(l.title || "Untitled draft")}</div>
+          <div class="listing-meta"><span class="listing-sku">${esc(l.sku)}</span><span class="listing-price">${price}</span></div>
+          <div class="listing-meta2">Qty ${l.quantity || 1}${l.ebay_listing_id ? ` · eBay #${esc(l.ebay_listing_id)}` : ""}</div>
+          ${l.status === "error" && l.error ? `<div class="listing-error" title="${esc(l.error)}">${esc(l.error)}</div>` : ""}
+          <div class="listing-actions">${actions.join("")}</div>
+        </div>
+      </div>`;
+  }
+
+  function _aspectRowHtml(k = "", v = "") {
+    return `<div class="lst-aspect-row">
+      <input class="input lst-akey" placeholder="Aspect (e.g. Set)" value="${esc(k)}" />
+      <input class="input lst-aval" placeholder="Value" value="${esc(v)}" />
+      <button class="btn btn-ghost btn-sm" onclick="this.parentElement.remove()">✕</button></div>`;
+  }
+
+  function addAspectRow() {
+    document.getElementById("lst-aspects").insertAdjacentHTML("beforeend", _aspectRowHtml());
+  }
+
+  function openListingModal(id = null) {
+    const l = id ? (_listings.find(x => x.id === id) || {}) : {};
+    _lstEditorId = id;
+    _lstCategoryId = l.category_id || "";
+    const aspects = Object.entries(l.aspects || {});
+    const invPicker = id ? "" : `
+      <div class="form-group lst-from-inv">
+        <label class="label">Start from inventory <span style="color:var(--t3);font-weight:400">— auto-fills title, price &amp; quantity</span></label>
+        <select id="lst-inv-pick" class="select input-full" onchange="App._pickInventoryForListing(this.value)">
+          <option value="">— blank listing —</option>
+        </select>
+      </div>`;
+    const html = `
+      ${invPicker}
+      <div class="form-row">
+        <div class="form-group" style="flex:2">
+          <label class="label">Title</label>
+          <input id="lst-title" class="input input-full" maxlength="80" placeholder="Specific, searchable — you have 80 characters" value="${esc(l.title || "")}" />
+        </div>
+        <div class="form-group">
+          <label class="label">SKU</label>
+          <input id="lst-sku" class="input input-full" value="${esc(l.sku || "MM-" + Date.now().toString(36).toUpperCase())}" ${id ? "disabled" : ""} />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Template</label>
+          <select id="lst-template" class="select input-full" onchange="App._applyListingTemplate()">
+            <option value="">— none —</option>
+            ${_listingTemplates.map(t => `<option value="${t.id}" ${l.template_id === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="label">Condition</label>
+          <select id="lst-condition" class="select input-full">
+            ${["NEW", "LIKE_NEW", "USED_EXCELLENT", "USED_VERY_GOOD", "USED_GOOD"].map(c =>
+              `<option ${(l.condition || "NEW") === c ? "selected" : ""}>${c}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label">Price</label>
+          <input id="lst-price" class="input input-full" type="number" step="0.01" min="0" value="${l.price ?? ""}" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="label">Quantity</label>
+          <input id="lst-qty" class="input input-full" type="number" min="1" value="${l.quantity || 1}" />
+        </div>
+      </div>
+      <button class="btn btn-secondary btn-sm lst-price-check" onclick="App.checkListingPrice()">
+        <svg width="12" height="12" viewBox="0 0 15 15" fill="none" style="vertical-align:-1px"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        Check eBay prices — sold &amp; current comps
+      </button>
+      <div class="form-group" style="position:relative">
+        <label class="label">eBay category</label>
+        <input id="lst-cat-q" class="input input-full" placeholder="Search categories — e.g. “pokemon booster box”" autocomplete="off"
+               oninput="App._lstCatInput()" value="${esc(l.category_id ? "#" + l.category_id : "")}" />
+        <div id="lst-cat-results" class="lst-cat-results hidden"></div>
+      </div>
+      <div class="form-group">
+        <label class="label">Item specifics</label>
+        <div id="lst-aspects">${aspects.map(([k, v]) => _aspectRowHtml(k, v)).join("")}</div>
+        <button class="btn btn-ghost btn-sm" onclick="App.addAspectRow()">+ Add specific</button>
+      </div>
+      <div class="form-group">
+        <label class="label">Photos</label>
+        <div id="lst-images" class="lst-images">${(l.image_urls || []).map(u =>
+          `<span class="lst-image-thumb"><img src="${esc(u)}" alt="" /></span>`).join("")}</div>
+        <div class="lst-dropzone" onclick="document.getElementById('lst-file').click()"
+             ondragover="event.preventDefault();this.classList.add('drag')"
+             ondragleave="this.classList.remove('drag')"
+             ondrop="event.preventDefault();this.classList.remove('drag');App._lstFilesSelected(event.dataTransfer.files)">${_LST_DROP_HINT}</div>
+        <input id="lst-file" type="file" accept="image/*" multiple class="hidden" onchange="App._lstFilesSelected(this.files)" />
+      </div>
+      <div class="form-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+          <label class="label" style="margin:0">Description</label>
+          <button id="lst-ai-btn" class="btn btn-sm btn-ai" onclick="App.generateListingDescription()">✦ Generate with AI</button>
+        </div>
+        <textarea id="lst-desc" class="input input-full" rows="6" placeholder="Simple HTML — or let Claude write it from your details and photos">${esc(l.description || "")}</textarea>
+      </div>
+      <div id="lst-policies"></div>
+      <div class="form-actions">
+        <button class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button class="btn btn-secondary" onclick="App.saveListingDraft()">Save Draft</button>
+        <button class="btn btn-primary" onclick="App.publishListing()">Publish to eBay</button>
+      </div>`;
+    showModal(id ? "Edit Listing" : "New Listing", html);
+    _loadPolicySelects(l);
+    if (!id) _fillInventoryPicker();
+  }
+
+  async function _fillInventoryPicker() {
+    const sel = document.getElementById("lst-inv-pick");
+    if (!sel) return;
+    try {
+      const inv = _inventory.length ? _inventory : await api.get("/api/inventory");
+      _inventory = inv;
+      sel.insertAdjacentHTML("beforeend", inv.map(i =>
+        `<option value="${i.id}">${esc(i.product_name)}${i.quantity ? ` · ${i.quantity} in stock` : ""}</option>`).join(""));
+    } catch (e) { /* leave the blank option */ }
+  }
+
+  function _pickInventoryForListing(invId) {
+    if (!invId) return;
+    closeModal();
+    listFromInventory(parseInt(invId));
+  }
+
+  function _applyListingTemplate() {
+    const tpl = _listingTemplates.find(t => t.id === parseInt(document.getElementById("lst-template").value));
+    if (!tpl) return;
+    if (tpl.condition) document.getElementById("lst-condition").value = tpl.condition;
+    document.getElementById("lst-aspects").innerHTML =
+      Object.entries(tpl.aspects || {}).map(([k, v]) => _aspectRowHtml(k, v)).join("");
+    if (tpl.category_id) _pickCategory(tpl.category_id, tpl.name);
+    const desc = document.getElementById("lst-desc");
+    if (tpl.description_template && !desc.value.trim())
+      desc.value = tpl.description_template.replace("{title}", document.getElementById("lst-title").value || "");
+  }
+
+  const _lstCatSearch = debounce(async () => {
+    const input = document.getElementById("lst-cat-q");
+    const box = document.getElementById("lst-cat-results");
+    if (!input || !box) return;
+    const q = input.value.trim();
+    if (q.length < 3 || q.startsWith("#")) { box.classList.add("hidden"); return; }
+    try {
+      const results = await api.get(`/api/ebay/category-suggestions?q=${encodeURIComponent(q)}`);
+      box.innerHTML = results.slice(0, 6).map(c =>
+        `<button class="lst-cat-item" onclick="App._pickCategory('${esc(c.id)}','${esc(c.name).replace(/'/g, "&#39;")}')">
+           <b>${esc(c.name)}</b><span>${esc(c.path)}</span></button>`).join("")
+        || `<div class="lst-cat-empty">No category matches</div>`;
+      box.classList.remove("hidden");
+    } catch (e) {
+      box.innerHTML = `<div class="lst-cat-empty">${esc(_apiErr(e))}</div>`;
+      box.classList.remove("hidden");
+    }
+  }, 350);
+
+  function _lstCatInput() { _lstCatSearch(); }
+
+  function _pickCategory(id, name) {
+    _lstCategoryId = id;
+    const input = document.getElementById("lst-cat-q");
+    if (input) input.value = `#${id} — ${name}`;
+    document.getElementById("lst-cat-results")?.classList.add("hidden");
+    loadCategoryAspects(id);
+  }
+
+  // Pull the category's required/recommended item specifics into the editor,
+  // merging in (never clobbering) whatever the user has already typed.
+  async function loadCategoryAspects(categoryId) {
+    const box = document.getElementById("lst-aspects");
+    if (!box || !categoryId) return;
+    try {
+      const aspects = await api.get(`/api/ebay/category-aspects?category_id=${encodeURIComponent(categoryId)}`);
+      const merged = {};
+      box.querySelectorAll(".lst-aspect-row").forEach(r => {
+        const k = r.querySelector(".lst-akey").value.trim();
+        if (k) merged[k] = r.querySelector(".lst-aval").value;
+      });
+      aspects.filter(a => a.required || a.recommended).forEach(a => {
+        if (!(a.name in merged)) merged[a.name] = "";
+      });
+      box.innerHTML = Object.entries(merged).map(([k, v]) => _aspectRowHtml(k, v)).join("");
+    } catch (e) { /* eBay unreachable — leave the specifics as they are */ }
+  }
+
+  async function _loadPolicySelects(l) {
+    const box = document.getElementById("lst-policies");
+    if (!box) return;
+    try {
+      _policiesCache = _policiesCache || await api.get("/api/ebay/policies");
+      const sel = (id, list, cur, label) => `
+        <div class="form-group">
+          <label class="label">${label}</label>
+          <select id="${id}" class="select input-full">
+            ${(list || []).map(p => `<option value="${esc(p.id)}" ${p.id === cur ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("")}
+          </select>
+        </div>`;
+      box.innerHTML = `<div class="form-row">
+        ${sel("lst-pol-f", _policiesCache.fulfillment, l.fulfillment_policy_id, "Postage policy")}
+        ${sel("lst-pol-p", _policiesCache.payment, l.payment_policy_id, "Payment policy")}
+        ${sel("lst-pol-r", _policiesCache.return, l.return_policy_id, "Return policy")}
+      </div>`;
+    } catch (e) {
+      box.innerHTML = `<p class="lst-policy-warn">⚠ ${esc(_apiErr(e))}</p>`;
+    }
+  }
+
+  function _collectListing() {
+    const aspects = {};
+    document.querySelectorAll("#lst-aspects .lst-aspect-row").forEach(r => {
+      const k = r.querySelector(".lst-akey").value.trim();
+      const v = r.querySelector(".lst-aval").value.trim();
+      if (k) aspects[k] = v;
+    });
+    return {
+      sku:        document.getElementById("lst-sku").value.trim(),
+      title:      document.getElementById("lst-title").value.trim(),
+      description: document.getElementById("lst-desc").value,
+      condition:  document.getElementById("lst-condition").value,
+      category_id: _lstCategoryId || null,
+      price:      parseFloat(document.getElementById("lst-price").value) || null,
+      quantity:   parseInt(document.getElementById("lst-qty").value) || 1,
+      aspects,
+      template_id: parseInt(document.getElementById("lst-template").value) || null,
+      fulfillment_policy_id: document.getElementById("lst-pol-f")?.value || null,
+      payment_policy_id:     document.getElementById("lst-pol-p")?.value || null,
+      return_policy_id:      document.getElementById("lst-pol-r")?.value || null,
+    };
+  }
+
+  async function saveListingDraft(silent = false) {
+    if (!document.getElementById("lst-sku")) return _lstEditorId;   // editor not open
+    const data = _collectListing();
+    if (!data.sku) { toast("SKU is required", "error"); return null; }
+    try {
+      if (_lstEditorId) {
+        await api.put(`/api/listings/${_lstEditorId}`, data);
+      } else {
+        const r = await api.post("/api/listings", data);
+        _lstEditorId = r.id;
+      }
+      if (!silent) { toast("Draft saved", "success"); closeModal(); loadListings(); }
+      return _lstEditorId;
+    } catch (e) { toast(e.message, "error"); return null; }
+  }
+
+  async function _lstFilesSelected(files) {
+    if (!files || !files.length) return;
+    const id = _lstEditorId || await saveListingDraft(true);
+    if (!id) return;
+    const zone = document.querySelector(".lst-dropzone");
+    for (const f of files) {
+      if (zone) zone.textContent = `Uploading ${f.name} to eBay…`;
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const r = await fetch(`/api/listings/${id}/images`, { method: "POST", body: fd });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        document.getElementById("lst-images").innerHTML = j.image_urls.map(u =>
+          `<span class="lst-image-thumb"><img src="${esc(u)}" alt="" /></span>`).join("");
+      } catch (e) { toast(e.message, "error"); break; }
+    }
+    if (zone) zone.textContent = _LST_DROP_HINT;
+  }
+
+  async function generateListingDescription() {
+    const id = _lstEditorId || await saveListingDraft(true);
+    if (!id) return;
+    const btn = document.getElementById("lst-ai-btn");
+    if (btn) { btn.disabled = true; btn.classList.add("busy"); btn.textContent = "✦ Claude is writing…"; }
+    try {
+      const r = await api.post(`/api/listings/${id}/generate-description`, {});
+      const desc = document.getElementById("lst-desc");
+      if (desc) desc.value = r.description;
+      toast("Description generated", "success");
+    } catch (e) { toast(e.message, "error"); }
+    if (btn) { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = "✦ Generate with AI"; }
+  }
+
+  async function publishListing(id = null) {
+    if (!id) {
+      id = await saveListingDraft(true);
+      if (!id) return;
+    }
+    try {
+      const r = await api.post(`/api/listings/${id}/publish`, {});
+      toast(`Published — eBay #${r.listing_id}`, "success");
+      closeModal();
+    } catch (e) { toast(e.message, "error"); }
+    loadListings();
+  }
+
+  async function bulkPublishDrafts() {
+    const ids = _listings.filter(l => l.status === "draft" || l.status === "error").map(l => l.id);
+    if (!ids.length) { toast("No drafts to publish", "info"); return; }
+    if (!confirm(`Publish ${ids.length} draft listing(s) to eBay?`)) return;
+    try {
+      const r = await api.post("/api/listings/bulk-publish", { ids });
+      const failed = r.failed.length;
+      toast(`${r.succeeded.length} published${failed ? `, ${failed} failed — check the Errors filter` : ""}`,
+            failed ? "error" : "success");
+    } catch (e) { toast(e.message, "error"); }
+    loadListings();
+  }
+
+  async function endListing(id) {
+    if (!confirm("End this live eBay listing?")) return;
+    try { await api.post(`/api/listings/${id}/end`, {}); toast("Listing ended", "info"); }
+    catch (e) { toast(e.message, "error"); }
+    loadListings();
+  }
+
+  function checkListingPrice() {
+    const title = document.getElementById("lst-title")?.value || "";
+    openEbayResearchQuery(title, null);
+  }
+
+  async function deleteListing(id) {
+    if (!confirm("Delete this listing record? (This does not end a live eBay listing.)")) return;
+    try { await api.del(`/api/listings/${id}`); } catch (e) { toast(e.message, "error"); }
+    loadListings();
+  }
+
+  // ── Settings: AI descriptions ─────────────────────────────────
+  async function loadAnthropicSettings() {
+    try {
+      const cfg = await api.get("/api/config");
+      const anth = cfg.anthropic || {};
+      const key = document.getElementById("anth-api-key");
+      if (key) { key.value = ""; key.placeholder = anth.api_key ? "•••••••• (saved)" : "sk-ant-…"; }
+      const model = document.getElementById("anth-model");
+      if (model && !model.value) model.value = anth.model || "";
+    } catch (e) { /* keep defaults */ }
+  }
+
+  async function saveAnthropicSettings() {
+    const key = document.getElementById("anth-api-key").value.trim();
+    const model = document.getElementById("anth-model").value.trim();
+    const anthropic = {};
+    if (key) anthropic.api_key = key;
+    if (model) anthropic.model = model;
+    if (!Object.keys(anthropic).length) { toast("Nothing to save", "info"); return; }
+    try {
+      await api.put("/api/config", { anthropic });
+      toast("AI settings saved", "success");
+      loadAnthropicSettings();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function connectEbGames() {
+    // Opens the managed Chrome at the EB World login. The user signs in there;
+    // we never see the password — only the browser profile keeps the session.
+    try {
+      const r = await api.post("/api/ebgames/connect", {});
+      toast(r.message || "Chrome opened — sign in, then Sync", "success");
+      refreshEbGamesStatus();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function refreshEbGamesStatus() {
+    const el = document.getElementById("ebg-status");
+    if (!el) return;
+    try {
+      const s = await api.get("/api/ebgames/status");
+      el.textContent = s.connected
+        ? (s.chrome_running ? "Connected — Chrome is running." : "Connected — Chrome will start on next sync.")
+        : "Not connected yet — click Connect EB Games and sign in once.";
+      const bg = document.getElementById("ebg-background");
+      if (bg) bg.checked = !!s.background;
+    } catch { el.textContent = ""; }
+  }
+
+  async function saveEbGamesBackground() {
+    const background = document.getElementById("ebg-background").checked;
+    try {
+      await api.put("/api/config", { ebgames: { background } });
+      toast(background ? "EB Games will sync off-screen" : "EB Games window will be visible", "success");
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function syncEbGames() {
+    toast("Syncing EB Games pre-orders…", "info");
+    try {
+      const r = await api.post("/api/preorders/sync-ebgames", {});
+      const bits = [];
+      if (r.created) bits.push(`${r.created} added`);
+      if (r.updated) bits.push(`${r.updated} updated`);
+      if (!bits.length) bits.push("already up to date");
+      if (r.flagged && r.flagged.length) bits.push(`${r.flagged.length} no longer listed`);
+      toast(`EB Games: ${bits.join(", ")}`, "success");
+      loadPreorders();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Tracking timeline ──────────────────────────────────────────
+  let _tracking = [];
+  let _trackFilter = "all";
+
+  const _COURIER_LABEL = {
+    created: "Label created", in_transit: "In transit", out_for_delivery: "Out for delivery",
+    delivered: "Delivered", exception: "Needs attention",
+  };
+
+  function _trackCategory(row) {
+    const t = row.tracking;
+    if (row.status === "delivered" || (t && t.status === "delivered")) return "delivered";
+    if (row.status === "cancelled") return "other";
+    if (t && t.status === "exception") return "attention";
+    if (row.status === "shipped" && !row.tracking_number) return "attention";
+    if (row.status === "shipped") return "active";
+    return "other";
+  }
+
+  async function loadTracking() {
+    try {
+      _tracking = await api.get("/api/tracking");
+    } catch (e) { toast(_apiErr(e), "error"); _tracking = []; }
+    renderTracking();
+  }
+
+  function setTrackingFilter(f, el) {
+    _trackFilter = f;
+    document.querySelectorAll("#track-pills .filter-pill").forEach(p => p.classList.remove("active"));
+    el?.classList.add("active");
+    renderTracking();
+  }
+
+  function renderTracking() {
+    const counts = { all: 0, active: 0, delivered: 0, attention: 0 };
+    _tracking.forEach(r => {
+      const c = _trackCategory(r);
+      counts.all++;
+      if (c in counts) counts[c]++;
+    });
+    ["all", "active", "delivered", "attention"].forEach(k => {
+      const el = document.getElementById(`tk-${k}`);
+      if (el) el.textContent = counts[k] || 0;
+    });
+    const rows = _tracking.filter(r => _trackFilter === "all" || _trackCategory(r) === _trackFilter);
+    const box = document.getElementById("tracking-list");
+    if (!rows.length) {
+      box.innerHTML = emptyState("🛰️", "Nothing to track here",
+        "Shipped orders with a tracking number appear here. Hit “Check couriers” to pull the latest status.");
+      return;
+    }
+    box.innerHTML = rows.map(_trackCard).join("");
+  }
+
+  function _trackCard(row) {
+    const cat = _trackCategory(row);
+    const t = row.tracking;
+    const courierStatus = t && t.status ? (_COURIER_LABEL[t.status] || t.status) : null;
+    const headline = courierStatus || (row.status ? row.status[0].toUpperCase() + row.status.slice(1) : "—");
+    const events = (t && t.events) || [];
+    const track = row.tracking_number
+      ? `${esc(row.carrier || "Carrier")} · ${esc(row.tracking_number)}${row.tracking_url ? ` · <a href="${esc(row.tracking_url)}" target="_blank" rel="noopener">open</a>` : ""}`
+      : `<span class="track-notrack">no tracking number yet</span>`;
+    const timeline = events.length ? `
+      <button class="track-toggle" onclick="App._toggleTrackingEvents(${row.id})">${events.length} event${events.length !== 1 ? "s" : ""} ▾</button>
+      <div class="track-timeline hidden" id="track-events-${row.id}">
+        ${events.slice().reverse().map(e => `
+          <div class="track-event">
+            <span class="track-dot"></span>
+            <div class="track-event-body">
+              <div class="track-event-desc">${esc(e.description || "—")}</div>
+              <div class="track-event-meta">${e.location ? esc(e.location) + " · " : ""}${e.date ? esc(e.date) : ""}</div>
+            </div>
+          </div>`).join("")}
+      </div>` : "";
+    return `
+      <div class="track-card track-card--${cat}">
+        <div class="track-main">
+          <div class="track-left">
+            <div class="track-order">${esc(row.merchant || "")} ${row.order_number ? `<span class="track-ordernum">#${esc(row.order_number)}</span>` : ""}</div>
+            <div class="track-item">${esc(row.item_description || "")}</div>
+            <div class="track-carrier">${track}</div>
+          </div>
+          <div class="track-right">
+            <span class="track-status track-status--${cat}">${esc(headline)}</span>
+            ${t && t.last_location ? `<span class="track-loc">${esc(t.last_location)}</span>` : ""}
+            ${t && t.estimated_delivery ? `<span class="track-eta">ETA ${esc(fmtDate(t.estimated_delivery))}</span>` : ""}
+          </div>
+        </div>
+        ${timeline}
+      </div>`;
+  }
+
+  function _toggleTrackingEvents(id) {
+    document.getElementById(`track-events-${id}`)?.classList.toggle("hidden");
+  }
+
+  async function checkTracking() {
+    const btn = document.getElementById("track-check-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Checking couriers…"; }
+    try {
+      const r = await api.post("/api/tracking/check", {});
+      const parts = [`${r.checked} checked`];
+      if (r.delivered.length) parts.push(`${r.delivered.length} delivered`);
+      if (r.errors.length) parts.push(`${r.errors.length} error${r.errors.length !== 1 ? "s" : ""}`);
+      toast(parts.join(" · "), r.errors.length ? "info" : "success");
+    } catch (e) { toast(_apiErr(e), "error"); }
+    if (btn) { btn.disabled = false; btn.textContent = "⟳ Check couriers"; }
+    loadTracking();
+  }
+
+  // ── Onboarding wizard ──────────────────────────────────────────
+  let _wizStep = 1;
+
+  function taxLabel(locale) {
+    locale = locale || "";
+    if (locale.endsWith("-AU") || locale.endsWith("-NZ")) return "GST";
+    if (locale.endsWith("-GB") || locale === "de-DE" || locale === "fr-FR") return "VAT";
+    if (locale.endsWith("-US")) return "Sales tax";
+    return "Tax";
+  }
+
+  function _wizTaxLabel() {
+    const loc = document.getElementById("wiz-locale")?.value || _money.locale;
+    const el = document.getElementById("wiz-tax-label");
+    if (el) el.textContent = taxLabel(loc);
+  }
+
+  function _wizShow(n) {
+    _wizStep = Math.max(1, Math.min(2, n));
+    document.querySelectorAll("#onboarding-overlay .wiz-step").forEach(s =>
+      s.classList.toggle("active", Number(s.dataset.step) === _wizStep));
+    document.querySelectorAll("#onboarding-overlay .wiz-dot").forEach(d =>
+      d.classList.toggle("active", Number(d.dataset.step) <= _wizStep));
+    document.getElementById("wiz-back").style.display   = _wizStep === 1 ? "none" : "";
+    document.getElementById("wiz-next").style.display   = _wizStep === 2 ? "none" : "";
+    document.getElementById("wiz-finish").style.display = _wizStep === 2 ? "" : "none";
+  }
+
+  function openOnboarding() {
+    _wizStep = 1;
+    const cur = document.getElementById("wiz-currency");
+    const loc = document.getElementById("wiz-locale");
+    const tax = document.getElementById("wiz-tax");
+    if (cur) cur.value = _money.currency;
+    if (loc) loc.value = _money.locale;
+    if (tax) tax.value = (_prefs.tax_rate == null ? "" : _prefs.tax_rate);
+    _wizTaxLabel();
+    _wizShow(1);
+    document.getElementById("onboarding-overlay").classList.remove("hidden");
+  }
+
+  async function onboardingNext() {
+    if (_wizStep === 1) {
+      const currency = document.getElementById("wiz-currency").value || "AUD";
+      const locale   = document.getElementById("wiz-locale").value || "en-AU";
+      const taxRaw   = document.getElementById("wiz-tax").value;
+      const tax_rate = taxRaw === "" ? null : parseFloat(taxRaw);
+      try {
+        await api.put("/api/config", { preferences: { currency, locale, tax_rate } });
+        _money = { currency, locale };
+        _prefs = { ..._prefs, currency, locale, tax_rate };
+      } catch (e) { toast(e.message, "error"); return; }
+    }
+    _wizShow(_wizStep + 1);
+  }
+
+  function onboardingBack() { _wizShow(_wizStep - 1); }
+
+  function onboardingConnect(which) {
+    _finishOnboarding();
+    switchTab("settings");
+    toast(which === "ebay" ? "Connect eBay below in Settings." : "Add your email account below in Settings.", "info");
+  }
+
+  function onboardingFinish() { _finishOnboarding(); }
+  function onboardingSkip()   { _finishOnboarding(); }
+
+  async function _finishOnboarding() {
+    document.getElementById("onboarding-overlay").classList.add("hidden");
+    _prefs = { ..._prefs, onboarding_complete: true };
+    try { await api.put("/api/config", { preferences: { onboarding_complete: true } }); } catch (e) {}
+  }
+
+  async function loadDemoControl() {
+    const el = document.getElementById("demo-data-control");
+    if (!el) return;
+    try {
+      const s = await api.get("/api/demo/status");
+      el.innerHTML = s.present
+        ? `<button class="btn btn-ghost" onclick="App.clearDemoData()">Clear sample data</button>
+           <span style="font-size:12px;color:var(--t3);margin-left:8px">Demo data is currently loaded.</span>`
+        : `<button class="btn btn-secondary" onclick="App.loadDemoFromSettings()">Load sample data</button>`;
+    } catch (e) { /* leave empty */ }
+  }
+
+  async function loadDemoFromSettings() {
+    try {
+      await api.post("/api/demo/load", {});
+      toast("Sample data loaded", "success");
+      loadDemoControl();
+      loadDashboard();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function clearDemoData() {
+    if (!confirm("Remove all sample data? Your real records are kept.")) return;
+    try {
+      await api.post("/api/demo/clear", {});
+      toast("Sample data cleared", "info");
+      loadDemoControl();
+      loadDashboard();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Performance (the lower half of Reports) ────────────────────
+  let _ageChart = null;
+
+  function _pct(v) { return v == null ? "—" : v + "%"; }
+  function _days(v) { return v == null ? "—" : v + (v === 1 ? " day" : " days"); }
+
+  function _skuTable(rows, empty) {
+    if (!rows.length) return `<div class="empty-state" style="padding:14px">${empty}</div>`;
+    return `<table class="an-table"><thead><tr><th>Product</th><th>Units</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${
+      rows.map(p => `<tr><td class="an-name">${p.name}</td><td>${p.units}</td>
+        <td class="${p.profit >= 0 ? "pos" : "neg"}">${fmtMoney(p.profit)}</td>
+        <td>${_pct(p.roi_pct)}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  function _renderAnalytics(a, inv) {
+    const t = a.totals, v = inv.valuation;
+    const kpi = (label, val, cls = "") =>
+      `<div class="report-kpi ${cls}"><span class="report-kpi-val">${val}</span>
+        <span class="report-kpi-lbl">${label}</span></div>`;
+    const list = (rows, empty) => rows.length
+      ? rows.map(x => `<div class="pnl-row"><span>${x.left}</span><span class="pnl-amt">${x.right}</span></div>`).join("")
+      : `<div class="empty-state" style="padding:14px">${empty}</div>`;
+
+    // The profit-trend bar chart lived here, but the monthly chart above
+    // already plots profit by month alongside revenue — two charts of the
+    // same series was most of why these felt like duplicate pages.
+    return `
+      <h2 class="an-section-title">Performance <span class="an-section-note">all time</span></h2>
+      <div class="report-kpis an-kpis-5">
+        ${kpi("Product profit", fmtMoney(t.profit), t.profit >= 0 ? "pos" : "neg")}
+        ${kpi("ROI", _pct(t.roi_pct))}
+        ${kpi("Margin", _pct(t.margin_pct))}
+        ${kpi("Sell-through", _pct(t.sell_through_pct))}
+        ${kpi("Avg days to sell", _days(t.avg_days_to_sell))}
+      </div>
+      <div class="report-grid">
+        <div class="card"><h3 class="card-title">Best sellers</h3>${_skuTable(a.best, "No sales yet.")}</div>
+        <div class="card"><h3 class="card-title">Losing money</h3>${_skuTable(a.worst, "Nothing in the red — nice.")}</div>
+      </div>
+
+      <h2 class="an-section-title">Inventory</h2>
+      <div class="report-kpis">
+        ${kpi("Units in stock", v.units)}
+        ${kpi("Capital tied up", fmtMoney(v.cost_value))}
+        ${kpi("Retail value", fmtMoney(v.retail_value))}
+        ${kpi("Potential profit", fmtMoney(v.potential_profit), "pos")}
+      </div>
+      <div class="report-grid">
+        <div class="card"><h3 class="card-title">Stock value by age</h3>
+          <div class="an-chart an-chart--sm"><canvas id="an-age-chart"></canvas></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Dead stock <span class="pnl-period">${inv.dead_stock.length} item(s) · ${fmtMoney(inv.dead_stock_value)} · sitting ${inv.aging_days}+ days</span></h3>
+          ${list(inv.dead_stock.map(x => ({ left: `${x.name} <span class="an-sub">×${x.quantity} · ${x.days_in_stock}d</span>`, right: fmtMoney(x.cost_value) })), "No dead stock — everything's moving.")}
+        </div>
+        <div class="card">
+          <h3 class="card-title">Low stock <span class="pnl-period">≤ ${inv.low_stock_threshold} left</span></h3>
+          ${list(inv.low_stock.map(x => ({ left: x.name + (x.sku ? ` <span class="an-sub">${x.sku}</span>` : ""), right: x.quantity + " left" })), "Nothing running low.")}
+        </div>
+      </div>`;
+  }
+
+  function _drawAgeChart(buckets) {
+    const canvas = document.getElementById("an-age-chart");
+    if (!canvas || typeof Chart === "undefined") return;
+    if (_ageChart) { _ageChart.destroy(); _ageChart = null; }
+    const css = getComputedStyle(document.documentElement);
+    const tick = (css.getPropertyValue("--t3") || "#888").trim();
+    const colors = ["#1f7a4d", "#e7b53c", "#d98324", (css.getPropertyValue("--red") || "#c0492f").trim()];
+    _ageChart = new Chart(canvas, {
+      type: "doughnut",
+      data: {
+        labels: buckets.map(b => b.bucket + " days"),
+        datasets: [{ data: buckets.map(b => b.value), backgroundColor: colors, borderWidth: 0 }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, cutout: "62%",
+        plugins: {
+          legend: { position: "right", labels: { color: tick, font: { size: 11 }, boxWidth: 12 } },
+          tooltip: { callbacks: { label: ctx => " " + ctx.label + ": " + fmtMoney(ctx.raw) } },
+        },
+      },
+    });
+  }
+
+  // ── Dev: product-name (SKU) cache ──────────────────────────────
+  async function loadProductCache() {
+    const el = document.getElementById("dev-cache-list");
+    if (!el) return;
+    const q = (document.getElementById("dev-cache-search") || {}).value || "";
+    try {
+      const d = await api.get("/api/dev/product-cache?search=" + encodeURIComponent(q));
+      if (!d.items.length) {
+        el.innerHTML = `<div class="empty-state" style="padding:12px">No cached names${q ? " match" : " yet"}.</div>`;
+        return;
+      }
+      el.innerHTML = `<div class="dev-cache-meta">${d.items.length} of ${d.total} shown</div>` +
+        d.items.map(i => `<div class="dev-cache-row">
+          <span class="dev-cache-sku">${i.sku}</span>
+          <span class="dev-cache-nm" title="${(i.product_name || "").replace(/"/g, "&quot;")}">${i.product_name}</span>
+          <button class="dev-cache-del" title="Delete" onclick="App.deleteCachedProduct('${i.retailer}','${i.sku}')">&times;</button>
+        </div>`).join("");
+    } catch (e) {
+      el.innerHTML = `<div class="empty-state" style="padding:12px">${e.message}</div>`;
+    }
+  }
+  async function addCachedProduct() {
+    const retailer = (document.getElementById("dev-cache-retailer").value || "").trim();
+    const sku = (document.getElementById("dev-cache-sku").value || "").trim();
+    const product_name = (document.getElementById("dev-cache-name").value || "").trim();
+    if (!(retailer && sku && product_name)) { toast("Retailer, SKU and name are required", "error"); return; }
+    try {
+      await api.post("/api/dev/product-cache", { retailer, sku, product_name });
+      document.getElementById("dev-cache-sku").value = "";
+      document.getElementById("dev-cache-name").value = "";
+      toast("Added to cache", "success");
+      loadProductCache();
+    } catch (e) { toast(e.message, "error"); }
+  }
+  async function deleteCachedProduct(retailer, sku) {
+    try {
+      await api.del(`/api/dev/product-cache/${encodeURIComponent(retailer)}/${encodeURIComponent(sku)}`);
+      loadProductCache();
+    } catch (e) { toast(e.message, "error"); }
+  }
+  async function runKmartCatalogSync() {
+    const st = document.getElementById("dev-sync-status");
+    if (st) st.textContent = "Syncing… (this fetches Kmart's sitemap — a few seconds)";
+    try {
+      const r = await api.post("/api/dev/kmart-catalog-sync", {});
+      if (st) st.textContent = `Done — ${r.new} new, ${r.cached} updated, ${r.matched} niche matches across ${r.sitemaps} sitemaps`;
+      loadProductCache();
+    } catch (e) { if (st) st.textContent = "Failed: " + e.message; }
+  }
+
+  // ── Drop recap card ─────────────────────────────────────────────
+  let _recapLoaded = false;
+
+  async function _initRecap() {
+    const from = document.getElementById("recap-from");
+    if (from && !from.value) from.value = new Date().toISOString().slice(0, 10);
+    if (_recapLoaded) return;
+    _recapLoaded = true;
+    try {
+      const sel = document.getElementById("recap-merchant");
+      (await api.get("/api/fetcher/merchants")).forEach(m => {
+        const o = document.createElement("option");
+        o.value = m; o.textContent = m; sel.appendChild(o);
+      });
+    } catch (e) { /* leave "All retailers" */ }
+    recapPreview();
+  }
+
+  function _recapQuery(extra = "") {
+    const since = document.getElementById("recap-from")?.value || "";
+    const before = document.getElementById("recap-to")?.value || since;
+    const merchant = document.getElementById("recap-merchant")?.value || "";
+    return `since=${encodeURIComponent(since)}&before=${encodeURIComponent(before)}`
+         + (merchant ? `&merchant=${encodeURIComponent(merchant)}` : "") + extra;
+  }
+
+  async function recapPreview() {
+    const box = document.getElementById("recap-preview");
+    const sum = document.getElementById("recap-summary");
+    if (!box || !document.getElementById("recap-from")?.value) return;
+    try {
+      const s = await api.get("/api/recap/stats?" + _recapQuery());
+      if (sum) {
+        sum.innerHTML = s.orders
+          ? `<strong>${fmtMoney(s.spend)}</strong> across <strong>${s.alive}</strong> surviving
+             order${s.alive === 1 ? "" : "s"} · ${s.units} units ·
+             ${s.cancels} cancel${s.cancels === 1 ? "" : "s"} ·
+             stick rate <strong>${s.stick_rate}%</strong>
+             <span class="muted">· spend counts only what stuck</span>`
+          : `<span class="muted">No orders on that date.</span>`;
+      }
+      // Cache-bust so the image refreshes when the range changes.
+      box.innerHTML = `<img src="/api/recap.png?${_recapQuery("&t=" + Date.now())}"
+        alt="Drop recap" style="width:100%;max-width:900px;border-radius:12px;border:1px solid var(--b1)" />`;
+    } catch (e) {
+      if (sum) sum.innerHTML = `<span class="red">${esc(e.message)}</span>`;
+      box.innerHTML = "";
+    }
+  }
+
+  function recapDownload() {
+    if (!document.getElementById("recap-from")?.value) {
+      toast("Pick a drop date first", "error"); return;
+    }
+    window.location.href = "/api/recap.png?" + _recapQuery("&download=1");
+  }
+
+  // ── Database sync (two machines, one ledger) ────────────────────
+  async function loadSyncStatus() {
+    const el = document.getElementById("sync-status");
+    if (!el) return;
+    try {
+      const s = await api.get("/api/sync/status");
+      if (!s.configured) {
+        el.innerHTML = `<span class="muted">Not set up — add a <code>sync</code> block to config.json.</span>`;
+        return;
+      }
+      if (s.error) { el.innerHTML = `<span class="red">${esc(s.error)}</span>`; return; }
+
+      const where = `<span class="muted">${esc(s.target)}</span>`;
+      const last  = s.last_sync ? ` · last synced ${esc(s.last_sync)}` : " · never synced from here";
+      let line;
+      if (s.conflict) {
+        line = `<span class="red">Both copies have changed since the last sync.</span>
+                Pulling keeps ${esc(s.holder || "the other machine")}'s version and backs this one up.`;
+      } else if (!s.remote_exists) {
+        line = `Nothing uploaded yet — push to make this machine's copy the shared one.`;
+      } else if (s.up_to_date) {
+        line = `<span class="green">In sync</span> with ${esc(s.holder || "the shared copy")}.`;
+      } else if (s.remote_changed) {
+        line = `<span class="yellow">${esc(s.holder || "The other machine")} has newer changes</span> — pull them.`;
+      } else {
+        line = `<span class="yellow">This machine has unpushed changes</span> — push before switching.`;
+      }
+      el.innerHTML = `${line}<br>${where}${last}`;
+    } catch (e) { el.innerHTML = `<span class="red">${esc(e.message)}</span>`; }
+  }
+
+  async function _sync(action, force) {
+    try {
+      const r = await api.post(`/api/sync/${action}`, { force: !!force });
+      toast(r.reason, r.changed ? "success" : "info");
+      if (r.changed && action === "pull") location.reload();   // data underneath us changed
+      loadSyncStatus();
+    } catch (e) {
+      // A refusal is the safety net doing its job, so offer the override rather
+      // than just reporting failure.
+      const msg = e.message || "Sync failed";
+      if (/would (overwrite|discard)|never synced/i.test(msg)
+          && confirm(`${msg}
+
+Do it anyway? A backup of this machine's database is kept.`)) {
+        return _sync(action, true);
+      }
+      toast(msg, "error");
+      loadSyncStatus();
+    }
+  }
+
+  const syncPull = () => _sync("pull", false);
+  const syncPush = () => _sync("push", false);
+
+  // ── PWA: service worker + install prompt ───────────────────────
+  let _pwaPrompt = null;
+  // null until the saved preference is known. The banner is never shown while
+  // it's null, so a dismissed banner can't flash on the way past.
+  let _installDismissed = null;
+
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) return;
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    });
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      _pwaPrompt = e;
+      _maybeShowInstallBanner();
+    });
+    window.addEventListener("appinstalled", () => {
+      _pwaPrompt = null;
+      _hideInstallBanner();
+      // Installed is dismissed forever — the browser can still fire
+      // beforeinstallprompt in the non-installed window.
+      _saveInstallDismissed();
+    });
+  }
+
+  function _maybeShowInstallBanner() {
+    if (!_pwaPrompt || _installDismissed !== false) return;
+    const el = document.getElementById("pwa-install");
+    if (el) el.hidden = false;
+  }
+
+  function _hideInstallBanner() {
+    const el = document.getElementById("pwa-install");
+    if (el) el.hidden = true;
+  }
+
+  // Called once the preferences are in; shows the banner only if the browser
+  // offered one AND it was never dismissed.
+  function applyInstallPref(dismissed) {
+    _installDismissed = !!dismissed;
+    if (_installDismissed) _hideInstallBanner();
+    else _maybeShowInstallBanner();
+  }
+
+  function _saveInstallDismissed() {
+    _installDismissed = true;
+    // sessionStorage only lasted the window, and localStorage wouldn't help
+    // either: the desktop app binds a new random port each launch and storage
+    // is keyed by origin (port included). config.json is the durable copy.
+    try { localStorage.setItem("mm-install-dismissed", "1"); } catch (e) {}
+    api.put("/api/config", { preferences: { install_prompt_dismissed: true } })
+       .catch(e => toast("Couldn't save that: " + e.message, "error"));
+  }
+
+  async function installApp() {
+    if (!_pwaPrompt) { _hideInstallBanner(); return; }
+    _pwaPrompt.prompt();
+    try { await _pwaPrompt.userChoice; } catch (e) {}
+    _pwaPrompt = null;
+    _hideInstallBanner();
+  }
+
+  function dismissInstall() {
+    _hideInstallBanner();
+    _saveInstallDismissed();
+  }
+
   async function init() {
-    setTheme(getTheme());           // re-asserts attr + syncs picker if rendered
+    registerServiceWorker();
+    _applyTheme(getTheme());        // no flash: whatever this origin last saw
+    loadSavedTheme();               // then correct it from config.json
+    // NB: must NOT be setTheme() here — that would write this origin's default
+    // straight back over the saved choice on every launch.
     await loadMoneyPrefs();         // currency/locale ready before first money render
+    applyInstallPref(_prefs.install_prompt_dismissed);
     loadDashboard();                // Dashboard is the landing tab (added in Task 5/6)
     pollEmailStatus();
     loadEbaySelling();              // so fee calcs work before visiting Settings
     // Set up inventory subtab button on first render
     const btn = document.getElementById("inv-action-btn");
     if (btn) btn.innerHTML = `<button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`;
+    if (!_prefs.onboarding_complete) openOnboarding();   // first-run gate
   }
 
   document.addEventListener("DOMContentLoaded", init);
 
   // ── Public ─────────────────────────────────────────────────────
   return {
+    installApp, dismissInstall,
+    loadSyncStatus, syncPull, syncPush,
+    recapPreview, recapDownload,
     switchTab, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
     loadOrders, loadInventory, loadSalesTab,
     toggleOrder, openOrderModal, deleteOrder, duplicateOrder,
     _onOrderSelect, clearOrderSelection, deleteSelectedOrders, bulkUpdateOrderStatus,
     openInventoryModal, deleteInventoryItem, switchInvSubtab, _pickSuggestion, _toggleOutOfStock,
+    openDuplicatesModal, _scanDuplicates, mergeDuplicate, rejectDuplicate, swapDuplicate,
     openSaleModal, deleteSale, fulfillPresale, _doFulfill,
     loadPreorders, openPreorderModal, duplicatePreorder, deletePreorder, markPreorderArrived,
     openPasteEmailModal, _extractPastedEmail,
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,
     loadExpenses, openExpenseModal, _submitExpense, deleteExpense,
-    loadSummary, summaryPrevMonth, summaryNextMonth,
+    loadReports, summaryPrevMonth, summaryNextMonth,
+    loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
-    checkEmails, checkEmailsToday, saveConfig, saveMerchants, saveMoneyPrefs,
+    _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
+    loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
+    markPresaleArrived, setExpectedArrival, _presellFeesEdited,
+    toggleBundlePick, clearBundlePick, openBundleModal, _bundleCalc, _bundleFeesEdited,
+    loadBotIncome, openBotIncomeModal, toggleBotPaid, deleteBotIncome,
+    openBotPasteModal, previewBotPaste, importBotPaste, removeBotPasteJob,
+    runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,
     closeModal, debounce,
+    openOnboarding, onboardingNext, onboardingBack, onboardingConnect, onboardingFinish, onboardingSkip, _wizTaxLabel,
+    loadDemoFromSettings, clearDemoData,
+    loadListings, setListingFilter, openListingModal, saveListingDraft, publishListing, bulkPublishDrafts,
+    endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
+    _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
+    connectEbGames, refreshEbGamesStatus, saveEbGamesBackground, syncEbGames,
+    openPreorderPaymentModal, deletePreorderPayment, _payFill, _payCalc, _onFeesEdited, _onFeeDiscountChange,
+    loadSubscriptions, openSubscriptionModal, advanceSubscription, deleteSubscription,
+    saveDiscordSettings, testDiscord, runRemindersNow, refreshDiscordStatus,
+    listFromInventory, checkListingPrice, openEbayResearchQuery, _pickInventoryForListing,
+    loadTracking, setTrackingFilter, checkTracking, _toggleTrackingEvents,
     _trackingToggle, _invMargin, _saleItemChange, _saleModeChange, _presalePreorderChange, _saleProfit, _preorderCalc,
     _addSaleRow, _removeSaleRow, _saleRowChange, _saleTotalProfit,
   };

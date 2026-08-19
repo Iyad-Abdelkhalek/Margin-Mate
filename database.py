@@ -1,6 +1,8 @@
 import os
 import sqlite3
 import json
+import logging
+import sys
 from datetime import datetime, timezone, timedelta, date
 
 import paths
@@ -8,6 +10,10 @@ import paths
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _today():
+    return datetime.now(timezone.utc).date().isoformat()
 
 DB_PATH = os.path.join(paths.get_data_dir(), "orders.db")
 
@@ -111,6 +117,9 @@ def init_db():
         "platform TEXT",
         "preorder_id INTEGER",
         "shipping_cost REAL DEFAULT 0",
+        # Marketplace commission (eBay et al). Recorded per sale and deducted
+        # from profit — without it an eBay sale overstates profit by ~13%.
+        "fees REAL DEFAULT 0",
     ):
         try:
             conn.execute(f"ALTER TABLE sales ADD COLUMN {col_def}")
@@ -124,6 +133,28 @@ def init_db():
         conn.commit()
     except sqlite3.OperationalError:
         pass  # column already exists
+
+    # An arrived pre-order becomes a real order; this links the two so the
+    # pre-order can drop out of the Pre-orders list without losing its history.
+    try:
+        conn.execute("ALTER TABLE preorders ADD COLUMN order_id INTEGER")
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+
+    # Anything that arrived before this existed has no order behind it and
+    # would vanish from both tabs, so give it one. add_stock=False: those goods
+    # already went into inventory the old way, and writing them again would
+    # double the stock. Runs on every start rather than only alongside the
+    # column, so an arrival that failed to link is repaired rather than stuck —
+    # idempotent, since linking is what takes a row out of the query.
+    for row in conn.execute(
+            "SELECT * FROM preorders WHERE status = 'arrived' AND order_id IS NULL"
+    ).fetchall():
+        oid = _preorder_to_order(conn, dict(row), add_stock=False)
+        if oid:
+            conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?", (oid, row["id"]))
+    conn.commit()
 
     # Migrate: add arrived_at column to preorders
     try:
@@ -152,6 +183,106 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # column already exists
 
+    # Migrate: add is_demo flag for taggable sample data (0c-a)
+    for tbl in ("orders", "inventory", "sales", "preorders", "expenses", "inventory_batches"):
+        try:
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN is_demo INTEGER DEFAULT 0")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+
+    # Phase 1 parser registry: line items + manual-review queue + richer order fields
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS order_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            sku TEXT,
+            quantity INTEGER DEFAULT 1,
+            unit_price REAL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (order_id) REFERENCES orders(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS parse_failures (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email_uid TEXT UNIQUE,
+            merchant_guess TEXT,
+            email_subject TEXT,
+            email_from TEXT,
+            email_received_date TEXT,
+            reasons TEXT,
+            status TEXT DEFAULT 'pending',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    for col_def in ("delivery_method TEXT", "estimated_delivery TEXT", "pickup_location TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE orders ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+
+    # eBay listing pipeline (Phase: automated listing)
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS ebay_listings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sku TEXT UNIQUE NOT NULL,
+            inventory_id INTEGER,
+            title TEXT,
+            description TEXT,
+            condition TEXT DEFAULT 'NEW',
+            category_id TEXT,
+            price REAL,
+            quantity INTEGER DEFAULT 1,
+            currency TEXT DEFAULT 'AUD',
+            marketplace TEXT DEFAULT 'EBAY_AU',
+            image_urls TEXT DEFAULT '[]',
+            aspects TEXT DEFAULT '{}',
+            template_id INTEGER,
+            fulfillment_policy_id TEXT,
+            payment_policy_id TEXT,
+            return_policy_id TEXT,
+            offer_id TEXT,
+            ebay_listing_id TEXT,
+            status TEXT DEFAULT 'draft',
+            error TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS tracking_snapshots (
+            order_id INTEGER PRIMARY KEY,
+            tracking_number TEXT,
+            carrier TEXT,
+            status TEXT,
+            last_location TEXT,
+            estimated_delivery TEXT,
+            events TEXT DEFAULT '[]',
+            checked_at TEXT,
+            FOREIGN KEY (order_id) REFERENCES orders(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS product_cache (
+            retailer TEXT NOT NULL,
+            sku TEXT NOT NULL,
+            product_name TEXT,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (retailer, sku)
+        );
+
+        CREATE TABLE IF NOT EXISTS listing_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            category_id TEXT,
+            condition TEXT DEFAULT 'NEW',
+            aspects TEXT DEFAULT '{}',
+            description_template TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    _seed_listing_templates(conn)
+
     # Backfill inventory_batches for existing inventory items that predate this feature
     conn.execute("""
         INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, received_at)
@@ -162,17 +293,321 @@ def init_db():
           AND id NOT IN (SELECT DISTINCT inventory_id FROM inventory_batches)
     """)
 
+    # Migrate: tie each FIFO lot back to the order that produced it, so editing
+    # a delivered order can correct the stock it created. quantity_received is
+    # the lot's original size — comparing it to quantity_remaining is how we
+    # detect that units have already been sold and must not be rewritten.
+    for col_def in ("order_id INTEGER", "quantity_received INTEGER"):
+        try:
+            conn.execute(f"ALTER TABLE inventory_batches ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_inventory_batches_order "
+                 "ON inventory_batches(order_id)")
+    # Existing lots predate the column: assume nothing has been sold from them.
+    conn.execute("UPDATE inventory_batches SET quantity_received = quantity_remaining "
+                 "WHERE quantity_received IS NULL")
+
+    # Presales: a release date on the stock itself, plus where it sits in the
+    # presale lifecycle. An item leaves the Presales view when the goods
+    # actually move (received/shipped) — being presold isn't enough, since a
+    # presold item still needs watching until it arrives.
+    for col_def in ("release_date TEXT", "presale_status TEXT", "retailer_presale TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE inventory ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_inventory_release ON inventory(release_date)")
+
+    # When the goods are expected to land. Presales are driven off orders, and
+    # this is the user's own answer for the orders where no email or courier
+    # supplied one — it always wins over a parsed or estimated date.
+    try:
+        conn.execute("ALTER TABLE orders ADD COLUMN expected_arrival TEXT")
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+
+    c.executescript("""
+        -- One row per presale commitment, so a single release can be presold to
+        -- several customers without overwriting the last.
+        CREATE TABLE IF NOT EXISTS presales (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            inventory_id INTEGER,
+            order_id INTEGER,
+            customer TEXT,
+            product_name TEXT,
+            quantity INTEGER DEFAULT 1,
+            release_date TEXT,
+            retailer TEXT,
+            payment_type TEXT DEFAULT 'deposit',   -- deposit | full
+            deposit_amount REAL DEFAULT 0,
+            cost_price REAL DEFAULT 0,
+            sale_price REAL DEFAULT 0,
+            expected_dispatch TEXT,
+            status TEXT DEFAULT 'presold',         -- presold | arrived | cancelled
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (inventory_id) REFERENCES inventory(id)
+        );
+        -- Where each product's picture lives, taken from the retailer's own
+        -- confirmation email. `file` is filled in on first use; source_url is
+        -- kept so a lost file can be re-fetched.
+        CREATE TABLE IF NOT EXISTS product_images (
+            key TEXT PRIMARY KEY,
+            product_name TEXT,
+            retailer TEXT,
+            sku TEXT,
+            source_url TEXT,
+            file TEXT,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_presales_status ON presales(status);
+        CREATE INDEX IF NOT EXISTS ix_presales_order ON presales(order_id);
+    """)
+
+    # Where it sold and what that cost, so arrival can write a real sale rather
+    # than a bare price; sale_id/arrived_at record what fulfilment produced.
+    for col_def in ("platform TEXT", "fees REAL DEFAULT 0", "shipping_cost REAL DEFAULT 0",
+                    "sale_id INTEGER", "arrived_at TEXT", "bundle_id TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE presales ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+
+    c.executescript("""
+
+        -- Bot/cook service income: a separate revenue stream from item resale,
+        -- kept in its own table so the dashboard can show the two distinctly
+        -- rather than blending a service fee into product margin.
+        CREATE TABLE IF NOT EXISTS bot_income (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client TEXT NOT NULL,
+            drop_name TEXT,
+            income_date TEXT,
+            fee REAL DEFAULT 0,
+            checkouts INTEGER DEFAULT 1,
+            status TEXT DEFAULT 'unpaid',      -- paid | unpaid
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS ix_bot_income_date ON bot_income(income_date);
+    """)
+
+    # Foreign-currency orders: keep the original figure alongside the converted
+    # one so the conversion is auditable and the source amount is never lost.
+    for col_def in ("original_amount REAL", "original_currency TEXT", "fx_rate REAL",
+                "fx_mid_rate REAL", "fx_margin_pct REAL"):
+        try:
+            conn.execute(f"ALTER TABLE orders ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+
+    c.executescript("""
+        -- Historical ECB rates are immutable, so this is a permanent cache:
+        -- one network call per (date, pair), ever.
+        CREATE TABLE IF NOT EXISTS fx_rates (
+            rate_date TEXT NOT NULL,
+            base TEXT NOT NULL,
+            quote TEXT NOT NULL,
+            rate REAL NOT NULL,
+            fetched_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (rate_date, base, quote)
+        );
+    """)
+
+    # Product-name matching: a permanent decision cache plus a review queue for
+    # anything the matcher wasn't confident enough to link on its own.
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS product_matches (
+            source_name TEXT NOT NULL,      -- normalised retailer name
+            retailer TEXT NOT NULL DEFAULT '',
+            inventory_id INTEGER,           -- NULL = confirmed "no match"
+            confidence REAL,
+            decided_by TEXT,                -- exact | claude | user | no-candidates
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (source_name, retailer)
+        );
+
+        CREATE TABLE IF NOT EXISTS match_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_name TEXT NOT NULL,
+            retailer TEXT,
+            order_id INTEGER,
+            candidates TEXT,                -- JSON shortlist shown to the user
+            suggested_inventory_id INTEGER,
+            confidence REAL,
+            status TEXT DEFAULT 'pending',  -- pending | resolved | dismissed
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS ix_match_queue_status ON match_queue(status);
+
+        -- Whether two inventory rows are the same product. Cached both ways
+        -- (the key is the two normalised names sorted) so a rescan never
+        -- re-asks about a pair already judged different.
+        CREATE TABLE IF NOT EXISTS dedupe_verdicts (
+            pair_key TEXT PRIMARY KEY,
+            same INTEGER NOT NULL,
+            confidence REAL,
+            decided_by TEXT,                -- claude | user
+            reason TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+
+    # Reminders + subscriptions + the preorder payment ledger
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            amount REAL DEFAULT 0,
+            category TEXT DEFAULT 'Subscription',
+            cycle TEXT DEFAULT 'monthly',      -- monthly | yearly | weekly
+            next_charge_date TEXT,
+            active INTEGER DEFAULT 1,
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        -- Individual payments against a preorder: a paper trail, not just a
+        -- running total. preorders.amount_paid stays the denormalised sum.
+        CREATE TABLE IF NOT EXISTS preorder_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            preorder_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            paid_date TEXT,
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (preorder_id) REFERENCES preorders(id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_preorder_payments_preorder
+            ON preorder_payments(preorder_id);
+
+        -- One row per alert actually delivered. The UNIQUE key is what stops the
+        -- daily job re-sending the same reminder on every subsequent run.
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,               -- preorder_presell | subscription_due
+            ref_id INTEGER NOT NULL,
+            dedupe_key TEXT NOT NULL,         -- release date, or charge_date:days
+            sent_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (kind, ref_id, dedupe_key)
+        );
+    """)
+
     conn.commit()
     conn.close()
 
 
+_DEFAULT_LISTING_TEMPLATES = [
+    {
+        "name": "TCG Sealed",
+        "category_id": None,   # user picks via taxonomy suggestions
+        "condition": "NEW",
+        "aspects": {"Game": "Pokémon TCG", "Language": "English",
+                    "Set": "", "Features": "Factory Sealed"},
+        "description_template":
+            "<p>{title}</p><p>Brand new, factory sealed. Stored smoke-free. "
+            "Ships securely with tracking.</p>",
+    },
+    {
+        "name": "TCG Single",
+        "category_id": None,
+        "condition": "USED_EXCELLENT",
+        "aspects": {"Game": "Pokémon TCG", "Language": "English",
+                    "Card Name": "", "Set": "", "Rarity": "", "Grade": ""},
+        "description_template":
+            "<p>{title}</p><p>Card pictured is the exact card you will receive. "
+            "Shipped in a penny sleeve + toploader with tracking.</p>",
+    },
+]
+
+
+def _seed_listing_templates(conn):
+    import json as _json
+    for tpl in _DEFAULT_LISTING_TEMPLATES:
+        conn.execute(
+            "INSERT OR IGNORE INTO listing_templates (name, category_id, condition, aspects, description_template) "
+            "VALUES (?,?,?,?,?)",
+            (tpl["name"], tpl["category_id"], tpl["condition"],
+             _json.dumps(tpl["aspects"], ensure_ascii=False), tpl["description_template"]),
+        )
+    conn.commit()
+
+
 # ── FIFO helpers ──────────────────────────────────────────────────────────────
 
-def _insert_inventory_batch(conn, inventory_id, qty, cost_per_unit):
+def _insert_inventory_batch(conn, inventory_id, qty, cost_per_unit, order_id=None):
+    """Record a FIFO lot. `order_id` ties the lot back to the order that created
+    it, so editing that order later can correct the stock it produced."""
     conn.execute(
-        "INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, received_at) VALUES (?, ?, ?, ?)",
-        (inventory_id, qty, cost_per_unit, _now()),
+        "INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, "
+        "received_at, quantity_received, order_id) VALUES (?, ?, ?, ?, ?, ?)",
+        (inventory_id, qty, cost_per_unit, _now(), qty, order_id),
     )
+
+
+def _recompute_inventory_from_batches(conn, inv_id):
+    """Reset an inventory row's on-hand quantity and weighted-average cost from
+    its remaining FIFO lots — the lots are the source of truth."""
+    rows = conn.execute(
+        "SELECT quantity_remaining, cost_per_unit FROM inventory_batches "
+        "WHERE inventory_id = ? AND quantity_remaining > 0", (inv_id,)
+    ).fetchall()
+    qty = sum(int(r["quantity_remaining"] or 0) for r in rows)
+    if qty:
+        total = sum(int(r["quantity_remaining"] or 0) * float(r["cost_per_unit"] or 0)
+                    for r in rows)
+        cost = round(total / qty, 4)
+    else:
+        cost = conn.execute("SELECT cost_price FROM inventory WHERE id = ?",
+                            (inv_id,)).fetchone()["cost_price"] or 0
+    conn.execute("UPDATE inventory SET quantity = ?, cost_price = ?, updated_at = ? WHERE id = ?",
+                 (qty, cost, _now(), inv_id))
+
+
+def _revert_order_inventory(conn, order_id):
+    """Undo the stock an order previously added.
+
+    Returns (True, None) when reverted, or (False, reason) when it must not be
+    touched — chiefly when units from that lot have already been sold, since
+    rewriting them would corrupt the cost basis of completed sales.
+    """
+    batches = conn.execute(
+        "SELECT * FROM inventory_batches WHERE order_id = ?", (order_id,)
+    ).fetchall()
+    if not batches:
+        return False, "no linked stock"
+
+    for b in batches:
+        received = b["quantity_received"]
+        if received is not None and int(b["quantity_remaining"] or 0) < int(received):
+            return False, "some of this stock has already been sold"
+
+    for b in batches:
+        inv_id = b["inventory_id"]
+        conn.execute("DELETE FROM inventory_batches WHERE id = ?", (b["id"],))
+        _recompute_inventory_from_batches(conn, inv_id)
+
+        # If that emptied the row completely and nothing else references it,
+        # drop it — otherwise renaming a product leaves an empty ghost behind.
+        left = conn.execute("SELECT COUNT(*) FROM inventory_batches WHERE inventory_id = ?",
+                            (inv_id,)).fetchone()[0]
+        sold = conn.execute("SELECT COUNT(*) FROM sales WHERE inventory_id = ?",
+                            (inv_id,)).fetchone()[0]
+        qty = conn.execute("SELECT quantity FROM inventory WHERE id = ?",
+                           (inv_id,)).fetchone()["quantity"]
+        if not left and not sold and not (qty or 0):
+            conn.execute("DELETE FROM inventory WHERE id = ?", (inv_id,))
+    return True, None
 
 
 def _fifo_cost(conn, inventory_id, qty):
@@ -231,6 +666,106 @@ def get_fifo_cost(inventory_id, qty):
 
 # ── Orders ────────────────────────────────────────────────────────────────────
 
+def _matched_inventory_id(conn, product_name, order):
+    """Inventory id this product name refers to, or None.
+
+    Uses the cached decision when there is one; otherwise asks the matcher and,
+    when it isn't confident, queues the name for review and returns None — an
+    uncertain auto-link would silently merge two products' stock.
+    Never raises: matching must not be able to break order ingestion.
+    """
+    try:
+        import product_matcher
+        key = product_matcher.normalise(product_name)
+        retailer = order.get("merchant")
+
+        mdb = _MatchDB(conn)
+        cached = mdb.get_product_match(key, retailer)
+        if cached is not None:
+            return cached["inventory_id"]
+
+        inventory = mdb.get_inventory()
+        if not inventory:
+            return None
+
+        result = product_matcher.match_product(
+            mdb, product_name, retailer=retailer,
+            cfg=_load_app_config(), inventory=inventory)
+        if result["auto"]:
+            return result["inventory_id"]
+
+        # Uncertain: queue it on this same connection and leave it unlinked.
+        _queue_match_review(conn, key, retailer, order.get("id"),
+                            result["candidates"], result["inventory_id"],
+                            result["confidence"])
+        return None
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("product matching skipped: %s", e)
+        return None
+
+
+class _MatchDB:
+    """product_matcher's DB surface, bound to the caller's LIVE connection.
+
+    Opening a second connection here deadlocks: ingestion already holds a write
+    transaction, so the matcher's cache write hits "database is locked". Sharing
+    the connection keeps the cache write inside the same transaction, which is
+    also what we want — the decision commits atomically with the order.
+    """
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def get_product_match(self, source_name, retailer=None):
+        row = self._conn.execute(
+            "SELECT * FROM product_matches WHERE source_name = ? AND retailer = ?",
+            (source_name, retailer or ""),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def save_product_match(self, source_name, retailer, inventory_id, confidence, decided_by):
+        self._conn.execute(
+            "INSERT OR REPLACE INTO product_matches "
+            "(source_name, retailer, inventory_id, confidence, decided_by) VALUES (?, ?, ?, ?, ?)",
+            (source_name, retailer or "", inventory_id, confidence, decided_by),
+        )
+
+    def get_inventory(self):
+        return [dict(r) for r in self._conn.execute(
+            "SELECT id, product_name FROM inventory").fetchall()]
+
+
+def _queue_match_review(conn, source_name, retailer, order_id, candidates,
+                        suggested_id, confidence):
+    """queue_match_review on an existing connection (see _MatchDB)."""
+    existing = conn.execute(
+        "SELECT id FROM match_queue WHERE source_name = ? AND IFNULL(retailer,'') = ? "
+        "AND status = 'pending'", (source_name, retailer or ""),
+    ).fetchone()
+    if existing:
+        return existing["id"]
+    cur = conn.execute(
+        """INSERT INTO match_queue
+           (source_name, retailer, order_id, candidates, suggested_inventory_id, confidence)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (source_name, retailer, order_id, json.dumps(candidates or []),
+         suggested_id, confidence),
+    )
+    return cur.lastrowid
+
+
+def _load_app_config():
+    """The user's config.json, for the matcher's API key. Imported lazily so
+    database.py keeps no hard dependency on the Flask app."""
+    import json
+    import paths
+    try:
+        with open(os.path.join(paths.get_data_dir(), "config.json")) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
 def _auto_add_inventory(conn, data: dict):
     """Create or update an inventory entry — only for delivered orders."""
     product_name = (data.get("item_description") or "").strip()
@@ -244,6 +779,17 @@ def _auto_add_inventory(conn, data: dict):
     existing = conn.execute(
         "SELECT id, quantity, cost_price FROM inventory WHERE product_name = ? LIMIT 1", (product_name,)
     ).fetchone()
+
+    # Exact name miss: the same product from a different retailer is usually
+    # worded differently, so consult the matcher before creating a duplicate
+    # row that would split this product's stock and cost basis.
+    if not existing:
+        matched_id = _matched_inventory_id(conn, product_name, data)
+        if matched_id:
+            existing = conn.execute(
+                "SELECT id, quantity, cost_price FROM inventory WHERE id = ?", (matched_id,)
+            ).fetchone()
+
     if existing:
         old_qty = int(existing["quantity"] or 0)
         old_cost = float(existing["cost_price"] or 0)
@@ -253,7 +799,7 @@ def _auto_add_inventory(conn, data: dict):
             "UPDATE inventory SET quantity = ?, cost_price = ?, updated_at = ? WHERE id = ?",
             (new_qty, avg_cost, _now(), existing["id"]),
         )
-        _insert_inventory_batch(conn, existing["id"], qty, cost_per_unit)
+        _insert_inventory_batch(conn, existing["id"], qty, cost_per_unit, data.get("id"))
     else:
         conn.execute(
             """INSERT INTO inventory (product_name, retailer, order_number, quantity, cost_price, sale_price)
@@ -261,7 +807,7 @@ def _auto_add_inventory(conn, data: dict):
             (product_name, data.get("merchant"), data.get("order_number"), qty, cost_per_unit),
         )
         inv_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        _insert_inventory_batch(conn, inv_id, qty, cost_per_unit)
+        _insert_inventory_batch(conn, inv_id, qty, cost_per_unit, data.get("id"))
 
 
 def get_orders(status=None, merchant=None, search=None):
@@ -290,6 +836,934 @@ def get_order(order_id):
     row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+# ── Bot service income ───────────────────────────────────────────────────────
+
+_BOT_FIELDS = ("client", "drop_name", "income_date", "fee", "checkouts", "status", "notes")
+
+
+def _validate_bot_income(data, partial=False):
+    out = {}
+    if not partial or "client" in data:
+        client = str(data.get("client") or "").strip()
+        if not client:
+            raise ValueError("Client is required")
+        out["client"] = client[:120]
+    if not partial or "fee" in data:
+        try:
+            fee = float(data.get("fee") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("Fee must be a number")
+        if fee < 0:
+            raise ValueError("Fee cannot be negative")
+        out["fee"] = round(fee, 2)
+    if not partial or "checkouts" in data:
+        try:
+            out["checkouts"] = max(0, int(data.get("checkouts") or 1))
+        except (TypeError, ValueError):
+            raise ValueError("Checkouts must be a whole number")
+    if not partial or "status" in data:
+        out["status"] = "paid" if str(data.get("status")) == "paid" else "unpaid"
+    if not partial or "income_date" in data:
+        d = (data.get("income_date") or "").strip()
+        if d:
+            try:
+                datetime.strptime(d[:10], "%Y-%m-%d")
+            except ValueError:
+                raise ValueError("Date must be YYYY-MM-DD")
+            out["income_date"] = d[:10]
+        elif not partial:
+            out["income_date"] = datetime.now(timezone.utc).date().isoformat()
+    for f in ("drop_name", "notes"):
+        if not partial or f in data:
+            out[f] = data.get(f)
+    return out
+
+
+def get_bot_income(status=None):
+    conn = get_conn()
+    sql = "SELECT * FROM bot_income"
+    params = ()
+    if status:
+        sql += " WHERE status = ?"
+        params = (status,)
+    sql += " ORDER BY income_date DESC, id DESC"
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def add_bot_income(data: dict):
+    fields = _validate_bot_income(data)
+    conn = get_conn()
+    c = conn.cursor()
+    cols = [k for k in _BOT_FIELDS if k in fields]
+    c.execute(f"INSERT INTO bot_income ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+              [fields[k] for k in cols])
+    new_id = c.lastrowid
+    conn.commit()
+    conn.close()
+    return new_id
+
+
+def update_bot_income(income_id, data: dict):
+    fields = _validate_bot_income(data, partial=True)
+    if not fields:
+        return False
+    fields["updated_at"] = _now()
+    conn = get_conn()
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    cur = conn.execute(f"UPDATE bot_income SET {sets} WHERE id = ?",
+                       list(fields.values()) + [income_id])
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
+def delete_bot_income(income_id):
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM bot_income WHERE id = ?", (income_id,))
+    conn.commit()
+    deleted = cur.rowcount > 0
+    conn.close()
+    return deleted
+
+
+def get_bot_income_stats(start=None, end=None):
+    """Totals for the bot service, reported separately from product margin.
+
+    Unpaid fees are counted as outstanding, not revenue — a service invoiced
+    isn't money received.
+    """
+    conn = get_conn()
+    where, params = "", []
+    if start and end:
+        where = " WHERE income_date BETWEEN ? AND ?"
+        params = [start, end]
+    row = conn.execute(
+        f"""SELECT COALESCE(SUM(CASE WHEN status='paid'   THEN fee ELSE 0 END), 0) AS paid,
+                   COALESCE(SUM(CASE WHEN status='unpaid' THEN fee ELSE 0 END), 0) AS unpaid,
+                   COALESCE(SUM(checkouts), 0) AS checkouts,
+                   COUNT(*) AS jobs,
+                   COUNT(DISTINCT client) AS clients
+            FROM bot_income{where}""", params).fetchone()
+    conn.close()
+    paid = round(float(row["paid"] or 0), 2)
+    unpaid = round(float(row["unpaid"] or 0), 2)
+    return {
+        "paid": paid, "unpaid": unpaid, "total": round(paid + unpaid, 2),
+        "checkouts": row["checkouts"], "jobs": row["jobs"], "clients": row["clients"],
+        # Effective rate charged per checkout — total fees over total checkouts.
+        # Dividing PAID fees by ALL checkouts would mix a numerator and
+        # denominator from different sets and understate the rate.
+        "avg_per_checkout": round((paid + unpaid) / row["checkouts"], 2) if row["checkouts"] else 0,
+    }
+
+
+# ── Presales ─────────────────────────────────────────────────────────────────
+
+# Configurable (preferences.presale_window_business_days) so the lead time can
+# change without a code edit.
+DEFAULT_PRESALE_WINDOW_DAYS = 40
+
+def presale_window_days(cfg=None) -> int:
+    try:
+        return max(1, min(365, int(
+            (cfg or {}).get("preferences", {}).get("presale_window_business_days",
+                                                  DEFAULT_PRESALE_WINDOW_DAYS))))
+    except (TypeError, ValueError):
+        return DEFAULT_PRESALE_WINDOW_DAYS
+
+
+def _business_days_until(target, today):
+    """Mon-Fri days from today to target; negative once the date has passed."""
+    import reminders
+    return reminders.business_days_between(today, target)
+
+
+# An order in one of these states is finished with — the goods have landed or
+# the order is dead, so there's nothing left to presell against.
+_PRESALE_EXCLUDED_ORDER_STATUS = ("delivered", "cancelled", "refunded")
+
+# Where an expected arrival date can come from, best first. The user's own
+# answer always wins; below that, a courier's live ETA beats the estimate the
+# retailer emailed at order time, which beats a preorder's release date.
+ARRIVAL_SOURCES = ("manual", "courier", "email", "preorder")
+
+
+def _clean_date(value):
+    """An ISO yyyy-mm-dd prefix, or None. Dates arrive from parsers, couriers
+    and hand entry, so anything unreadable is treated as absent."""
+    import datetime as _dt
+    if not value:
+        return None
+    text = str(value)[:10]
+    try:
+        _dt.date.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
+
+
+def resolve_expected_arrival(conn, order: dict):
+    """(date, source) for when this order's goods are expected to land.
+
+    Returns (None, None) when nothing knows. Deliberately does not guess: an
+    invented date would drive the 40-business-day window and quietly put the
+    wrong things in front of the user.
+    """
+    manual = _clean_date(order.get("expected_arrival"))
+    if manual:
+        return manual, "manual"
+
+    # A courier ETA only means anything once the parcel is actually moving.
+    if order.get("tracking_number"):
+        row = conn.execute(
+            "SELECT estimated_delivery FROM tracking_snapshots WHERE order_id = ?",
+            (order.get("id"),)).fetchone()
+        courier = _clean_date(row["estimated_delivery"]) if row else None
+        if courier:
+            return courier, "courier"
+
+    emailed = _clean_date(order.get("estimated_delivery"))
+    if emailed:
+        return emailed, "email"
+
+    # Preorders carry the street date, which is the arrival date for a preorder.
+    if order.get("order_number"):
+        row = conn.execute(
+            # IFNULL, not a bare !=: in SQL a NULL status compares to NULL,
+            # not true, so an unstatused preorder would be skipped silently.
+            "SELECT expected_date FROM preorders WHERE order_number = ? "
+            "AND IFNULL(status, '') != 'arrived' ORDER BY id DESC LIMIT 1",
+            (order["order_number"],)).fetchone()
+        pre = _clean_date(row["expected_date"]) if row else None
+        if pre:
+            return pre, "preorder"
+
+    return None, None
+
+
+def _presold_by_order(conn):
+    """Open presold units per order id."""
+    rows = conn.execute(
+        "SELECT order_id, SUM(quantity) AS qty FROM presales "
+        "WHERE status = 'presold' AND order_id IS NOT NULL GROUP BY order_id").fetchall()
+    return {r["order_id"]: int(r["qty"] or 0) for r in rows}
+
+
+def get_presale_candidates(cfg=None, today=None):
+    """Orders you could presell against: already shipped, or landing soon.
+
+    Driven off orders rather than inventory — the whole point is to sell before
+    the goods exist as stock, so waiting for an inventory row would be too late.
+    An order with no known arrival date is still listed once it has shipped, and
+    is otherwise held back rather than guessed at; the UI offers a date field.
+
+    A date that has already passed stays visible (flagged overdue) rather than
+    silently vanishing with the job unfinished.
+    """
+    import datetime as _dt
+    today = today or _dt.date.today()
+    window = presale_window_days(cfg)
+
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM orders WHERE status NOT IN (?, ?, ?)",
+        _PRESALE_EXCLUDED_ORDER_STATUS).fetchall()
+    presold = _presold_by_order(conn)
+
+    out = []
+    for r in rows:
+        order = dict(r)
+        arrival, source = resolve_expected_arrival(conn, order)
+        shipped = (order.get("status") == "shipped") or bool(order.get("tracking_number"))
+
+        bdays = cal_days = None
+        if arrival:
+            release = _dt.date.fromisoformat(arrival)
+            bdays = _business_days_until(release, today)
+            cal_days = (release - today).days
+        elif not shipped:
+            continue                    # nothing known and not moving yet
+
+        # Shipped goods are imminent by definition, so they qualify whatever
+        # the date says — including when there is no date at all.
+        if not shipped and bdays > window:
+            continue
+
+        qty = int(order.get("quantity") or 1)
+        sold = presold.get(order["id"], 0)
+        order.update({
+            "expected_arrival": arrival,
+            "arrival_source": source,
+            "business_days_to_arrival": bdays,
+            "calendar_days_to_arrival": cal_days,
+            "overdue": bool(arrival) and _dt.date.fromisoformat(arrival) < today,
+            "shipped": shipped,
+            "quantity": qty,
+            "presold_quantity": sold,
+            "available_quantity": max(0, qty - sold),
+            "unit_cost": round(float(order.get("amount") or 0) / qty, 2) if qty else 0,
+        })
+        out.append(order)
+
+    conn.close()
+    # Undated shipped orders last: everything with a date is more actionable.
+    out.sort(key=lambda o: (o["expected_arrival"] is None, o["expected_arrival"] or ""))
+    return out
+
+
+_PRESALE_FIELDS = ("inventory_id", "order_id", "customer", "product_name", "quantity",
+                   "release_date", "retailer", "payment_type", "deposit_amount",
+                   "cost_price", "sale_price", "expected_dispatch", "status", "notes",
+                   "platform", "fees", "shipping_cost", "bundle_id")
+
+
+def _prepare_presale_line(conn, payload: dict, claimed=None):
+    """Validate one line against its order and fill in what the order knows.
+
+    `claimed` accumulates units already promised earlier in this same call, so
+    two bundle lines drawing on one order can't jointly oversell it — each would
+    otherwise look fine on its own.
+    """
+    qty = payload["quantity"]
+    order_id = payload.get("order_id")
+    if not order_id:
+        return payload
+
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if not order:
+        raise ValueError("Order not found")
+    order = dict(order)
+
+    ordered = int(order.get("quantity") or 1)
+    already = int(conn.execute(
+        "SELECT IFNULL(SUM(quantity), 0) AS q FROM presales "
+        "WHERE order_id = ? AND status = 'presold'", (order_id,)).fetchone()["q"])
+    already += (claimed or {}).get(order_id, 0)
+    if qty + already > ordered:
+        raise ValueError(
+            f"Only {ordered - already} of {ordered} left to presell on "
+            f"{order.get('item_description') or 'this order'}")
+    if claimed is not None:
+        claimed[order_id] = claimed.get(order_id, 0) + qty
+
+    # Fill in from the order rather than trusting the client to echo it.
+    payload["product_name"] = payload.get("product_name") or order.get("item_description")
+    payload["retailer"] = payload.get("retailer") or order.get("merchant")
+    if not payload.get("cost_price"):
+        payload["cost_price"] = round(
+            float(order.get("amount") or 0) / ordered, 2) if ordered else 0
+    if not payload.get("release_date"):
+        arrival, _src = resolve_expected_arrival(conn, order)
+        payload["release_date"] = arrival
+    return payload
+
+
+def _split_by_cost(total: float, weights: list) -> list:
+    """Divide a bundle-wide figure across its lines in proportion to cost.
+
+    Cost, not line count: a $200 box and a $20 pack in one $250 bundle have not
+    each earned $125, and splitting evenly would report the cheap line as
+    hugely profitable and the expensive one as a loss. Falls back to an even
+    split only when nothing has a cost to weight by. The residue lands on the
+    last line so the parts add up to the total exactly.
+    """
+    total = round(float(total or 0), 2)
+    if not weights:
+        return []
+    denom = sum(weights)
+    if denom <= 0:
+        weights = [1] * len(weights)
+        denom = len(weights)
+    out, running = [], 0.0
+    for i, w in enumerate(weights):
+        if i == len(weights) - 1:
+            out.append(round(total - running, 2))
+        else:
+            part = round(total * w / denom, 2)
+            running += part
+            out.append(part)
+    return out
+
+
+def add_presale_bundle(data: dict):
+    """Sell several lines to one customer for one price.
+
+    Stored as ordinary presale rows sharing a `bundle_id` rather than as a new
+    kind of thing, so everything downstream — arrival, FIFO, profit — keeps
+    working per product. The bundle's price, fees and postage are split across
+    the lines by cost so each one remains a coherent little sale.
+    """
+    lines = data.get("lines") or []
+    if not lines:
+        raise ValueError("A bundle needs at least one item")
+    customer = str(data.get("customer") or "").strip()
+    if not customer:
+        raise ValueError("Customer is required")
+
+    import uuid
+    bundle_id = uuid.uuid4().hex[:12]
+
+    conn = get_conn()
+    try:
+        prepared, claimed = [], {}
+        for line in lines:
+            try:
+                qty = int(line.get("quantity") or 1)
+            except (TypeError, ValueError):
+                raise ValueError("Quantity must be a whole number")
+            if qty < 1:
+                raise ValueError("Quantity must be at least 1")
+            payload = {k: line.get(k) for k in _PRESALE_FIELDS}
+            payload.update({
+                "customer": customer, "quantity": qty, "status": "presold",
+                "bundle_id": bundle_id,
+                "payment_type": data.get("payment_type") or "deposit",
+                "platform": data.get("platform"),
+                "notes": data.get("notes"),
+                "cost_price": round(float(line.get("cost_price") or 0), 2),
+            })
+            prepared.append(_prepare_presale_line(conn, payload, claimed))
+
+        # Weight by what each line actually costs to supply.
+        weights = [(p["cost_price"] or 0) * p["quantity"] for p in prepared]
+        for key in ("sale_price", "fees", "shipping_cost", "deposit_amount"):
+            try:
+                total = round(float(data.get(key) or 0), 2)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key.replace('_', ' ').title()} must be a number")
+            for p, part in zip(prepared, _split_by_cost(total, weights)):
+                # sale_price is per unit everywhere else, so keep it that way.
+                p[key] = round(part / p["quantity"], 4) if key == "sale_price" else part
+
+        cols = list(_PRESALE_FIELDS)
+        c = conn.cursor()
+        ids = []
+        for p in prepared:
+            c.execute(
+                f"INSERT INTO presales ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                [p.get(col) for col in cols])
+            ids.append(c.lastrowid)
+        conn.commit()
+    finally:
+        conn.close()
+    return {"bundle_id": bundle_id, "ids": ids}
+
+
+def add_presale(data: dict):
+    """Commit units of an order to a customer before the goods exist.
+
+    Nothing is written to inventory or sales here — there is no stock yet. The
+    commitment is held against the ORDER, and only becomes a real sale when the
+    goods arrive and `mark_presale_arrived` runs.
+    """
+    customer = str(data.get("customer") or "").strip()
+    if not customer:
+        raise ValueError("Customer is required")
+    try:
+        qty = int(data.get("quantity") or 1)
+    except (TypeError, ValueError):
+        raise ValueError("Quantity must be a whole number")
+    if qty < 1:
+        raise ValueError("Quantity must be at least 1")
+
+    payload = {k: data.get(k) for k in _PRESALE_FIELDS}
+    payload["customer"] = customer
+    payload["quantity"] = qty
+    payload["status"] = data.get("status") or "presold"
+    payload["payment_type"] = data.get("payment_type") or "deposit"
+    for money in ("deposit_amount", "cost_price", "sale_price", "fees", "shipping_cost"):
+        try:
+            payload[money] = round(float(data.get(money) or 0), 2)
+        except (TypeError, ValueError):
+            raise ValueError(f"{money.replace('_', ' ').title()} must be a number")
+
+    conn = get_conn()
+    try:
+        _prepare_presale_line(conn, payload)
+
+        cols = list(_PRESALE_FIELDS)
+        c = conn.cursor()
+        c.execute(
+            f"INSERT INTO presales ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+            [payload.get(col) for col in cols],
+        )
+        presale_id = c.lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+    return presale_id
+
+
+def get_presales(status=None):
+    conn = get_conn()
+    sql = ("SELECT p.*, o.merchant AS order_merchant, o.order_number AS order_ref, "
+           "       o.status AS order_status, o.expected_arrival AS order_expected_arrival "
+           "FROM presales p LEFT JOIN orders o ON o.id = p.order_id")
+    params = ()
+    if status:
+        sql += " WHERE p.status = ?"
+        params = (status,)
+    sql += " ORDER BY p.release_date IS NULL, p.release_date, p.created_at DESC"
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        qty = d.get("quantity") or 0
+        d["total_sale"] = round(qty * (d.get("sale_price") or 0), 2)
+        d["total_cost"] = round(qty * (d.get("cost_price") or 0), 2)
+        # Fees and postage are for the whole commitment, not per unit.
+        d["profit"] = round(d["total_sale"] - d["total_cost"]
+                            - (d.get("fees") or 0) - (d.get("shipping_cost") or 0), 2)
+        d["owed"] = round(max(d["total_sale"] - (d.get("deposit_amount") or 0), 0), 2)
+        out.append(d)
+    return out
+
+
+def mark_presale_arrived(presale_id, sale_date=None):
+    """The goods landed: bring them into stock, then sell the presold units.
+
+    A bundled presale fulfils as a whole — you ship a bundle as one thing, so
+    arriving one line of it and leaving the rest open would misrepresent both
+    the stock and what the customer is owed.
+
+    Both halves run on one connection so a presale can never end up half
+    fulfilled — stock in with no sale recorded, or a sale with no cost basis.
+
+    The whole ordered quantity lands, not just the presold part, so a 12-unit
+    order presold 5 leaves 7 in stock afterwards. The sale then consumes FIFO
+    like any other, which is what makes the profit come out right.
+    """
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM presales WHERE id = ?", (presale_id,)).fetchone()
+        if not row:
+            return None, "Presale not found"
+        presale = dict(row)
+        if presale["status"] == "arrived":
+            return None, "This presale has already arrived"
+        siblings = []
+        if presale.get("bundle_id"):
+            siblings = [r["id"] for r in conn.execute(
+                "SELECT id FROM presales WHERE bundle_id = ? AND status = 'presold' "
+                "AND id != ? ORDER BY id", (presale["bundle_id"], presale_id)).fetchall()]
+
+        qty = int(presale.get("quantity") or 1)
+        inventory_id = presale.get("inventory_id")
+        order = None
+        if presale.get("order_id"):
+            o = conn.execute("SELECT * FROM orders WHERE id = ?",
+                             (presale["order_id"],)).fetchone()
+            order = dict(o) if o else None
+
+        # 1. Land the stock. _auto_add_inventory is idempotent per delivery, so
+        #    an order already marked delivered isn't counted in twice.
+        if order and (order.get("status") or "") != "delivered":
+            merged = dict(order)
+            merged["status"] = "delivered"
+            conn.execute("UPDATE orders SET status = 'delivered', updated_at = ? WHERE id = ?",
+                         (_now(), order["id"]))
+            _auto_add_inventory(conn, merged)
+
+        # 2. Find the stock the order produced.
+        if not inventory_id and order:
+            b = conn.execute(
+                "SELECT inventory_id FROM inventory_batches WHERE order_id = ? "
+                "ORDER BY id DESC LIMIT 1", (order["id"],)).fetchone()
+            if b:
+                inventory_id = b["inventory_id"]
+            else:
+                inv = conn.execute(
+                    "SELECT id FROM inventory WHERE product_name = ? LIMIT 1",
+                    (order.get("item_description"),)).fetchone()
+                inventory_id = inv["id"] if inv else None
+
+        # 3. Sell the presold units at the agreed price.
+        if inventory_id:
+            fifo_total = _consume_fifo_batches(conn, inventory_id, qty)
+            unit_cost = round(fifo_total / qty, 4) if qty else 0
+            conn.execute(
+                "UPDATE inventory SET quantity = MAX(0, quantity - ?), updated_at = ? WHERE id = ?",
+                (qty, _now(), inventory_id))
+            product_name = conn.execute(
+                "SELECT product_name FROM inventory WHERE id = ?",
+                (inventory_id,)).fetchone()["product_name"]
+        else:
+            # No stock row (a presale entered by hand): fall back to the agreed
+            # cost so the sale still carries a cost basis.
+            unit_cost = float(presale.get("cost_price") or 0)
+            product_name = presale.get("product_name")
+
+        c = conn.cursor()
+        c.execute(
+            """INSERT INTO sales
+               (inventory_id, product_name, quantity_sold, sale_price, cost_price,
+                sale_date, order_ref, notes, status, platform, shipping_cost, fees)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?)""",
+            (inventory_id, product_name, qty,
+             round(float(presale.get("sale_price") or 0), 4), unit_cost,
+             sale_date or _today(),
+             presale.get("customer"), presale.get("notes"),
+             presale.get("platform"),
+             float(presale.get("shipping_cost") or 0),
+             float(presale.get("fees") or 0)),
+        )
+        sale_id = c.lastrowid
+
+        now = _now()
+        conn.execute(
+            "UPDATE presales SET status = 'arrived', sale_id = ?, inventory_id = ?, "
+            "arrived_at = ?, updated_at = ? WHERE id = ?",
+            (sale_id, inventory_id, now, now, presale_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = {"sale_id": sale_id, "inventory_id": inventory_id,
+              "quantity": qty, "unit_cost": round(unit_cost, 2), "lines": 1}
+    for sib in siblings:
+        more, err = mark_presale_arrived(sib, sale_date)
+        if err:
+            return result, err
+        result["quantity"] += more["quantity"]
+        result["lines"] += more["lines"]
+    return result, None
+
+
+def set_presale_status(presale_id, status):
+    """Move a presale between open states.
+
+    Arriving is not one of them — that has to go through
+    `mark_presale_arrived`, which writes the stock and the sale. Flipping the
+    status alone would leave a fulfilled presale with no sale behind it.
+    """
+    if status == "arrived":
+        raise ValueError("Use mark_presale_arrived to fulfil a presale")
+    if status not in ("presold", "cancelled"):
+        raise ValueError("Unknown presale status")
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM presales WHERE id = ?", (presale_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False
+    conn.execute("UPDATE presales SET status = ?, updated_at = ? WHERE id = ?",
+                 (status, _now(), presale_id))
+    if row["inventory_id"]:
+        conn.execute("UPDATE inventory SET presale_status = ?, updated_at = ? WHERE id = ?",
+                     (status, _now(), row["inventory_id"]))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def delete_presale(presale_id):
+    """Cancel a commitment. A bundle goes as a whole — it was sold as one lot
+    for one price, so cancelling half of it would leave a customer owed an
+    amount that no longer corresponds to anything."""
+    conn = get_conn()
+    row = conn.execute("SELECT inventory_id, bundle_id FROM presales WHERE id = ?",
+                       (presale_id,)).fetchone()
+    if row and row["bundle_id"]:
+        cur = conn.execute("DELETE FROM presales WHERE bundle_id = ?", (row["bundle_id"],))
+    else:
+        cur = conn.execute("DELETE FROM presales WHERE id = ?", (presale_id,))
+    # Returning the stock to the Presales view is the point of deleting.
+    if row and row["inventory_id"]:
+        conn.execute("UPDATE inventory SET presale_status = NULL WHERE id = ?",
+                     (row["inventory_id"],))
+    conn.commit()
+    deleted = cur.rowcount > 0
+    conn.close()
+    return deleted
+
+
+EBAY_PRO_THRESHOLD = 25000.0
+
+
+def get_ebay_trailing_sales(today=None):
+    """Total eBay sales over the trailing 12 months, and which fee tier that
+    implies. eBay moves a seller to Pro Starter automatically above $25,000, so
+    this lets the app flag the tier instead of the user guessing.
+
+    Counts completed sales whose platform looks like eBay.
+    """
+    import datetime as _dt
+    today = today or _dt.date.today()
+    start = (today - _dt.timedelta(days=365)).isoformat()
+
+    conn = get_conn()
+    row = conn.execute(
+        """SELECT COALESCE(SUM(sale_price * quantity_sold), 0) AS total,
+                  COUNT(*) AS sales
+           FROM sales
+           WHERE status = 'completed'
+             AND LOWER(IFNULL(platform, '')) LIKE '%ebay%'
+             AND sale_date >= ?""",
+        (start,),
+    ).fetchone()
+    conn.close()
+
+    total = round(float(row["total"] or 0), 2)
+    return {
+        "total": total,
+        "sales_count": row["sales"],
+        "window_start": start,
+        "window_end": today.isoformat(),
+        "threshold": EBAY_PRO_THRESHOLD,
+        "implied_plan": "pro" if total > EBAY_PRO_THRESHOLD else "free",
+        "remaining_to_threshold": round(max(EBAY_PRO_THRESHOLD - total, 0), 2),
+    }
+
+
+def get_fx_rate(rate_date, base, quote):
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT rate FROM fx_rates WHERE rate_date = ? AND base = ? AND quote = ?",
+        (rate_date, base, quote),
+    ).fetchone()
+    conn.close()
+    return row["rate"] if row else None
+
+
+def save_fx_rate(rate_date, base, quote, rate):
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR REPLACE INTO fx_rates (rate_date, base, quote, rate) VALUES (?, ?, ?, ?)",
+        (rate_date, base, quote, float(rate)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_product_match(source_name, retailer=None):
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM product_matches WHERE source_name = ? AND retailer = ?",
+        (source_name, retailer or ""),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def save_product_match(source_name, retailer, inventory_id, confidence, decided_by):
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR REPLACE INTO product_matches "
+        "(source_name, retailer, inventory_id, confidence, decided_by) VALUES (?, ?, ?, ?, ?)",
+        (source_name, retailer or "", inventory_id, confidence, decided_by),
+    )
+    conn.commit()
+    conn.close()
+
+
+def queue_match_review(source_name, retailer, order_id, candidates, suggested_id, confidence):
+    """Park an uncertain match for the user. Deduped on the pending name so a
+    repeated retailer format doesn't stack up identical rows."""
+    import json as _json
+    conn = get_conn()
+    existing = conn.execute(
+        "SELECT id FROM match_queue WHERE source_name = ? AND IFNULL(retailer,'') = ? "
+        "AND status = 'pending'", (source_name, retailer or ""),
+    ).fetchone()
+    if existing:
+        conn.close()
+        return existing["id"]
+    c = conn.cursor()
+    c.execute(
+        """INSERT INTO match_queue
+           (source_name, retailer, order_id, candidates, suggested_inventory_id, confidence)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (source_name, retailer, order_id, _json.dumps(candidates or []),
+         suggested_id, confidence),
+    )
+    qid = c.lastrowid
+    conn.commit()
+    conn.close()
+    return qid
+
+
+def get_match_queue(status="pending"):
+    import json as _json
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM match_queue WHERE status = ? ORDER BY created_at DESC", (status,)
+    ).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["candidates"] = _json.loads(d.get("candidates") or "[]")
+        except ValueError:
+            d["candidates"] = []
+        out.append(d)
+    return out
+
+
+def resolve_match(queue_id, inventory_id):
+    """Apply the user's decision and remember it, so the same retailer wording
+    is never queued again. inventory_id None records a confirmed 'no match'."""
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM match_queue WHERE id = ?", (queue_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False
+    conn.execute("UPDATE match_queue SET status = 'resolved' WHERE id = ?", (queue_id,))
+    conn.execute(
+        "INSERT OR REPLACE INTO product_matches "
+        "(source_name, retailer, inventory_id, confidence, decided_by) VALUES (?, ?, ?, 1.0, 'user')",
+        (row["source_name"], row["retailer"] or "", inventory_id),
+    )
+    conn.commit()
+    conn.close()
+    return True
+
+
+def get_dedupe_verdicts() -> dict:
+    """Every cached same/different decision, keyed by pair_key."""
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM dedupe_verdicts").fetchall()
+    conn.close()
+    return {r["pair_key"]: {"same": bool(r["same"]), "confidence": r["confidence"],
+                            "decided_by": r["decided_by"], "reason": r["reason"]}
+            for r in rows}
+
+
+def save_dedupe_verdict(key, same, confidence, decided_by, reason=None):
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR REPLACE INTO dedupe_verdicts "
+        "(pair_key, same, confidence, decided_by, reason) VALUES (?, ?, ?, ?, ?)",
+        (key, 1 if same else 0, confidence, decided_by, reason),
+    )
+    conn.commit()
+    conn.close()
+    return True
+
+
+# Everything that points at an inventory row. Kept as one list so a merge can
+# never silently miss a table: a new reference gets added here or the merge
+# leaves an orphan.
+_INVENTORY_REFS = (
+    ("inventory_batches", "inventory_id"),
+    ("sales", "inventory_id"),
+    ("presales", "inventory_id"),
+    ("ebay_listings", "inventory_id"),
+    ("product_matches", "inventory_id"),
+    ("match_queue", "suggested_inventory_id"),
+)
+
+
+def merge_inventory_items(keep_id, drop_id):
+    """Fold `drop_id` into `keep_id` — one product, one row.
+
+    Stock and batches move rather than being recreated, so FIFO cost basis and
+    sales history survive the merge. The dropped row's wording is remembered as
+    a resolved match, so the next order using it links to the survivor instead
+    of splitting the product again.
+    """
+    keep_id, drop_id = int(keep_id), int(drop_id)
+    if keep_id == drop_id:
+        raise ValueError("Cannot merge an item into itself")
+
+    conn = get_conn()
+    try:
+        keep = conn.execute("SELECT * FROM inventory WHERE id = ?", (keep_id,)).fetchone()
+        drop = conn.execute("SELECT * FROM inventory WHERE id = ?", (drop_id,)).fetchone()
+        if not keep or not drop:
+            raise ValueError("Item not found")
+        keep, drop = dict(keep), dict(drop)
+
+        for table, column in _INVENTORY_REFS:
+            conn.execute(f"UPDATE {table} SET {column} = ? WHERE {column} = ?",
+                         (keep_id, drop_id))
+
+        keep_qty = int(keep.get("quantity") or 0)
+        drop_qty = int(drop.get("quantity") or 0)
+        keep_cost = float(keep.get("cost_price") or 0)
+        drop_cost = float(drop.get("cost_price") or 0)
+        total_qty = keep_qty + drop_qty
+        # Weighted average by the units each row is carrying, matching how
+        # cost_price is maintained everywhere else. With no stock on either
+        # side there is nothing to weight by, so keep the survivor's figure.
+        if total_qty > 0:
+            cost = round((keep_cost * keep_qty + drop_cost * drop_qty) / total_qty, 4)
+        else:
+            cost = keep_cost or drop_cost
+
+        note = (f"Merged in #{drop_id} \"{drop.get('product_name')}\""
+                + (f" ({drop['retailer']})" if drop.get("retailer") else "")
+                + f" - {drop_qty} unit(s) @ {drop_cost:.2f}")
+        notes = "\n".join(x for x in [(keep.get("notes") or "").strip(), note] if x)
+
+        conn.execute(
+            """UPDATE inventory SET quantity = ?, cost_price = ?, notes = ?,
+                   sale_price = ?, release_date = ?, presale_status = ?,
+                   retailer_presale = ?, sku = ?, category = ?, updated_at = ?
+               WHERE id = ?""",
+            (total_qty, cost, notes,
+             keep.get("sale_price") or drop.get("sale_price") or 0,
+             keep.get("release_date") or drop.get("release_date"),
+             keep.get("presale_status") or drop.get("presale_status"),
+             keep.get("retailer_presale") or drop.get("retailer_presale"),
+             keep.get("sku") or drop.get("sku"),
+             keep.get("category") or drop.get("category"),
+             _now(), keep_id),
+        )
+        conn.execute("DELETE FROM inventory WHERE id = ?", (drop_id,))
+
+        import product_matcher
+        import inventory_dedupe
+        conn.execute(
+            "INSERT OR REPLACE INTO product_matches "
+            "(source_name, retailer, inventory_id, confidence, decided_by) "
+            "VALUES (?, ?, ?, 1.0, 'merge')",
+            (product_matcher.normalise(drop.get("product_name")),
+             drop.get("retailer") or "", keep_id),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO dedupe_verdicts "
+            "(pair_key, same, confidence, decided_by, reason) VALUES (?, 1, 1.0, 'user', ?)",
+            (inventory_dedupe.pair_key(keep.get("product_name"), drop.get("product_name")),
+             "merged by user"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"id": keep_id, "quantity": total_qty, "cost_price": cost,
+            "merged": drop.get("product_name")}
+
+
+def reject_duplicate(name_a, name_b):
+    """Record that two inventory names are NOT the same product, so the scan
+    stops suggesting them."""
+    import inventory_dedupe
+    save_dedupe_verdict(inventory_dedupe.pair_key(name_a, name_b),
+                        False, 1.0, "user", "marked different by user")
+    return True
+
+
+def order_exists(email_uid, merchant=None, order_number=None) -> bool:
+    """True if this email (by uid) or its (merchant, order_number) is already an
+    order — used to flag Fetcher candidates that aren't actually new."""
+    conn = get_conn()
+    try:
+        if email_uid and conn.execute(
+                "SELECT 1 FROM orders WHERE email_uid = ?", (email_uid,)).fetchone():
+            return True
+        if merchant and order_number and conn.execute(
+                "SELECT 1 FROM orders WHERE merchant = ? AND order_number = ?",
+                (merchant, order_number)).fetchone():
+            return True
+        return False
+    finally:
+        conn.close()
 
 
 def upsert_order_by_uid(data: dict):
@@ -351,33 +1825,197 @@ def upsert_order_by_uid(data: dict):
         "merchant", "order_number", "status", "item_description", "amount", "currency",
         "order_date", "shipped_date", "tracking_number", "tracking_url", "carrier",
         "email_subject", "email_from", "email_received_date", "email_uid", "notes", "quantity",
+        "original_amount", "original_currency", "fx_rate", "fx_mid_rate", "fx_margin_pct",
     ]
     vals = [data.get(col) for col in cols]
     placeholders = ", ".join("?" for _ in cols)
     c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES ({placeholders})", vals)
     if data.get("status") == "delivered":
-        _auto_add_inventory(conn, data)
+        # Pass the new row id so the FIFO lot is traceable back to this order.
+        _auto_add_inventory(conn, {**data, "id": c.lastrowid})
     conn.commit()
     conn.close()
     return True
 
 
+_STATUS_RANK = {"confirmed": 1, "shipped": 2, "delivered": 3, "cancelled": 4, "refunded": 4}
+
+
+def save_order_record(order: dict, items: list):
+    """Persist a parsed retailer email (order + line items) from the parser registry.
+
+    Dedup by email_uid; merge into an existing (merchant, order_number) row with
+    status-rank upgrade + backfill of fields the earlier email lacked; else insert.
+    Line items replace existing ones only when the new email actually carries items
+    (a delivered notice without an item block must not wipe the confirmation's items).
+    Returns the order id, or None when this email was already recorded."""
+    conn = get_conn()
+    c = conn.cursor()
+    if c.execute("SELECT 1 FROM orders WHERE email_uid = ?", (order.get("email_uid"),)).fetchone():
+        conn.close()
+        return None
+
+    existing = None
+    if order.get("order_number") and order.get("merchant"):
+        existing = c.execute(
+            "SELECT * FROM orders WHERE order_number = ? AND merchant = ? ORDER BY created_at DESC LIMIT 1",
+            (order["order_number"], order["merchant"]),
+        ).fetchone()
+
+    if existing:
+        order_id = existing["id"]
+        updates = {"email_uid": order.get("email_uid"), "updated_at": _now()}
+        new_status = order.get("status") or ""
+        if _STATUS_RANK.get(new_status, 0) > _STATUS_RANK.get(existing["status"], 0):
+            updates["status"] = new_status
+            if new_status == "shipped":
+                updates["shipped_date"] = order.get("shipped_date") or _now()
+        # Backfill fields the earlier email lacked — never blank existing data
+        for f in ("item_description", "amount", "order_date", "delivery_method",
+                  "estimated_delivery", "pickup_location", "quantity"):
+            if order.get(f) is not None and existing[f] in (None, ""):
+                updates[f] = order[f]
+        # Fresh tracking / delivery estimate always wins
+        if order.get("tracking_number"):
+            updates["tracking_number"] = order["tracking_number"]
+            updates["tracking_url"] = order.get("tracking_url")
+            updates["carrier"] = order.get("carrier")
+        if order.get("estimated_delivery"):
+            updates["estimated_delivery"] = order["estimated_delivery"]
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        c.execute(f"UPDATE orders SET {set_clause} WHERE id = ?", list(updates.values()) + [order_id])
+        if updates.get("status") == "delivered":
+            merged = dict(existing)
+            merged.update({k: v for k, v in order.items() if v is not None})
+            _auto_add_inventory(conn, merged)
+    else:
+        cols = [
+            "merchant", "order_number", "status", "item_description", "amount", "currency",
+            "order_date", "shipped_date", "tracking_number", "tracking_url", "carrier",
+            "email_subject", "email_from", "email_received_date", "email_uid", "notes", "quantity",
+        "original_amount", "original_currency", "fx_rate", "fx_mid_rate", "fx_margin_pct",
+            "delivery_method", "estimated_delivery", "pickup_location",
+        ]
+        placeholders = ", ".join("?" for _ in cols)
+        c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES ({placeholders})",
+                  [order.get(col) for col in cols])
+        order_id = c.lastrowid
+        if order.get("status") == "delivered":
+            _auto_add_inventory(conn, {**order, "id": order_id})
+
+    images = []
+    if items:
+        c.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
+        for it in items:
+            c.execute(
+                "INSERT INTO order_items (order_id, name, sku, quantity, unit_price) VALUES (?,?,?,?,?)",
+                (order_id, it.get("name"), it.get("sku"), it.get("quantity", 1), it.get("unit_price")),
+            )
+            if it.get("image_url"):
+                images.append((it.get("name"), it["image_url"], it.get("sku")))
+    conn.commit()
+    conn.close()
+
+    # After the commit, and on its own connection: remembering a picture must
+    # never be able to roll back an order that parsed fine. Nothing is
+    # downloaded here — ingestion runs on a schedule and shouldn't need the
+    # network to be up.
+    if images:
+        import product_images
+        merchant = order.get("merchant")
+        for name, url, sku in images:
+            try:
+                product_images.remember(sys.modules[__name__], name, url, merchant, sku)
+            except Exception:               # noqa: BLE001 - a picture is never critical
+                pass
+        # The order's own description is what Inventory and the recap key on,
+        # so point that at the same picture.
+        desc = order.get("item_description")
+        if desc and len(images) == 1 and desc != images[0][0]:
+            try:
+                product_images.remember(sys.modules[__name__], desc, images[0][1],
+                                        merchant, images[0][2])
+            except Exception:               # noqa: BLE001
+                pass
+    return order_id
+
+
+def get_order_items(order_id):
+    conn = get_conn()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order_id,)).fetchall()]
+    conn.close()
+    return rows
+
+
+# ── Parse-failure review queue ────────────────────────────────────────────────
+
+def record_parse_failure(email_uid, merchant_guess, subject, from_hdr, received_date, reasons):
+    """Flag an email the parsers couldn't handle for manual review (idempotent per email)."""
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR IGNORE INTO parse_failures "
+        "(email_uid, merchant_guess, email_subject, email_from, email_received_date, reasons) "
+        "VALUES (?,?,?,?,?,?)",
+        (email_uid, merchant_guess, subject, from_hdr, received_date, "; ".join(reasons or [])),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_parse_failures(status="pending"):
+    conn = get_conn()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM parse_failures WHERE status = ? ORDER BY created_at DESC", (status,)).fetchall()]
+    conn.close()
+    return rows
+
+
+def resolve_parse_failure(failure_id):
+    conn = get_conn()
+    conn.execute("UPDATE parse_failures SET status = 'resolved' WHERE id = ?", (failure_id,))
+    conn.commit()
+    conn.close()
+
+
+# Editing any of these on a delivered order changes the stock it produced.
+_STOCK_FIELDS = ("item_description", "amount", "quantity")
+
+
 def update_order(order_id, data: dict):
     conn = get_conn()
+    existing = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
 
     transitioning_to_delivered = False
-    if data.get("status") == "delivered":
-        existing = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-        if existing and existing["status"] != "delivered":
+    resync = False
+    warning = None
+    merged = None
+    if existing:
+        merged = dict(existing)
+        merged.update(data)
+        was_delivered = (existing["status"] or "") == "delivered"
+        will_be_delivered = (merged.get("status") or "") == "delivered"
+
+        if will_be_delivered and not was_delivered:
             transitioning_to_delivered = True
-            merged = dict(existing)
-            merged.update(data)
+        elif was_delivered and will_be_delivered:
+            # Already delivered: if the details behind its stock changed, the
+            # inventory it created is now wrong and has to be rebuilt.
+            if any(f in data and data[f] != existing[f] for f in _STOCK_FIELDS):
+                reverted, reason = _revert_order_inventory(conn, order_id)
+                if reverted:
+                    resync = True
+                else:
+                    warning = (
+                        "Inventory was not updated — " + (reason or "unknown") + "."
+                        if reason != "no linked stock" else None
+                    )
 
     data["updated_at"] = _now()
     allowed = [
         "status", "order_number", "item_description", "amount", "currency",
         "order_date", "shipped_date", "tracking_number", "tracking_url",
-        "carrier", "notes", "quantity", "updated_at",
+        "carrier", "notes", "quantity", "updated_at", "expected_arrival",
     ]
     fields = {k: v for k, v in data.items() if k in allowed}
     if not fields:
@@ -386,11 +2024,13 @@ def update_order(order_id, data: dict):
     set_clause = ", ".join(f"{k} = ?" for k in fields)
     vals = list(fields.values()) + [order_id]
     conn.execute(f"UPDATE orders SET {set_clause} WHERE id = ?", vals)
-    if transitioning_to_delivered:
+    if transitioning_to_delivered or resync:
         _auto_add_inventory(conn, merged)
     conn.commit()
     conn.close()
-    return True
+    # Truthy dict on success (False on failure), so `if not update_order(...)`
+    # still reads correctly while callers can surface `warning`.
+    return {"updated": True, "warning": warning}
 
 
 def duplicate_order(order_id):
@@ -413,7 +2053,7 @@ def duplicate_order(order_id):
     )
     new_id = c.lastrowid
     if d.get("status") == "delivered":
-        _auto_add_inventory(conn, d)
+        _auto_add_inventory(conn, {**d, "id": new_id})
     conn.commit()
     conn.close()
     return new_id
@@ -421,6 +2061,7 @@ def duplicate_order(order_id):
 
 def delete_order(order_id):
     conn = get_conn()
+    conn.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
     conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
     conn.commit()
     conn.close()
@@ -431,6 +2072,7 @@ def bulk_delete_orders(ids: list):
         return 0
     conn = get_conn()
     placeholders = ",".join("?" for _ in ids)
+    conn.execute(f"DELETE FROM order_items WHERE order_id IN ({placeholders})", ids)
     conn.execute(f"DELETE FROM orders WHERE id IN ({placeholders})", ids)
     count = conn.execute("SELECT changes()").fetchone()[0]
     conn.commit()
@@ -469,6 +2111,138 @@ def get_inventory():
     rows = conn.execute("SELECT * FROM inventory ORDER BY (quantity > 0) DESC, product_name COLLATE NOCASE ASC").fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def upsert_tracking_snapshot(order_id, snap: dict):
+    """Store/refresh the latest courier tracking snapshot for an order (one row
+    per order). `events` is stored as JSON."""
+    import json as _json
+    events = snap.get("events", [])
+    if not isinstance(events, str):
+        events = _json.dumps(events, ensure_ascii=False)
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO tracking_snapshots (order_id, tracking_number, carrier, status, "
+        "last_location, estimated_delivery, events, checked_at) VALUES (?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(order_id) DO UPDATE SET tracking_number=excluded.tracking_number, "
+        "carrier=excluded.carrier, status=excluded.status, last_location=excluded.last_location, "
+        "estimated_delivery=excluded.estimated_delivery, events=excluded.events, "
+        "checked_at=excluded.checked_at",
+        (order_id, snap.get("tracking_number"), snap.get("carrier"), snap.get("status"),
+         snap.get("last_location"), snap.get("estimated_delivery"), events, _now()))
+    conn.commit()
+    conn.close()
+
+
+def _snapshot_row_to_dict(row):
+    import json as _json
+    d = dict(row)
+    try:
+        d["events"] = _json.loads(d.get("events") or "[]")
+    except (TypeError, ValueError):
+        d["events"] = []
+    return d
+
+
+def get_tracking_snapshot(order_id):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM tracking_snapshots WHERE order_id = ?", (order_id,)).fetchone()
+    conn.close()
+    return _snapshot_row_to_dict(row) if row else None
+
+
+def get_cached_product(retailer, sku):
+    """Cached full product name for a retailer SKU, or None (cache miss)."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT product_name FROM product_cache WHERE retailer = ? AND sku = ?",
+        (retailer, str(sku))).fetchone()
+    conn.close()
+    return row["product_name"] if row else None
+
+
+def cache_product(retailer, sku, product_name):
+    """Store/refresh a retailer SKU → product name mapping so future emails with
+    the same SKU never need a live retailer lookup."""
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO product_cache (retailer, sku, product_name, updated_at) VALUES (?,?,?,?) "
+        "ON CONFLICT(retailer, sku) DO UPDATE SET product_name = excluded.product_name, "
+        "updated_at = excluded.updated_at",
+        (retailer, str(sku), product_name, _now()))
+    conn.commit()
+    conn.close()
+
+
+def list_cached_products(retailer=None, search=None, limit=500):
+    """Every cached SKU → name mapping (newest first), for the dev cache manager.
+    Optional retailer filter + free-text search over sku/name."""
+    conn = get_conn()
+    where, params = [], []
+    if retailer:
+        where.append("retailer = ?"); params.append(retailer)
+    if search:
+        where.append("(sku LIKE ? OR product_name LIKE ?)")
+        params += [f"%{search}%", f"%{search}%"]
+    sql = "SELECT retailer, sku, product_name, updated_at FROM product_cache"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY updated_at DESC LIMIT ?"
+    params.append(int(limit))
+    rows = conn.execute(sql, params).fetchall()
+    total = conn.execute("SELECT COUNT(*) FROM product_cache").fetchone()[0]
+    conn.close()
+    return {"items": [dict(r) for r in rows], "total": total}
+
+
+def delete_cached_product(retailer, sku):
+    """Remove a cached mapping. Returns True if a row was deleted."""
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM product_cache WHERE retailer = ? AND sku = ?",
+                       (retailer, str(sku)))
+    conn.commit()
+    deleted = cur.rowcount > 0
+    conn.close()
+    return deleted
+
+
+def get_inventory_item(item_id):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM inventory WHERE id = ?", (item_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def build_listing_from_inventory(inv: dict) -> dict:
+    """Map an inventory item to a listing draft, filling only the fields that
+    carry over verbatim. Category, item specifics, photos, and the description
+    are left empty — those need per-listing personalisation and pricing research."""
+    sku = (inv.get("sku") or "").strip() or f"MM-INV-{inv['id']}"
+    price = inv.get("sale_price")
+    return {
+        "sku":          sku,
+        "inventory_id": inv["id"],
+        "title":        inv.get("product_name") or "",
+        "condition":    "NEW",
+        "price":        float(price) if price else None,
+        "quantity":     max(1, int(inv.get("quantity") or 1)),
+        "currency":     "AUD",
+        "marketplace":  "EBAY_AU",
+        "category_id":  None,
+        "aspects":      {},
+    }
+
+
+def get_listing_for_inventory(inv_id):
+    """Return an existing editable (draft/error) listing linked to this inventory
+    item, so we reuse it instead of creating duplicate drafts. Published/ended
+    listings are ignored — those are done."""
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM ebay_listings WHERE inventory_id = ? AND status IN ('draft', 'error') "
+        "ORDER BY updated_at DESC LIMIT 1", (inv_id,)).fetchone()
+    conn.close()
+    return _listing_row_to_dict(row) if row else None
 
 
 def get_untracked_order_items():
@@ -559,8 +2333,8 @@ def record_sale(data: dict):
 
     c.execute(
         """INSERT INTO sales
-           (inventory_id, product_name, quantity_sold, sale_price, cost_price, sale_date, order_ref, notes, status, platform, preorder_id, shipping_cost)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           (inventory_id, product_name, quantity_sold, sale_price, cost_price, sale_date, order_ref, notes, status, platform, preorder_id, shipping_cost, fees)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             inventory_id,
             product_name,
@@ -574,6 +2348,7 @@ def record_sale(data: dict):
             data.get("platform") or None,
             data.get("preorder_id") or None,
             float(data.get("shipping_cost") or 0),
+            float(data.get("fees") or 0),
         ),
     )
 
@@ -605,12 +2380,17 @@ def fulfill_presale(sale_id, shipping_cost=None):
         preorder = c.execute("SELECT * FROM preorders WHERE id = ?", (sale["preorder_id"],)).fetchone()
         if preorder:
             if preorder["status"] != "arrived":
-                _preorder_arrived_to_inventory(conn, dict(preorder))
                 total_cost = round(int(preorder["quantity"] or 1) * float(preorder["unit_cost"] or 0), 2)
                 now = _now()
+                # Same route as marking it arrived by hand, so fulfilling a
+                # presale doesn't leave a pre-order with no order behind it.
+                arrived = dict(preorder)
+                arrived["arrived_at"] = now
+                order_id = _preorder_to_order(conn, arrived)
                 conn.execute(
-                    "UPDATE preorders SET status = 'arrived', amount_paid = ?, arrived_at = ?, updated_at = ? WHERE id = ?",
-                    (total_cost, now, now, preorder["id"]),
+                    "UPDATE preorders SET status = 'arrived', amount_paid = ?, arrived_at = ?, "
+                    "updated_at = ?, order_id = ? WHERE id = ?",
+                    (total_cost, now, now, order_id, preorder["id"]),
                 )
                 preorder_arrived = True
             # Resolve inventory item by product name
@@ -765,10 +2545,15 @@ def delete_sale(sale_id):
 
 # ── Pre-orders ────────────────────────────────────────────────────────────────
 
-def get_preorders():
+def get_preorders(include_arrived=False):
+    """Open pre-orders. Arrived ones are excluded: they've become orders and
+    live in Orders now, so leaving them here would list the same goods twice.
+    The rows are kept (payment history), just not shown."""
     conn = get_conn()
+    where = "" if include_arrived else " WHERE status != 'arrived' OR order_id IS NULL"
     rows = conn.execute(
-        "SELECT * FROM preorders ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'arrived' THEN 1 ELSE 2 END, expected_date ASC, created_at DESC"
+        f"SELECT * FROM preorders{where} ORDER BY CASE status WHEN 'pending' THEN 0 "
+        "WHEN 'arrived' THEN 1 ELSE 2 END, expected_date ASC, created_at DESC"
     ).fetchall()
     conn.close()
     result = []
@@ -814,6 +2599,48 @@ def duplicate_preorder(item_id):
     conn.commit()
     conn.close()
     return new_id
+
+
+def _preorder_to_order(conn, preorder: dict, add_stock=True):
+    """Turn an arrived pre-order into a real, delivered order.
+
+    A pre-order is a commitment; once it lands it is an order like any other,
+    so it belongs in Orders with everything else rather than lingering in a
+    separate list. The order then owns the stock — `_auto_add_inventory` writes
+    a FIFO batch carrying `order_id`, so the goods are traceable back to it,
+    which is not something the old pre-order path did.
+
+    `add_stock=False` is for reconstructing an order behind a pre-order that
+    already delivered its stock the old way; writing it again would count the
+    same goods twice.
+    """
+    product_name = (preorder.get("product_name") or "").strip()
+    if not product_name:
+        return None
+    qty = int(preorder.get("quantity") or 1)
+    amount = round(qty * float(preorder.get("unit_cost") or 0), 2)
+    when = (preorder.get("arrived_at") or _now())[:10]
+
+    order = {
+        "merchant": preorder.get("supplier") or "Pre-order",
+        "order_number": preorder.get("order_number") or "",
+        "status": "delivered",
+        "item_description": product_name,
+        "amount": amount,
+        "quantity": qty,
+        "order_date": (preorder.get("created_at") or when)[:10],
+        "notes": preorder.get("notes"),
+    }
+    cols = list(order)
+    c = conn.cursor()
+    c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+              [order[k] for k in cols])
+    order_id = c.lastrowid
+
+    if add_stock:
+        order["id"] = order_id
+        _auto_add_inventory(conn, order)
+    return order_id
 
 
 def _preorder_arrived_to_inventory(conn, preorder: dict):
@@ -867,7 +2694,8 @@ def update_preorder(item_id, data: dict):
             data["arrived_at"]  = _now()
 
     data["updated_at"] = _now()
-    allowed = ["product_name", "supplier", "order_number", "quantity", "unit_cost", "amount_paid", "expected_date", "status", "notes", "updated_at", "arrived_at"]
+    allowed = ["product_name", "supplier", "order_number", "quantity", "unit_cost", "amount_paid",
+               "expected_date", "status", "notes", "updated_at", "arrived_at", "order_id"]
     fields = {k: v for k, v in data.items() if k in allowed}
     if not fields:
         conn.close()
@@ -877,7 +2705,13 @@ def update_preorder(item_id, data: dict):
     conn.execute(f"UPDATE preorders SET {set_clause} WHERE id = ?", vals)
 
     if transitioning_to_arrived:
-        _preorder_arrived_to_inventory(conn, merged)
+        # Becomes a delivered order, which brings the stock in with it. The
+        # pre-order row is kept for its payment history but drops out of the
+        # Pre-orders list — the order carries it from here.
+        merged["arrived_at"] = data["arrived_at"]
+        order_id = _preorder_to_order(conn, merged)
+        if order_id:
+            conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?", (order_id, item_id))
 
     conn.commit()
     conn.close()
@@ -922,6 +2756,379 @@ def get_preorder_stats():
     }
 
 
+# ── Preorder payments (incremental pay-off ledger) ───────────────────────────
+
+def get_preorder_payments(preorder_id):
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM preorder_payments WHERE preorder_id = ? ORDER BY paid_date, id",
+        (preorder_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def _sync_preorder_paid_total(conn, preorder_id):
+    """Keep preorders.amount_paid equal to the sum of its logged payments."""
+    total = conn.execute(
+        "SELECT COALESCE(SUM(amount), 0) FROM preorder_payments WHERE preorder_id = ?",
+        (preorder_id,),
+    ).fetchone()[0]
+    conn.execute("UPDATE preorders SET amount_paid = ?, updated_at = ? WHERE id = ?",
+                 (round(total, 2), _now(), preorder_id))
+    return round(total, 2)
+
+
+def add_preorder_payment(preorder_id, amount, paid_date=None, notes=None):
+    """Record a payment against a preorder and refresh its paid total.
+
+    Returns {"id", "amount_paid", "amount_owed"} or None when the preorder does
+    not exist. Once any payment is logged the ledger becomes the source of truth
+    for amount_paid (see _EBGAMES_SYNC_FIELDS handling in sync_ebgames_preorders).
+    """
+    try:
+        amount = round(float(amount), 2)
+    except (TypeError, ValueError):
+        raise ValueError("amount must be a number")
+    if amount <= 0:
+        raise ValueError("amount must be greater than zero")
+
+    conn = get_conn()
+    pre = conn.execute("SELECT * FROM preorders WHERE id = ?", (preorder_id,)).fetchone()
+    if not pre:
+        conn.close()
+        return None
+
+    c = conn.cursor()
+    # First manual payment on a preorder that already shows money paid (an EB
+    # Games deposit, say): open the ledger with that balance so taking over as
+    # source of truth doesn't silently erase what was already paid.
+    existing = conn.execute(
+        "SELECT COUNT(*) FROM preorder_payments WHERE preorder_id = ?", (preorder_id,)
+    ).fetchone()[0]
+    prior = round(float(pre["amount_paid"] or 0), 2)
+    if existing == 0 and prior > 0:
+        c.execute(
+            "INSERT INTO preorder_payments (preorder_id, amount, paid_date, notes) "
+            "VALUES (?, ?, ?, ?)",
+            (preorder_id, prior, pre["created_at"][:10] if pre["created_at"] else _today(),
+             "Opening balance (already paid before the ledger started)"),
+        )
+
+    c.execute(
+        "INSERT INTO preorder_payments (preorder_id, amount, paid_date, notes) VALUES (?, ?, ?, ?)",
+        (preorder_id, amount, paid_date or _today(), notes),
+    )
+    payment_id = c.lastrowid
+    paid = _sync_preorder_paid_total(conn, preorder_id)
+    conn.commit()
+
+    total_cost = (pre["quantity"] or 0) * (pre["unit_cost"] or 0)
+    conn.close()
+    return {"id": payment_id, "amount_paid": paid,
+            "amount_owed": round(max(total_cost - paid, 0), 2)}
+
+
+def delete_preorder_payment(payment_id):
+    """Remove a mistaken payment and refresh the preorder's paid total."""
+    conn = get_conn()
+    row = conn.execute("SELECT preorder_id FROM preorder_payments WHERE id = ?",
+                       (payment_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False
+    conn.execute("DELETE FROM preorder_payments WHERE id = ?", (payment_id,))
+    _sync_preorder_paid_total(conn, row["preorder_id"])
+    conn.commit()
+    conn.close()
+    return True
+
+
+def preorder_has_payments(preorder_id) -> bool:
+    conn = get_conn()
+    n = conn.execute("SELECT COUNT(*) FROM preorder_payments WHERE preorder_id = ?",
+                     (preorder_id,)).fetchone()[0]
+    conn.close()
+    return n > 0
+
+
+# ── Subscriptions (recurring expenses) ───────────────────────────────────────
+
+_SUBSCRIPTION_COLS = ("name", "amount", "category", "cycle", "next_charge_date",
+                      "active", "notes")
+
+
+def get_subscriptions(active_only=False):
+    conn = get_conn()
+    sql = "SELECT * FROM subscriptions"
+    if active_only:
+        sql += " WHERE active = 1"
+    sql += " ORDER BY next_charge_date IS NULL, next_charge_date, name"
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def add_subscription(data: dict):
+    conn = get_conn()
+    c = conn.cursor()
+    vals = [data.get(col) for col in _SUBSCRIPTION_COLS]
+    c.execute(
+        f"INSERT INTO subscriptions ({', '.join(_SUBSCRIPTION_COLS)}) "
+        f"VALUES ({', '.join('?' for _ in _SUBSCRIPTION_COLS)})",
+        vals,
+    )
+    sub_id = c.lastrowid
+    conn.commit()
+    conn.close()
+    return sub_id
+
+
+def update_subscription(sub_id, data: dict):
+    fields = {k: v for k, v in data.items() if k in _SUBSCRIPTION_COLS}
+    if not fields:
+        return False
+    fields["updated_at"] = _now()
+    conn = get_conn()
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    cur = conn.execute(f"UPDATE subscriptions SET {sets} WHERE id = ?",
+                       list(fields.values()) + [sub_id])
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
+def delete_subscription(sub_id):
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
+    conn.execute("DELETE FROM notifications WHERE kind = 'subscription_due' AND ref_id = ?",
+                 (sub_id,))
+    conn.commit()
+    deleted = cur.rowcount > 0
+    conn.close()
+    return deleted
+
+
+def _next_cycle_date(d, cycle):
+    """The date one billing cycle after `d`, clamping for short months."""
+    import calendar
+    import datetime as _dt
+
+    cycle = (cycle or "monthly").lower()
+    if cycle == "weekly":
+        return d + _dt.timedelta(days=7)
+    if cycle == "yearly":
+        try:
+            return d.replace(year=d.year + 1)
+        except ValueError:                       # 29 Feb -> 28 Feb
+            return d.replace(year=d.year + 1, day=28)
+    month = d.month + 1
+    year = d.year + (1 if month > 12 else 0)
+    month = 1 if month > 12 else month
+    return _dt.date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
+
+
+# A subscription that somehow has a date far in the past shouldn't post hundreds
+# of expenses in one run — cap the catch-up and surface the rest as still due.
+_MAX_CATCHUP_CHARGES = 24
+
+
+def post_due_subscription_charges(today=None):
+    """Log expenses for subscriptions whose charge date has arrived, rolling each
+    to its next cycle.
+
+    The expense insert and the date roll happen in ONE transaction per charge:
+    a crash between them would either bill the user twice or lose the charge
+    entirely. Missed cycles are caught up in order (the money did leave the
+    account), capped so a stale date can't flood the ledger.
+
+    Returns a list of {subscription_id, name, amount, expense_date} actually
+    posted, so the caller can report exactly what was booked.
+    """
+    import datetime as _dt
+
+    today = today or _dt.date.today()
+    conn = get_conn()
+    posted = []
+    try:
+        subs = conn.execute(
+            "SELECT * FROM subscriptions WHERE active = 1 AND next_charge_date IS NOT NULL"
+        ).fetchall()
+        for sub in subs:
+            try:
+                due = _dt.date.fromisoformat(sub["next_charge_date"])
+            except (TypeError, ValueError):
+                continue
+            for _ in range(_MAX_CATCHUP_CHARGES):
+                if due > today:
+                    break
+                nxt = _next_cycle_date(due, sub["cycle"])
+                # One transaction: expense + roll, so neither can happen alone.
+                conn.execute(
+                    """INSERT INTO expenses (description, amount, category, expense_date, notes)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (sub["name"], float(sub["amount"] or 0),
+                     sub["category"] or "Subscriptions", due.isoformat(),
+                     "Auto-logged from subscription"),
+                )
+                conn.execute(
+                    "UPDATE subscriptions SET next_charge_date = ?, updated_at = ? WHERE id = ?",
+                    (nxt.isoformat(), _now(), sub["id"]),
+                )
+                conn.commit()
+                posted.append({
+                    "subscription_id": sub["id"], "name": sub["name"],
+                    "amount": round(float(sub["amount"] or 0), 2),
+                    "expense_date": due.isoformat(), "next_charge_date": nxt.isoformat(),
+                })
+                due = nxt
+    finally:
+        conn.close()
+    return posted
+
+
+def advance_subscription(sub_id):
+    """Roll next_charge_date forward one cycle (used once a charge has passed)."""
+    import datetime as _dt
+
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM subscriptions WHERE id = ?", (sub_id,)).fetchone()
+    if not row or not row["next_charge_date"]:
+        conn.close()
+        return None
+    try:
+        d = _dt.date.fromisoformat(row["next_charge_date"])
+    except ValueError:
+        conn.close()
+        return None
+
+    d = _next_cycle_date(d, row["cycle"])
+
+    conn.execute("UPDATE subscriptions SET next_charge_date = ?, updated_at = ? WHERE id = ?",
+                 (d.isoformat(), _now(), sub_id))
+    conn.commit()
+    conn.close()
+    return d.isoformat()
+
+
+# ── Notification dedupe log ──────────────────────────────────────────────────
+
+def notification_sent(kind, ref_id, dedupe_key) -> bool:
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT 1 FROM notifications WHERE kind = ? AND ref_id = ? AND dedupe_key = ?",
+        (kind, ref_id, str(dedupe_key)),
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
+def record_notification(kind, ref_id, dedupe_key) -> bool:
+    """Log a delivered alert. False when it was already logged (the UNIQUE key
+    is what makes the daily job idempotent)."""
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO notifications (kind, ref_id, dedupe_key) VALUES (?, ?, ?)",
+            (kind, ref_id, str(dedupe_key)),
+        )
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        return False
+    finally:
+        conn.close()
+
+
+# Fields the EB Games sync is allowed to refresh on an existing preorder.
+_EBGAMES_SYNC_FIELDS = ("product_name", "quantity", "unit_cost", "amount_paid", "expected_date")
+
+
+def sync_ebgames_preorders(records: list):
+    """Merge EB Games account preorders into the preorders table.
+
+    Add-and-update only, by design (see the spec): this never marks a preorder
+    arrived, never writes inventory or cost basis, and never deletes a local row
+    that has disappeared upstream — a broken parse must not destroy data. Rows
+    seen locally but missing from `records` are returned in `flagged`.
+    """
+    conn = get_conn()
+    existing = [dict(r) for r in conn.execute(
+        "SELECT * FROM preorders WHERE supplier = 'EB Games'"
+    ).fetchall()]
+
+    by_number = {r["order_number"]: r for r in existing if r.get("order_number")}
+    by_name = {(r.get("product_name") or "").strip().lower(): r for r in existing}
+
+    created = updated = unchanged = 0
+    seen_numbers = set()
+
+    for rec in records:
+        number = rec.get("order_number")
+        if number:
+            seen_numbers.add(number)
+        match = by_number.get(number) if number else None
+        if match is None:
+            match = by_name.get((rec.get("product_name") or "").strip().lower())
+
+        if match is None:
+            c = conn.cursor()
+            cols = ["product_name", "supplier", "order_number", "quantity",
+                    "unit_cost", "amount_paid", "expected_date", "status", "notes"]
+            # A caller-supplied note (e.g. "quantity unknown") carries a warning
+            # the user needs; only fall back to the generic one. Notes are never
+            # touched on update, so the user's own edits are never clobbered.
+            vals = [rec.get("product_name"), "EB Games", number,
+                    rec.get("quantity") or 1, rec.get("unit_cost") or 0,
+                    rec.get("amount_paid") or 0, rec.get("expected_date"),
+                    "pending", rec.get("notes") or "Added by EB Games sync"]
+            c.execute(
+                f"INSERT INTO preorders ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                vals,
+            )
+            created += 1
+            continue
+
+        # Once the user has logged payments, that ledger owns amount_paid — the
+        # site's deposit figure must not overwrite their paper trail.
+        has_ledger = conn.execute(
+            "SELECT 1 FROM preorder_payments WHERE preorder_id = ? LIMIT 1",
+            (match["id"],),
+        ).fetchone() is not None
+
+        changes = {}
+        for field in _EBGAMES_SYNC_FIELDS:
+            if field == "amount_paid" and has_ledger:
+                continue
+            new = rec.get(field)
+            if new in (None, ""):
+                continue
+            if match.get(field) != new:
+                changes[field] = new
+        # Backfill the order number if the local row was created without one.
+        if number and not match.get("order_number"):
+            changes["order_number"] = number
+
+        if changes:
+            changes["updated_at"] = _now()
+            sets = ", ".join(f"{k} = ?" for k in changes)
+            conn.execute(
+                f"UPDATE preorders SET {sets} WHERE id = ?",
+                list(changes.values()) + [match["id"]],
+            )
+            updated += 1
+        else:
+            unchanged += 1
+
+    flagged = [n for n in by_number if n not in seen_numbers]
+
+    conn.commit()
+    conn.close()
+    return {"created": created, "updated": updated,
+            "unchanged": unchanged, "flagged": flagged}
+
+
 
 def get_stats():
     conn = get_conn()
@@ -936,8 +3143,23 @@ def get_stats():
     revenue = c.execute("SELECT COALESCE(SUM(sale_price * quantity_sold), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     cost = c.execute("SELECT COALESCE(SUM(cost_price * quantity_sold), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     shipping = c.execute("SELECT COALESCE(SUM(shipping_cost), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
-    profit = revenue - cost - shipping
-    margin = (profit / revenue * 100) if revenue > 0 else 0
+    fees = c.execute("SELECT COALESCE(SUM(fees), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
+    product_profit = revenue - cost - shipping - fees
+    # Bot/cook service fees are a separate income stream, reported alongside
+    # product margin rather than blended into it.
+    bot_paid = c.execute(
+        "SELECT COALESCE(SUM(fee), 0) FROM bot_income WHERE status = 'paid'").fetchone()[0]
+    bot_unpaid = c.execute(
+        "SELECT COALESCE(SUM(fee), 0) FROM bot_income WHERE status = 'unpaid'").fetchone()[0]
+    # Business expenses too, or "net profit" isn't net: this used to report
+    # product margin plus service fees and silently ignore every expense, so
+    # the dashboard disagreed with Reports by the whole expense total.
+    expenses_total = c.execute("SELECT COALESCE(SUM(amount), 0) FROM expenses").fetchone()[0]
+    trading_profit = product_profit + bot_paid
+    profit = trading_profit - expenses_total
+    # Margin stays a PRODUCT metric — a service fee has no cost of goods, so
+    # folding it in would flatter the resale margin.
+    margin = (product_profit / revenue * 100) if revenue > 0 else 0
 
     inv_value = c.execute(
         "SELECT COALESCE(SUM(cost_price * quantity), 0) FROM inventory"
@@ -953,7 +3175,12 @@ def get_stats():
         "orders_cancelled": orders_cancelled,
         "revenue": round(revenue, 2),
         "cost": round(cost, 2),
-        "profit": round(profit, 2),
+        "profit": round(profit, 2),                    # net: both streams, less expenses
+        "trading_profit": round(trading_profit, 2),    # before expenses
+        "product_profit": round(product_profit, 2),    # TCG/resale margin
+        "bot_income": round(bot_paid, 2),              # service fees received
+        "bot_income_unpaid": round(bot_unpaid, 2),     # invoiced, not yet paid
+        "expenses_total": round(expenses_total, 2),
         "margin_pct": round(margin, 2),
         "inventory_value": round(inv_value, 2),
         "inventory_items": inv_items,
@@ -985,18 +3212,66 @@ def get_expense_stats():
     }
 
 
+EXPENSE_CATEGORIES = ("Shipping", "Packaging", "Platform Fees", "Subscriptions",
+                      "Equipment", "Other")
+
+
+def validate_expense(data: dict, partial=False) -> dict:
+    """Normalise and validate an expense payload, shared by add and update so
+    the two can't drift apart. Raises ValueError with a displayable message.
+
+    `partial=True` (edit) only checks the fields actually supplied.
+    """
+    out = {}
+    if not partial or "description" in data:
+        desc = str(data.get("description") or "").strip()
+        if not desc:
+            raise ValueError("Description is required")
+        out["description"] = desc[:200]
+
+    if not partial or "amount" in data:
+        raw = data.get("amount")
+        try:
+            amount = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError("Amount must be a number")
+        if amount < 0:
+            raise ValueError("Amount cannot be negative")
+        out["amount"] = round(amount, 2)
+
+    if not partial or "category" in data:
+        cat = (data.get("category") or "Other").strip()
+        out["category"] = cat if cat in EXPENSE_CATEGORIES else "Other"
+
+    if not partial or "expense_date" in data:
+        d = (data.get("expense_date") or "").strip()
+        if d:
+            try:
+                datetime.strptime(d[:10], "%Y-%m-%d")
+            except ValueError:
+                raise ValueError("Date must be YYYY-MM-DD")
+            out["expense_date"] = d[:10]
+        elif not partial:
+            out["expense_date"] = datetime.now(timezone.utc).date().isoformat()
+
+    if "notes" in data:
+        out["notes"] = data.get("notes")
+    return out
+
+
 def add_expense(data: dict):
+    fields = validate_expense(data)
     conn = get_conn()
     c = conn.cursor()
     c.execute(
         """INSERT INTO expenses (description, amount, category, expense_date, notes)
            VALUES (?, ?, ?, ?, ?)""",
         (
-            data.get("description", ""),
-            float(data.get("amount") or 0),
-            data.get("category") or "Other",
-            data.get("expense_date") or datetime.now(timezone.utc).date().isoformat(),
-            data.get("notes"),
+            fields["description"],
+            fields["amount"],
+            fields["category"],
+            fields["expense_date"],
+            fields.get("notes"),
         ),
     )
     new_id = c.lastrowid
@@ -1006,15 +3281,20 @@ def add_expense(data: dict):
 
 
 def update_expense(expense_id: int, data: dict):
-    conn = get_conn()
-    allowed = ["description", "amount", "category", "expense_date", "notes"]
-    fields = {k: v for k, v in data.items() if k in allowed}
+    """Update an expense. Validates exactly like add (created_at is never
+    touched; updated_at always is). False when the id doesn't exist."""
+    fields = validate_expense(data, partial=True)
+    if not fields:
+        return False
     fields["updated_at"] = _now()
+    conn = get_conn()
     set_clause = ", ".join(f"{k} = ?" for k in fields)
-    conn.execute(f"UPDATE expenses SET {set_clause} WHERE id = ?", list(fields.values()) + [expense_id])
+    cur = conn.execute(f"UPDATE expenses SET {set_clause} WHERE id = ?",
+                       list(fields.values()) + [expense_id])
     conn.commit()
+    changed = cur.rowcount > 0
     conn.close()
-    return True
+    return changed
 
 
 def delete_expense(expense_id: int):
@@ -1039,11 +3319,14 @@ def get_summary(year: int, month: int):
     inv_in       = inv_in_row[0]
     inv_in_units = inv_in_row[1]
 
-    # Also include pre-orders that arrived this month
+    # Pre-orders that arrived this month, EXCEPT those that became an order —
+    # those are already in the delivered-orders figure above, and counting both
+    # would report the same goods coming in twice.
     preorder_in_row = c.execute("""
         SELECT COALESCE(SUM(unit_cost * quantity), 0), COALESCE(SUM(quantity), 0)
         FROM preorders
-        WHERE status = 'arrived' AND strftime('%Y-%m', arrived_at) = ?
+        WHERE status = 'arrived' AND order_id IS NULL
+          AND strftime('%Y-%m', arrived_at) = ?
     """, (ym,)).fetchone()
     inv_in       += preorder_in_row[0]
     inv_in_units += preorder_in_row[1]
@@ -1061,6 +3344,11 @@ def get_summary(year: int, month: int):
 
     shipping_out = c.execute("""
         SELECT COALESCE(SUM(shipping_cost), 0) FROM sales
+        WHERE status = 'completed' AND strftime('%Y-%m', sale_date) = ?
+    """, (ym,)).fetchone()[0]
+
+    fees_total = c.execute("""
+        SELECT COALESCE(SUM(fees), 0) FROM sales
         WHERE status = 'completed' AND strftime('%Y-%m', sale_date) = ?
     """, (ym,)).fetchone()[0]
 
@@ -1098,8 +3386,15 @@ def get_summary(year: int, month: int):
     pending_count = pending_orders[0]
     pending_value = pending_orders[1]
 
-    gross_profit = revenue - cogs - shipping_out
-    net_profit = gross_profit - expenses_total
+    # Bot/cook service fees are income too. Only what's actually been paid
+    # counts — unpaid is a receivable, and that's how the dashboard treats it.
+    bot_income = c.execute("""
+        SELECT COALESCE(SUM(fee), 0) FROM bot_income
+        WHERE status = 'paid' AND strftime('%Y-%m', income_date) = ?
+    """, (ym,)).fetchone()[0]
+
+    gross_profit = revenue - cogs - shipping_out - fees_total
+    net_profit = gross_profit + bot_income - expenses_total
 
     conn.close()
     return {
@@ -1110,8 +3405,10 @@ def get_summary(year: int, month: int):
         "revenue":        round(revenue, 2),
         "cogs":           round(cogs, 2),
         "shipping_out":   round(shipping_out, 2),
+        "fees_total":     round(fees_total, 2),
         "sales_count":    sales_count,
         "gross_profit":   round(gross_profit, 2),
+        "bot_income":     round(bot_income, 2),
         "expenses_total": round(expenses_total, 2),
         "expenses_by_cat": [{"category": r["category"], "total": round(r["total"], 2)} for r in expenses_by_cat],
         "net_profit":     round(net_profit, 2),
@@ -1146,25 +3443,261 @@ def get_fy_summary(year: int, month: int):
         WHERE status = 'completed' AND sale_date BETWEEN ? AND ?
     """, (fy_start, fy_end)).fetchone()[0]
 
+    fees_total = c.execute("""
+        SELECT COALESCE(SUM(fees), 0) FROM sales
+        WHERE status = 'completed' AND sale_date BETWEEN ? AND ?
+    """, (fy_start, fy_end)).fetchone()[0]
+
     expenses_total = c.execute("""
         SELECT COALESCE(SUM(amount), 0) FROM expenses
         WHERE expense_date BETWEEN ? AND ?
     """, (fy_start, fy_end)).fetchone()[0]
 
-    gross_profit = revenue - cogs - shipping_out
-    net_profit   = gross_profit - expenses_total
+    bot_income = c.execute("""
+        SELECT COALESCE(SUM(fee), 0) FROM bot_income
+        WHERE status = 'paid' AND income_date BETWEEN ? AND ?
+    """, (fy_start, fy_end)).fetchone()[0]
+
+    gross_profit = revenue - cogs - shipping_out - fees_total
+    net_profit   = gross_profit + bot_income - expenses_total
 
     conn.close()
     return {
         "fy_label":       f"FY{fy_start_year}/{str(fy_end_year)[-2:]}",
         "revenue":        round(revenue, 2),
         "gross_profit":   round(gross_profit, 2),
+        "bot_income":     round(bot_income, 2),
         "expenses_total": round(expenses_total, 2),
         "net_profit":     round(net_profit, 2),
     }
 
 
-# ── Dashboard ───────────────────────────────────────────────────────────────
+# ── Drop recap ────────────────────────────────────────────────────────────────
+
+# What a cancelled order means for the numbers: you were charged nothing, so it
+# counts towards the odds (stick rate) but never towards spend.
+_DEAD_STATUSES = ("cancelled", "refunded")
+
+
+def get_drop_recap(since, before=None, merchant=None, top_n=6):
+    """Totals for one drop — the shape a cook-group recap card shows.
+
+    `since`/`before` are inclusive YYYY-MM-DD bounds on the order date; a drop
+    is usually a single day, so `before` defaults to `since`.
+
+    Spend counts only orders that survived. A cancelled order took your stock
+    slot but not your money, and adding it in would report a spend you were
+    never charged.
+    """
+    before = before or since
+    conn = get_conn()
+    try:
+        where = "WHERE date(order_date) BETWEEN date(?) AND date(?)"
+        params = [since, before]
+        if merchant:
+            where += " AND merchant = ?"
+            params.append(merchant)
+
+        dead = ", ".join("?" for _ in _DEAD_STATUSES)
+        row = conn.execute(f"""
+            SELECT COUNT(*) AS orders,
+                   SUM(CASE WHEN status IN ({dead}) THEN 1 ELSE 0 END) AS cancels,
+                   COALESCE(SUM(CASE WHEN status IN ({dead}) THEN 0
+                                     ELSE IFNULL(amount, 0) END), 0) AS spend,
+                   COALESCE(SUM(CASE WHEN status IN ({dead}) THEN 0
+                                     ELSE IFNULL(quantity, 1) END), 0) AS units
+            FROM orders {where}
+        """, list(_DEAD_STATUSES) * 3 + params).fetchone()   # cancels, spend, units
+
+        total = int(row["orders"] or 0)
+        cancels = int(row["cancels"] or 0)
+        alive = total - cancels
+
+        products = [dict(r) for r in conn.execute(f"""
+            SELECT item_description AS name, merchant,
+                   COUNT(*) AS orders,
+                   SUM(IFNULL(quantity, 1)) AS units,
+                   COALESCE(SUM(IFNULL(amount, 0)), 0) AS spend
+            FROM orders {where} AND status NOT IN ({dead})
+            GROUP BY item_description, merchant
+            ORDER BY units DESC, orders DESC
+            LIMIT ?
+        """, params + list(_DEAD_STATUSES) + [top_n]).fetchall()]
+    finally:
+        conn.close()
+
+    for p in products:
+        p["spend"] = round(p["spend"] or 0, 2)
+
+    return {
+        "since": since, "before": before, "merchant": merchant,
+        "orders": total, "cancels": cancels, "alive": alive,
+        "stick_rate": round(alive / total * 100, 1) if total else 0.0,
+        "spend": round(row["spend"] or 0, 2),
+        "units": int(row["units"] or 0),
+        "avg_unit": round((row["spend"] or 0) / row["units"], 2) if row["units"] else 0.0,
+        "products": products,
+    }
+
+
+# ── Profit analytics ──────────────────────────────────────────────────────────
+
+def get_profit_analytics(top_n=5, trend_months=6, today=None):
+    """Which SKUs make (or lose) money, plus efficiency metrics and a monthly
+    profit trend. All-time, based on completed sales; profit is net of the item's
+    cost and the postage recorded on the sale."""
+    if today is None:
+        today = datetime.now(timezone.utc).date().isoformat()
+    today_d = date.fromisoformat(today)
+    conn = get_conn()
+    c = conn.cursor()
+
+    rows = c.execute("""
+        SELECT COALESCE(NULLIF(product_name, ''), '(unnamed)') name,
+               SUM(quantity_sold) units,
+               SUM(sale_price  * quantity_sold) revenue,
+               SUM(cost_price  * quantity_sold) cogs,
+               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit
+        FROM sales WHERE status = 'completed'
+        GROUP BY name
+    """).fetchall()
+
+    def _prod(r):
+        rev, cogs, profit = r["revenue"] or 0, r["cogs"] or 0, r["profit"] or 0
+        return {
+            "name": r["name"], "units": r["units"] or 0,
+            "revenue": round(rev, 2), "profit": round(profit, 2),
+            "roi_pct": round(profit / cogs * 100, 1) if cogs else None,
+            "margin_pct": round(profit / rev * 100, 1) if rev else None,
+        }
+    products = [_prod(r) for r in rows]
+    products.sort(key=lambda p: p["profit"], reverse=True)
+    best = products[:top_n]
+    worst = [p for p in reversed(products) if p["profit"] < 0][:top_n]
+
+    # overall efficiency
+    tot_rev = sum(p["revenue"] for p in products)
+    tot_profit = sum(p["profit"] for p in products)
+    tot_units = sum(p["units"] for p in products)
+    tot_cogs = sum((r["cogs"] or 0) for r in rows)
+    on_hand = c.execute("SELECT COALESCE(SUM(quantity), 0) FROM inventory WHERE quantity > 0").fetchone()[0]
+    sell_through = (tot_units / (tot_units + on_hand) * 100) if (tot_units + on_hand) else 0
+
+    dts = c.execute("""
+        SELECT AVG(julianday(s.sale_date) - julianday(i.created_at))
+        FROM sales s JOIN inventory i ON s.inventory_id = i.id
+        WHERE s.status = 'completed' AND s.sale_date IS NOT NULL AND i.created_at IS NOT NULL
+          AND julianday(s.sale_date) >= julianday(i.created_at)
+    """).fetchone()[0]
+
+    # continuous monthly trend (fill gaps with 0 for a clean chart)
+    raw = {r["m"]: r for r in c.execute("""
+        SELECT strftime('%Y-%m', sale_date) m,
+               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit,
+               SUM(sale_price * quantity_sold) revenue
+        FROM sales WHERE status = 'completed' AND sale_date IS NOT NULL
+        GROUP BY m
+    """).fetchall()}
+    trend = []
+    y, m = today_d.year, today_d.month
+    months = []
+    for _ in range(trend_months):
+        months.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            m = 12; y -= 1
+    for key in reversed(months):
+        r = raw.get(key)
+        trend.append({"month": key,
+                      "profit": round(r["profit"], 2) if r else 0.0,
+                      "revenue": round(r["revenue"], 2) if r else 0.0})
+    conn.close()
+
+    return {
+        "totals": {
+            "revenue": round(tot_rev, 2), "profit": round(tot_profit, 2),
+            "units_sold": tot_units,
+            "roi_pct": round(tot_profit / tot_cogs * 100, 1) if tot_cogs else None,
+            "margin_pct": round(tot_profit / tot_rev * 100, 1) if tot_rev else None,
+            "sell_through_pct": round(sell_through, 1),
+            "avg_days_to_sell": round(dts, 1) if dts is not None else None,
+        },
+        "best": best,
+        "worst": worst,
+        "trend": trend,
+    }
+
+
+# ── Inventory intelligence ────────────────────────────────────────────────────
+
+def get_inventory_intelligence(aging_days=60, low_stock_threshold=3, today=None):
+    """Capital tied up in stock, what's running low, and what's gone stale —
+    valuation at cost, low-stock alerts, and an aging / dead-stock report."""
+    if today is None:
+        today = datetime.now(timezone.utc).date().isoformat()
+    today_d = date.fromisoformat(today)
+    conn = get_conn()
+    c = conn.cursor()
+
+    units, cost_value, retail_value = c.execute("""
+        SELECT COALESCE(SUM(quantity), 0),
+               COALESCE(SUM(quantity * cost_price), 0),
+               COALESCE(SUM(quantity * COALESCE(sale_price, 0)), 0)
+        FROM inventory WHERE quantity > 0
+    """).fetchone()
+
+    low_stock = [
+        {"id": r["id"], "name": r["product_name"], "sku": r["sku"], "quantity": r["quantity"]}
+        for r in c.execute("""
+            SELECT id, product_name, sku, quantity FROM inventory
+            WHERE quantity > 0 AND quantity <= ? ORDER BY quantity, product_name
+        """, (low_stock_threshold,)).fetchall()
+    ]
+
+    items = c.execute("""
+        SELECT id, product_name, sku, quantity, cost_price, created_at, category, retailer
+        FROM inventory WHERE quantity > 0
+    """).fetchall()
+
+    buckets = {"0-30": 0.0, "31-60": 0.0, "61-90": 0.0, "90+": 0.0}
+    aging = []
+    for r in items:
+        val = (r["quantity"] or 0) * (r["cost_price"] or 0)
+        days = None
+        if r["created_at"]:
+            try:
+                days = (today_d - date.fromisoformat(r["created_at"][:10])).days
+            except ValueError:
+                days = None
+        d = days if days is not None else 0
+        b = "0-30" if d <= 30 else "31-60" if d <= 60 else "61-90" if d <= 90 else "90+"
+        buckets[b] += val
+        if days is not None and days >= aging_days:
+            aging.append({
+                "id": r["id"], "name": r["product_name"], "sku": r["sku"],
+                "quantity": r["quantity"], "days_in_stock": days,
+                "cost_value": round(val, 2),
+            })
+    aging.sort(key=lambda x: x["days_in_stock"], reverse=True)
+    conn.close()
+
+    return {
+        "valuation": {
+            "units": units,
+            "cost_value": round(cost_value, 2),
+            "retail_value": round(retail_value, 2),
+            "potential_profit": round(retail_value - cost_value, 2),
+        },
+        "low_stock": low_stock,
+        "low_stock_threshold": low_stock_threshold,
+        "aging_days": aging_days,
+        "dead_stock": aging,
+        "dead_stock_value": round(sum(x["cost_value"] for x in aging), 2),
+        "age_buckets": [{"bucket": k, "value": round(v, 2)} for k, v in buckets.items()],
+    }
+
+
+# ── Dashboard ─────────────────────────────────────────────────────────────────
 
 def get_dashboard(today=None, low_stock_threshold=3):
     """Aggregates for the hero Dashboard. `today` is an ISO date string (injectable for tests)."""
@@ -1239,7 +3772,7 @@ def get_dashboard(today=None, low_stock_threshold=3):
                    COALESCE(SUM(sale_price * quantity_sold), 0) AS revenue,
                    COALESCE(SUM(sale_price * quantity_sold
                                 - cost_price * quantity_sold
-                                - COALESCE(shipping_cost, 0)), 0) AS profit
+                                - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)), 0) AS profit
             FROM sales
             WHERE status = 'completed'
             GROUP BY product_name
@@ -1255,7 +3788,7 @@ def get_dashboard(today=None, low_stock_threshold=3):
                    COALESCE(SUM(sale_price * quantity_sold), 0) AS revenue,
                    COALESCE(SUM(sale_price * quantity_sold
                                 - cost_price * quantity_sold
-                                - COALESCE(shipping_cost, 0)), 0) AS profit
+                                - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)), 0) AS profit
             FROM sales
             WHERE status = 'completed' AND date(sale_date) BETWEEN ? AND ?
             GROUP BY date(sale_date)
@@ -1283,3 +3816,332 @@ def get_dashboard(today=None, low_stock_threshold=3):
         "top_sellers":      top_sellers,
         "trend":            trend,
     }
+
+
+# ── eBay listings ─────────────────────────────────────────────────────────────
+
+_LISTING_FIELDS = (
+    "sku", "inventory_id", "title", "description", "condition", "category_id",
+    "price", "quantity", "currency", "marketplace", "image_urls", "aspects",
+    "template_id", "fulfillment_policy_id", "payment_policy_id", "return_policy_id",
+)
+_LISTING_JSON_FIELDS = ("image_urls", "aspects")
+
+
+def _listing_row_to_dict(row):
+    import json as _json
+    d = dict(row)
+    for f in _LISTING_JSON_FIELDS:
+        try:
+            d[f] = _json.loads(d.get(f) or ("[]" if f == "image_urls" else "{}"))
+        except (TypeError, ValueError):
+            d[f] = [] if f == "image_urls" else {}
+    return d
+
+
+def save_listing(data: dict):
+    """Insert a new listing draft, or update an existing one when data['id'] is set.
+    Only supplied fields are written on update. Returns the listing id."""
+    import json as _json
+    conn = get_conn()
+    c = conn.cursor()
+    payload = dict(data)
+    for f in _LISTING_JSON_FIELDS:
+        if f in payload and not isinstance(payload[f], str):
+            payload[f] = _json.dumps(payload[f], ensure_ascii=False)
+
+    listing_id = payload.pop("id", None)
+    if listing_id:
+        fields = {k: v for k, v in payload.items() if k in _LISTING_FIELDS}
+        if fields:
+            fields["updated_at"] = _now()
+            set_clause = ", ".join(f"{k} = ?" for k in fields)
+            c.execute(f"UPDATE ebay_listings SET {set_clause} WHERE id = ?",
+                      list(fields.values()) + [listing_id])
+        conn.commit()
+        conn.close()
+        return listing_id
+
+    if payload.get("sku") and c.execute(
+            "SELECT 1 FROM ebay_listings WHERE sku = ?", (payload["sku"],)).fetchone():
+        conn.close()
+        raise ValueError(f"SKU already has a listing: {payload['sku']}")
+    cols = [f for f in _LISTING_FIELDS if f in payload]
+    placeholders = ", ".join("?" for _ in cols)
+    c.execute(f"INSERT INTO ebay_listings ({', '.join(cols)}) VALUES ({placeholders})",
+              [payload[c_] for c_ in cols])
+    new_id = c.lastrowid
+    conn.commit()
+    conn.close()
+    return new_id
+
+
+def get_listing(listing_id):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM ebay_listings WHERE id = ?", (listing_id,)).fetchone()
+    conn.close()
+    return _listing_row_to_dict(row) if row else None
+
+
+def get_listings(status=None):
+    conn = get_conn()
+    if status:
+        rows = conn.execute("SELECT * FROM ebay_listings WHERE status = ? ORDER BY updated_at DESC",
+                            (status,)).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM ebay_listings ORDER BY updated_at DESC").fetchall()
+    conn.close()
+    return [_listing_row_to_dict(r) for r in rows]
+
+
+def delete_listing(listing_id):
+    conn = get_conn()
+    conn.execute("DELETE FROM ebay_listings WHERE id = ?", (listing_id,))
+    conn.commit()
+    conn.close()
+
+
+def mark_listing_published(listing_id, offer_id, listing_id_ebay):
+    conn = get_conn()
+    conn.execute(
+        "UPDATE ebay_listings SET status = 'published', offer_id = ?, ebay_listing_id = ?, "
+        "error = NULL, updated_at = ? WHERE id = ?",
+        (offer_id, listing_id_ebay, _now(), listing_id))
+    conn.commit()
+    conn.close()
+
+
+def mark_listing_error(listing_id, error: str):
+    conn = get_conn()
+    conn.execute("UPDATE ebay_listings SET status = 'error', error = ?, updated_at = ? WHERE id = ?",
+                 (str(error)[:1000], _now(), listing_id))
+    conn.commit()
+    conn.close()
+
+
+def mark_listing_ended(listing_id):
+    conn = get_conn()
+    conn.execute("UPDATE ebay_listings SET status = 'ended', updated_at = ? WHERE id = ?",
+                 (_now(), listing_id))
+    conn.commit()
+    conn.close()
+
+
+def get_listing_templates():
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM listing_templates ORDER BY id").fetchall()
+    conn.close()
+    import json as _json
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["aspects"] = _json.loads(d.get("aspects") or "{}")
+        except (TypeError, ValueError):
+            d["aspects"] = {}
+        out.append(d)
+    return out
+
+
+def save_listing_template(data: dict):
+    import json as _json
+    conn = get_conn()
+    aspects = data.get("aspects", {})
+    if not isinstance(aspects, str):
+        aspects = _json.dumps(aspects, ensure_ascii=False)
+    if data.get("id"):
+        conn.execute(
+            "UPDATE listing_templates SET name = ?, category_id = ?, condition = ?, aspects = ?, "
+            "description_template = ? WHERE id = ?",
+            (data.get("name"), data.get("category_id"), data.get("condition", "NEW"),
+             aspects, data.get("description_template"), data["id"]))
+        tpl_id = data["id"]
+    else:
+        cur = conn.execute(
+            "INSERT INTO listing_templates (name, category_id, condition, aspects, description_template) "
+            "VALUES (?,?,?,?,?)",
+            (data.get("name"), data.get("category_id"), data.get("condition", "NEW"),
+             aspects, data.get("description_template")))
+        tpl_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return tpl_id
+
+
+# ── Demo data ───────────────────────────────────────────────────────────────
+
+_DEMO_TABLES = ("orders", "inventory", "sales", "preorders", "expenses", "inventory_batches")
+
+
+def demo_status():
+    """Whether any demo rows exist, with per-table counts."""
+    conn = get_conn()
+    c = conn.cursor()
+    counts = {t: c.execute(f"SELECT COUNT(*) FROM {t} WHERE is_demo = 1").fetchone()[0] for t in _DEMO_TABLES}
+    conn.close()
+    return {"present": any(counts.values()), "counts": counts}
+
+
+def clear_demo_data():
+    """Delete ONLY is_demo=1 rows; real data (is_demo=0) is never touched. Returns delete counts."""
+    conn = get_conn()
+    c = conn.cursor()
+    # FK-safe delete order (child rows first; superset of _DEMO_TABLES)
+    order = ("inventory_batches", "sales", "orders", "preorders", "expenses", "inventory")
+    counts = {}
+    for t in order:
+        counts[t] = c.execute(f"DELETE FROM {t} WHERE is_demo = 1").rowcount
+    conn.commit()
+    conn.close()
+    return counts
+
+
+def load_demo_data():
+    """Insert the sample dataset with every row tagged is_demo=1. Idempotent: a no-op if demo data is already present. Returns per-table insert counts."""
+    counts = {"orders": 0, "inventory": 0, "sales": 0, "expenses": 0, "preorders": 0}
+    if demo_status()["present"]:
+        return counts
+
+    conn = get_conn()
+    c = conn.cursor()
+
+    def days_ago(n):
+        return (datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%d")
+
+    orders = [
+        # (merchant, item, amount, status, days_ago, order_number, qty)
+        ("Amazon",   "PlayStation 5 Disc Console",         699.00, "delivered",  85, "113-4821093-5567812", 1),
+        ("Amazon",   "Samsung Galaxy S24 Ultra 256GB",      1599.00, "delivered", 78, "113-9823471-2234561", 1),
+        ("eBay",     "Air Jordan 1 Retro High OG Chicago",  430.00, "delivered",  70, "EBY-03821934",        1),
+        ("Amazon",   "DJI Mini 4 Pro Drone",                899.00, "delivered",  65, "113-5567123-9901234", 1),
+        ("Kmart",    "LEGO Technic McLaren Formula 1",      289.00, "delivered",  60, "KMT-887234",          1),
+        ("Target",   "Dyson V15 Detect Vacuum",             999.00, "delivered",  55, "TGT-229834",          1),
+        ("Amazon",   "Nintendo Switch OLED White",          449.00, "delivered",  50, "113-1122334-5566778", 1),
+        ("eBay",     "Yeezy Boost 350 V2 Zebra",            380.00, "delivered",  45, "EBY-04912837",        1),
+        ("Amazon",   "iPad Pro 11-inch M4 256GB",           1499.00,"delivered",  40, "113-2233445-6677889", 1),
+        ("Kmart",    "LEGO Star Wars Millennium Falcon",    999.00, "delivered",  35, "KMT-992344",          2),
+        ("Amazon",   "Sony WH-1000XM5 Headphones",         349.00, "delivered",  30, "113-3344556-7788990", 1),
+        ("eBay",     "New Balance 990v6 Made in USA",       349.00, "delivered",  28, "EBY-05102938",        1),
+        ("Target",   "Barbie Dreamhouse 2024",              249.00, "delivered",  25, "TGT-334521",          3),
+        ("Amazon",   "Instant Pot Duo 7-in-1 6Qt",         189.00, "delivered",  22, "113-4455667-8899001", 1),
+        ("Amazon",   "Apple AirPods Pro 2nd Gen USB-C",     329.00, "delivered",  18, "113-5566778-9900112", 1),
+        ("eBay",     "Jordan 4 Retro Military Black",       550.00, "delivered",  15, "EBY-06234019",        1),
+        ("Amazon",   "Funko Pop! One Piece Luffy Gear 5",   29.99, "delivered",   12, "113-6677889-0011223", 4),
+        ("Amazon",   "Samsung 65\" QLED 4K TV",             1299.00,"shipped",    10, "113-7788990-1122334", 1),
+        ("Kmart",    "Hot Wheels Collector Set 2024",        79.00, "confirmed",   8, "KMT-112938",          2),
+        ("Amazon",   "MacBook Air 13-inch M3",              1899.00,"confirmed",   6, "113-8899001-2233445", 1),
+        ("eBay",     "Travis Scott x Nike Air Max 1",       680.00, "confirmed",   5, "EBY-07384920",        1),
+        ("Target",   "LEGO Icons Botanical Collection",    159.00, "confirmed",   4, "TGT-445612",          2),
+        ("Amazon",   "Garmin Forerunner 965",               699.00, "confirmed",   3, "113-9900112-3344556", 1),
+        ("Amazon",   "GoPro HERO12 Black",                  499.00, "confirmed",   2, "113-0011223-4455667", 1),
+    ]
+    inventory_items = [
+        # (name, cost, sale, qty, retailer)
+        ("PlayStation 5 Disc Console",      699,  890,  1, "Amazon"),
+        ("Samsung Galaxy S24 Ultra 256GB",  1599, 1950, 1, "Amazon"),
+        ("Air Jordan 1 Retro High OG",      430,  680,  1, "eBay"),
+        ("DJI Mini 4 Pro Drone",            899,  1150, 1, "Amazon"),
+        ("LEGO Technic McLaren F1 42141",   289,  420,  1, "Kmart"),
+        ("Nintendo Switch OLED White",      449,  580,  1, "Amazon"),
+        ("Yeezy Boost 350 V2 Zebra",        380,  620,  1, "eBay"),
+        ("iPad Pro 11-inch M4 256GB",       1499, 1850, 0, "Amazon"),
+        ("LEGO Star Wars Millennium Falcon",999,  1380, 2, "Kmart"),
+        ("Sony WH-1000XM5 Headphones",      349,  489,  0, "Amazon"),
+        ("New Balance 990v6",               349,  520,  1, "eBay"),
+        ("Barbie Dreamhouse 2024",          249,  380,  2, "Target"),
+        ("Apple AirPods Pro 2nd Gen",       329,  459,  0, "Amazon"),
+        ("Jordan 4 Retro Military Black",   550,  820,  1, "eBay"),
+        ("Funko Pop! Luffy Gear 5",         29.99, 59.99, 3, "Amazon"),
+    ]
+    sales = [
+        # (product_name, qty, sale_price_total, cost_per_unit, platform, days_ago, shipping)
+        ("PlayStation 5",       1, 890,   699,  "eBay",                55, 15),
+        ("Samsung Galaxy S24",  1, 1950,  1599, "Facebook Marketplace", 50, 0),
+        ("Air Jordan 1",        1, 680,   430,  "eBay",                45, 12),
+        ("DJI Mini 4 Pro",      1, 1150,  899,  "eBay",                38, 18),
+        ("Nintendo Switch",     1, 580,   449,  "Facebook Marketplace", 33, 0),
+        ("Yeezy Boost",         1, 620,   380,  "eBay",                28, 10),
+        ("Sony WH-1000XM5",     1, 489,   349,  "eBay",                24, 9),
+        ("New Balance 990",     1, 520,   349,  "eBay",                20, 11),
+        ("Barbie Dreamhouse",   1, 385,   249,  "Facebook Marketplace", 16, 0),
+        ("Apple AirPods Pro",   1, 459,   329,  "eBay",                13, 8),
+        ("LEGO Star Wars",      1, 1380,  999,  "eBay",                10, 22),
+        ("Funko Pop",           2, 119.98, 29.99,"eBay",               8,  5),
+        ("LEGO Technic McLaren",1, 420,   289,  "Facebook Marketplace", 6,  0),
+        ("Jordan 4 Retro",      1, 820,   550,  "eBay",                3,  14),
+    ]
+    expenses = [
+        ("eBay Seller Fees — June",    87.40,  "Platform Fees",  days_ago(5)),
+        ("Australia Post satchels ×50", 45.00, "Packaging",      days_ago(12)),
+        ("Bubble wrap roll (50m)",      22.00, "Packaging",      days_ago(20)),
+        ("eBay Seller Fees — May",     112.80, "Platform Fees",  days_ago(38)),
+        ("Thermal label printer",      189.00, "Equipment",      days_ago(55)),
+        ("Aftership Pro subscription",  29.00, "Subscriptions",  days_ago(62)),
+        ("Australia Post satchels ×50", 45.00, "Packaging",      days_ago(68)),
+        ("eBay Seller Fees — April",    93.50, "Platform Fees",  days_ago(72)),
+    ]
+    preorders = [
+        ("MacBook Air 13-inch M3 Midnight",   "Amazon",  2, 1899, 1500, days_ago(-14), "pending"),
+        ("Adidas Samba OG White/Black x3",    "eBay",    3,  180,  140, days_ago(-7),  "pending"),
+        ("LEGO Icons Eiffel Tower 10307",     "BigW",    1,  299,  240, days_ago(-21), "pending"),
+    ]
+
+    for merchant, item, amount, status, age, order_num, qty in orders:
+        c.execute(
+            """INSERT INTO orders (merchant, order_number, status, item_description, amount,
+                                   currency, order_date, email_uid, quantity, is_demo, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,1,?,?)""",
+            (merchant, order_num, status, item, amount, "AUD", days_ago(age),
+             f"demo-{order_num}", qty, _now(), _now()),
+        )
+        counts["orders"] += 1
+
+    for name, cost, sale, qty, retailer in inventory_items:
+        c.execute(
+            """INSERT INTO inventory (product_name, retailer, quantity, cost_price, sale_price, is_demo, created_at, updated_at)
+               VALUES (?,?,?,?,?,1,?,?)""",
+            (name, retailer, qty, cost, sale, _now(), _now()),
+        )
+        inv_id = c.lastrowid
+        if qty > 0:
+            c.execute(
+                """INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, received_at, is_demo)
+                   VALUES (?,?,?,?,1)""",
+                (inv_id, qty, cost, _now()),
+            )
+        counts["inventory"] += 1
+
+    def get_inv(name):
+        row = c.execute("SELECT id FROM inventory WHERE product_name LIKE ?", (f"%{name}%",)).fetchone()
+        return row["id"] if row else None
+
+    for product, qty, total_price, cost_unit, platform, age, shipping in sales:
+        c.execute(
+            """INSERT INTO sales (inventory_id, product_name, quantity_sold, sale_price, cost_price,
+                                  sale_date, platform, status, shipping_cost, is_demo, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,1,?)""",
+            (get_inv(product), product, qty, round(total_price / qty, 4), cost_unit,
+             days_ago(age), platform, "completed", shipping, _now()),
+        )
+        counts["sales"] += 1
+
+    for desc, amount, cat, date in expenses:
+        c.execute(
+            """INSERT INTO expenses (description, amount, category, expense_date, is_demo, created_at, updated_at)
+               VALUES (?,?,?,?,1,?,?)""",
+            (desc, amount, cat, date, _now(), _now()),
+        )
+        counts["expenses"] += 1
+
+    for name, supplier, qty, unit_cost, amount_paid, expected, status in preorders:
+        c.execute(
+            """INSERT INTO preorders (product_name, supplier, quantity, unit_cost, amount_paid,
+                                      expected_date, status, is_demo, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,1,?,?)""",
+            (name, supplier, qty, unit_cost, amount_paid, expected, status, _now(), _now()),
+        )
+        counts["preorders"] += 1
+
+    conn.commit()
+    conn.close()
+    return counts
