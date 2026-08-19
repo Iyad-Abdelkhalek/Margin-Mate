@@ -36,3 +36,9 @@ _api_local.log
 product-images/
 sync-backups/
 .sync_state.json
+
+# PyInstaller build output — CI rebuilds this (.github/workflows/build.yml
+# uploads dist/MarginMate/ as a workflow artifact), so it never belongs in git.
+build/
+dist/
+*.spec.bak
