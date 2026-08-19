@@ -1196,3 +1196,129 @@ class MattelCreationsParser(BaseRetailerParser):
                 unit_price=float(m.group("price").replace(",", "")),
             ))
         return items, currency
+
+
+# ── Generic Shopify ───────────────────────────────────────────────────────────
+
+@register
+class ShopifyParser(BaseRetailerParser):
+    """Any store on Shopify's own mail service.
+
+    Registered LAST so a store with its own parser always wins: Mattel
+    Creations is Shopify-backed too, but it sends from mattel.com and has a
+    layout of its own.
+
+    The merchant is taken from the sender's display name — "Luna Cards", not
+    "Shopify". Every Shopify store would otherwise collapse into one merchant
+    and their orders, stock and analytics would be indistinguishable.
+
+    Reads the plain-text part, which is Shopify's standard template:
+
+        Order summary
+        -------------
+
+        30th Celebration Elite Trainer Box - New × 1
+
+        $149.00
+
+        Subtotal ... Shipping ... Taxes ... Total
+
+        $164.00 AUD
+    """
+    merchant = "Shopify"
+    # t.shopifyemail.com is Shopify Email's sending domain; myshopify.com
+    # covers stores that never set up a custom sender.
+    sender_domains = ("shopifyemail.com", "myshopify.com", "shopify.com")
+
+    _ORDER_RE = re.compile(r"Order\s*#\s*([A-Za-z0-9][A-Za-z0-9-]{2,})", re.IGNORECASE)
+    # "Total" then the amount on its own line; the currency code follows it.
+    _TOTAL_RE = re.compile(
+        r"^Total\s*$\s*\n+\s*\$?\s*(?P<amount>[\d,]+\.\d{2})\s*(?P<cur>[A-Z]{3})?\s*$",
+        re.IGNORECASE | re.MULTILINE)
+    _SUBTOTAL_RE = re.compile(
+        r"^Subtotal\s*$\s*\n+\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE | re.MULTILINE)
+    # "<name> × <qty>" then its price. The price is the LINE total in Shopify's
+    # template, not the unit price — dividing is what keeps a 2-unit line from
+    # recording twice its real cost.
+    _ITEM_RE = re.compile(
+        r"^(?P<name>.+?)\s*[×x]\s*(?P<qty>\d+)\s*$\s*\n+\s*"
+        r"\$\s*(?P<line_total>[\d,]+\.\d{2})",
+        re.MULTILINE)
+
+    def matches(self, from_addr: str, subject: str) -> bool:
+        return any(d in (from_addr or "").lower() for d in self.sender_domains)
+
+    def _store_name(self, from_addr: str) -> str:
+        """The display name in "Luna Cards <store+123@t.shopifyemail.com>"."""
+        name = _clean(_decode_header(from_addr or "")).strip()
+        m = re.match(r'^\s*"?([^"<]+?)"?\s*<', name)
+        if m and m.group(1).strip():
+            return m.group(1).strip()
+        return self.merchant
+
+    def parse(self, msg) -> OrderRecord:
+        from_addr = msg.get("From", "")
+        rec = OrderRecord(merchant=self._store_name(from_addr))
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        text = (plain or "") or (_html_to_text(html) if html else "")
+        text = text.replace("\u200c", "").replace("\u00a0", " ")
+
+        sl = subject.lower()
+        if "cancel" in sl or "refund" in sl:
+            rec.status = "cancelled"
+        elif "shipped" in sl or "on its way" in sl or "out for delivery" in sl:
+            rec.status = "shipped"
+        else:
+            rec.status = "confirmed"
+
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+
+        m = self._TOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group("amount").replace(",", ""))
+            if m.group("cur"):
+                rec.currency = m.group("cur").upper()
+        else:
+            m = self._SUBTOTAL_RE.search(text)
+            if m:
+                rec.total = float(m.group(1).replace(",", ""))
+
+        rec.items = self._extract_items(text)
+        self._attach_image(rec, html)
+
+        if not rec.order_number:
+            rec.flag("no order number found")
+        if not rec.items:
+            rec.flag("no line items found")
+        return rec
+
+    def _extract_items(self, text: str) -> list:
+        """Only what's inside the Order summary block.
+
+        Shopify puts the store's own blurb above it, and the customer's address
+        below — both full of lines that a looser pattern would read as products.
+        """
+        start = re.search(r"^Order summary\s*$", text, re.IGNORECASE | re.MULTILINE)
+        block = text[start.end():] if start else text
+        stop = re.search(r"^(?:Subtotal|Customer information)\s*$",
+                         block, re.IGNORECASE | re.MULTILINE)
+        if stop:
+            block = block[:stop.start()]
+
+        items = []
+        for m in self._ITEM_RE.finditer(block):
+            name = _clean(m.group("name")).strip(" -–—")
+            qty = int(m.group("qty")) or 1
+            line_total = float(m.group("line_total").replace(",", ""))
+            if not name:
+                continue
+            items.append(OrderItem(
+                name=name,
+                sku=None,
+                quantity=qty,
+                unit_price=round(line_total / qty, 2) if qty else line_total,
+            ))
+        return items

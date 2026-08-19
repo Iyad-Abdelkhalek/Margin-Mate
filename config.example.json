@@ -87,7 +87,8 @@
     "Shopify": {
       "sender_patterns": [
         "myshopify.com",
-        "shopify.com"
+        "shopify.com",
+        "shopifyemail.com"
       ],
       "enabled": true
     },

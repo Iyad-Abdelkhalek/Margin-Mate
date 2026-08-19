@@ -1,0 +1,908 @@
+Delivered-To: buyer@example.com
+Received: by 2002:a05:6638:e00a:20b0:5ef:7ee9:cf00 with SMTP id q10-n2csp73882jah;
+        Tue, 18 Aug 2026 22:02:18 -0700 (PDT)
+X-Received: by 2002:a05:6820:f00d:b0:6a1:82f5:b009 with SMTP id 006d021491bc7-6b13c32f2c3mr2074805eaf.13.1787115737990;
+        Tue, 18 Aug 2026 22:02:17 -0700 (PDT)
+ARC-Seal: i=1; a=rsa-sha256; t=1787115737; cv=none;
+        d=google.com; s=arc-20260327;
+        b=REDACTED
+ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc-20260327;
+        h=to:feedback-id:reply-to:subject:message-id:mime-version:from:date
+         :dkim-signature:dkim-signature;
+        bh=FRes2Rq5a+gFbc5z/Mk+xqPyOeHrk/ReTIIsa0RqyzU=;
+        fh=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=;
+        b=REDACTED;
+        dara=google.com
+ARC-Authentication-Results: i=1; mx.google.com;
+       dkim=pass header.i=@t.shopifyemail.com header.s=s1 header.b=FucE7sra;
+       dkim=pass header.i=@sendgrid.info header.s=smtpapi header.b=KQ8GV4NB;
+       spf=pass (google.com: domain of bounces+00000000-f5cc-buyer=example.com@mailer.t.shopifyemail.com designates 159.183.170.245 as permitted sender) smtp.mailfrom="bounces+00000000-f5cc-buyer=example.com@mailer.t.shopifyemail.com";
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=shopifyemail.com
+Return-Path: <bounces+00000000-f5cc-buyer=example.com@mailer.t.shopifyemail.com>
+Received: from o65.mailer.shopify.com (o65.mailer.shopify.com. [159.183.170.245])
+        by mx.google.com with ESMTPS id 586e51a60fabf-45f22ae5bebsi7976029fac.101.2026.08.18.22.02.15
+        for <buyer@example.com>
+        (version=TLS1_3 cipher=TLS_AES_128_GCM_SHA256 bits=128/128);
+        Tue, 18 Aug 2026 22:02:17 -0700 (PDT)
+Received-SPF: pass (google.com: domain of bounces+00000000-f5cc-buyer=example.com@mailer.t.shopifyemail.com designates 159.183.170.245 as permitted sender) client-ip=159.183.170.245;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@t.shopifyemail.com header.s=s1 header.b=FucE7sra;
+       dkim=pass header.i=@sendgrid.info header.s=smtpapi header.b=KQ8GV4NB;
+       spf=pass (google.com: domain of bounces+00000000-f5cc-buyer=example.com@mailer.t.shopifyemail.com designates 159.183.170.245 as permitted sender) smtp.mailfrom="bounces+00000000-f5cc-buyer=example.com@mailer.t.shopifyemail.com";
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=shopifyemail.com
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=t.shopifyemail.com;
+	h=content-type:date:from:mime-version:subject:reply-to:feedback-id:to:
+	cc:content-type:date:feedback-id:from:subject:to;
+	s=s1; t=1787115734;
+	bh=FRes2Rq5a+gFbc5z/Mk+xqPyOeHrk/ReTIIsa0RqyzU=;
+	b=REDACTED
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=sendgrid.info;
+	h=content-type:date:from:mime-version:subject:reply-to:feedback-id:to:
+	cc:content-type:date:feedback-id:from:subject:to;
+	s=smtpapi; t=1787115734;
+	bh=FRes2Rq5a+gFbc5z/Mk+xqPyOeHrk/ReTIIsa0RqyzU=;
+	b=REDACTED
+Received: by recvd-546cc58b87-lbfr8 with SMTP id recvd-546cc58b87-lbfr8-1-6A8538D5-2F
+	2026-08-19 05:02:13.96608562 +0000 UTC m=+1851087.111857494
+Received: from Mzk1NDcwNTI (unknown)
+	by geopod-ismtpd-1 (SG) with HTTP
+	id aL_gLAkwR-qdmXCemTjp0A
+	Wed, 19 Aug 2026 05:02:13.932 +0000 (UTC)
+Content-Type: multipart/alternative; boundary=67d91360ea066890825120957d1e3d4151d804bb907dc47ba1aa888b2ac7
+Date: Wed, 19 Aug 2026 05:02:14 +0000 (UTC)
+From: Luna Cards <store+86357737770@t.shopifyemail.com>
+Mime-Version: 1.0
+Message-ID: <E1030004-18CD1C4A92F12F5E-B370C496@shopify.com>
+Subject: Order #LC54368 confirmed
+Reply-To: Luna Cards <orders@lunacards.com.au>
+Feedback-Id: s_86357737770:shopify
+X-SG-EID: 
+ =?us-ascii?Q?u001=2Eyy0yJpKr1yGVKhcnrmQMkB82TW0BgW6uLq0M9cgx3HaVXVg+afoNSXjlC?=
+ =?us-ascii?Q?WVOoPEgve3TsXVtXN=2FMk+Jpu44w4MvVQ4GvvOGw?=
+ =?us-ascii?Q?Ur2E+UjX7M8eAQ6UPRwpAlmIFVFaJqxpGeuWdyq?=
+ =?us-ascii?Q?OvKmppnWD90mBLW0jOLQoh+PG1M7aVGXSAcRXyk?=
+ =?us-ascii?Q?poQywdJPUqVrHkE0uYBPeL11WG7LJzNt3bH3cYD?=
+ =?us-ascii?Q?S0OfJMiszkxSg0ptpRks1ooB2hhJzvjThflwwkt?=
+ =?us-ascii?Q?iE7+KsVfdJv1oq6=2F6+RfITmAcg=3D=3D?=
+X-SG-ID: 
+ =?us-ascii?Q?u001=2ESdBcvi+Evd=2FbQef8eZF3BpTL9BgbK5wfSJMJGMsmprDITwp3LLcgXu9gv?=
+ =?us-ascii?Q?F1Oq5oTf1VY9MM=2F=2FZCviT=2FP37sq39IXnf=2FX1+bm?=
+ =?us-ascii?Q?PweM0LcK2sCn=2F418IuWn1=2FHrbJDSYplAnSiZD59?=
+ =?us-ascii?Q?FhWbtFw9XJpNWO+BDx=2Fobcad8=2FnbEANbqrXfKNO?=
+ =?us-ascii?Q?149hduIxHP+UhdRc4gHdB0f3y3GjZI2xDne4pDG?=
+ =?us-ascii?Q?vjf=2FbbryDACFQ15dhWrVPtiUpXn61fTlmdmBWOl?=
+ =?us-ascii?Q?YS52xxtGrVFgx7hMH7n7SRCTAMEYatEp9erlJft?=
+ =?us-ascii?Q?yFybKa=2Fw9Z4cfHVRdTU948wbR8RppVJ621pA9JA?=
+ =?us-ascii?Q?jHSwye2rfqc6Z6+v2koJNRZOcMXEiaAAJaNqEXn?=
+ =?us-ascii?Q?RPmgQcGn+XvgtnE7WFpS2CM0b1YMfE=2Fhn06qoU7?=
+ =?us-ascii?Q?xyGdSlR6mlWHklnml95NGXa+fVNa+OsC8jNNSGU?=
+ =?us-ascii?Q?Dy33O5MHlhWumIoTfF9+9oYwm18rKBKpD3gbPh5?=
+ =?us-ascii?Q?9zHXCDqDRNR8lsMYHTOgiAqPtULjHIjLNtrAJJT?=
+ =?us-ascii?Q?muZc2WbQ+JVyl3A7aAFSY6ax6ASRS+wx9o9No41?=
+ =?us-ascii?Q?cmZJrMIv=2FfY04xIF7boiUxvpfOb46PJsHWbbU1t?=
+ =?us-ascii?Q?r1yI+Y6WC1GCMzyXjHHd=2F6eRcyR6DQsXMxhX+b=2F?=
+ =?us-ascii?Q?ryjYALNNnfnpTt9=2FyptFi2NDBs=2FQ6QzVIvVXKa9?=
+ =?us-ascii?Q?ZiSmhoBcDB3kNv+ZUT7PokvuJv2kXhkbE1LBSh+?=
+ =?us-ascii?Q?37ANNimTUOoir2Wn2ZSIBKeGQUw6v0hpYpuw9l3?=
+ =?us-ascii?Q?Ehx6C=2FVaGcI1Z456UwqQDssFqSoU+Ju=2Fw87bt12?=
+ =?us-ascii?Q?CyRajbHV8kdpQVgGN4SGKvlfLhBMjuvyDuzmOJP?=
+ =?us-ascii?Q?w2GhAqXt6qVTw0+KA1CFvc23GQT3vuxDXmLwjWP?=
+ =?us-ascii?Q?QAEL=2FBmA47i6up6PjOwnrMYSmenQuMXbWiuyvwJ?=
+ =?us-ascii?Q?c+1zMPF96pE5eEYrKCM9EwhVjtYUt6aTjc5EWUJ?=
+ =?us-ascii?Q?SATGL7JiVkeh54CQ2Ylqh8vaBq9EgE1cLcve4P3?=
+ =?us-ascii?Q?V31XWsl0I4tcWl6nceiSTxnfYHu4lIwy4hBJABt?=
+ =?us-ascii?Q?dROT+WTPYbXTh1Y=2F6h457xEhpiOtZbEtDfGW7fb?=
+ =?us-ascii?Q?eSlGvQCFvqOQP8BFzyAze8xrO61PWxsrt2Gkz=2Fz?=
+ =?us-ascii?Q?=2FlYAdSRqEQApUipMW0gPOQ2dA=2FxZZe9QMpHOe0r?=
+ =?us-ascii?Q?tOKcoL+MaL7l5VC1fZAJCBoTM1xOItO50ZzHrpE?=
+ =?us-ascii?Q?K7XO63m2TFh30ll3laAG7KZmHJIkvyuJNhrxlnr?=
+ =?us-ascii?Q?2FH1Py1FiEFmv63BjNjAa8PE0plT+Z6Ff6YYEr7?=
+ =?us-ascii?Q?6pU6Dtz++OJ2BVTBJxnBiIABWCevebsCobI0QiL?=
+ =?us-ascii?Q?iHQyH8MZ1eZgOpLJBz6cEbEU5YVDnlzvdJPfokq?=
+ =?us-ascii?Q?c26Ulk5u6eVMEJ2jB9TJfsikmZLUeBAasyOfGB6?=
+ =?us-ascii?Q?XGbtibNrZ3YHux6wOKyobWwWC+Z=2FK34mwLJFy=2Fd?=
+ =?us-ascii?Q?ANbUu5+ZxM2pkRNSZ26p=2FxGyAsZkcAZCHHP1XbV?=
+ =?us-ascii?Q?zmFBkSBLPkH2lB0RnRXeqYjxZRgYF3e=2Fw=3D=3D?=
+To: buyer@example.com
+X-Entity-ID: u001.WI30dwpJbyOC9iAK221RiA==
+
+--67d91360ea066890825120957d1e3d4151d804bb907dc47ba1aa888b2ac7
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/plain; charset=iso-8859-1
+Mime-Version: 1.0
+
+Thank you for your purchase!
+If you have ordered a grading service and are not dropping off in
+store please send us a photo of your cards and note your order
+number and that you will not be dropping them off to
+grading@lunacards.com.au and more instructions will follow.
+
+Please add this email to your contacts to avoid emails going to
+spam.
+
+If you are dropping off in store please see one of our friendly
+staff for more instructions
+
+If you have ordered singles and are picking up please note these
+are kept off site and will be picked and dropped off to LUNA
+within 2 business days
+
+*****************************************************************
+Luna Cards=20
+( https://www.lunacards.com.au?syclid=3D00000000-0000-0000-0000-00000000000=
+0 )
+
+*****************************************************************
+
+Order #LC54368
+
+Thank you for your purchase!
+If you have ordered a grading service and are not dropping off in
+store please send us a photo of your cards and note your order
+number and that you will not be dropping them off to
+grading@lunacards.com.au and more instructions will follow.
+
+Please add this email to your contacts to avoid emails going to
+spam.
+
+If you are dropping off in store please see one of our friendly
+staff for more instructions
+
+If you have ordered singles and are picking up please note these
+are kept off site and will be picked and dropped off to LUNA
+within 2 business days
+
+View your order=20
+( https://www.lunacards.com.au/86357737770/orders/REDACTEDTOKEN/authenticate?key=3DREDACTED&syclid=3D00000000-0000-0000-=
+0000-000000000000 )
+
+
+or Visit our store=20
+( https://www.lunacards.com.au?syclid=3D00000000-0000-0000-0000-00000000000=
+0 )
+
+
+Order summary
+-------------
+
+30th Celebration Elite Trainer Box - New =D7 1
+
+$149.00
+
+Subtotal
+
+$149.00
+
+Shipping
+
+$15.00
+
+Taxes
+
+$0.00
+
+Total
+
+$164.00 AUD
+
+Customer information
+--------------------
+
+Shipping address
+----------------
+
+Sample Buyer
+1 Example Street
+Sampletown VIC 3000
+Australia
+
+Billing address
+---------------
+
+Sample Buyer
+1 Example Street
+Sampletown VIC 3000
+Australia
+
+Shipping method
+---------------
+
+Standard
+
+Payment method
+--------------
+
+ending with 0000
+
+If you have any questions, reply to this email or
+contact us at orders@lunacards.com.au
+--67d91360ea066890825120957d1e3d4151d804bb907dc47ba1aa888b2ac7
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/html; charset=iso-8859-1
+Mime-Version: 1.0
+
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN" "http://www.w=
+3.org/TR/REC-html40/loose.dtd"><html><head>
+<meta http-equiv=3D"Content-Type" content=3D"text/html; charset=3DUTF-8"/>
+<style>body {
+margin: 0;
+}
+h1 a:hover {
+font-size: 30px; color: #333;
+}
+h1 a:active {
+font-size: 30px; color: #333;
+}
+h1 a:visited {
+font-size: 30px; color: #333;
+}
+a:hover {
+text-decoration: none;
+}
+a:active {
+text-decoration: none;
+}
+a:visited {
+text-decoration: none;
+}
+.button__text:hover {
+color: #fff; text-decoration: none;
+}
+.button__text:active {
+color: #fff; text-decoration: none;
+}
+.button__text:visited {
+color: #fff; text-decoration: none;
+}
+a:hover {
+color: #1990C6;
+}
+a:active {
+color: #1990C6;
+}
+a:visited {
+color: #1990C6;
+}
+@media (max-width: 600px) {
+  .container {
+    width: 94% !important;
+  }
+  .main-action-cell {
+    float: none !important; margin-right: 0 !important;
+  }
+  .actions-buttons .actions-buttons__cell {
+    display: block !important; width: 100% !important; padding-left: 0 !imp=
+ortant; padding-right: 0 !important; padding-bottom: 10px !important;
+  }
+  .actions-buttons tr {
+    width: 100% !important; display: block !important;
+  }
+  .actions-buttons .button__cell--separator {
+    width: 100% !important; display: block !important;
+  }
+  .actions-buttons .button__cell.button__cell--primary {
+    width: 100% !important; display: block !important;
+  }
+  .actions-buttons .button__cell.button__cell--shop-app {
+    width: 100% !important; display: block !important;
+  }
+  .actions-buttons .button__cell.button__cell--shop-app {
+    mso-margin-top-alt: 15px !important;
+  }
+  .actions-buttons .button__cell--separator {
+    height: 15px !important; mso-padding-top-alt: 15px !important; mso-padd=
+ing-left-alt: 0 !important;
+  }
+  .actions-buttons .button__text--shop-app {
+    white-space: normal; line-height: 1.5; mso-line-height-rule: exactly;
+  }
+  .actions-buttons .button__shop-logo {
+    padding-bottom: 1px !important; vertical-align: middle !important;
+  }
+  .secondary-action-cell {
+    text-align: center; width: 100%;
+  }
+  .header {
+    margin-top: 20px !important; margin-bottom: 2px !important;
+  }
+  .shop-name__cell {
+    display: block;
+  }
+  .order-number__cell {
+    display: block; text-align: left !important; margin-top: 20px;
+  }
+  .po-number__cell {
+    display: block; text-align: left !important; margin-top: 5px;
+  }
+  .button {
+    width: 100%;
+  }
+  .or {
+    margin-right: 0 !important;
+  }
+  .apple-wallet-button {
+    text-align: center;
+  }
+  .customer-info__item {
+    display: block; width: 100% !important;
+  }
+  .spacer {
+    display: none;
+  }
+  .subtotal-spacer {
+    display: none;
+  }
+  .return__mobile-padding {
+    margin-top: 19px; padding-top: 19px;
+  }
+}
+</style>
+</head>
+<body style=3D"margin: 0;">
+
+
+
+
+ =20
+  <title> Thank you for your purchase!=20
+If you have ordered a grading service and are not dropping off in store ple=
+ase send us a photo of your cards and note your order number and that you w=
+ill not be dropping them off to grading@lunacards.com.au and more instructi=
+ons will follow.
+&lt;br&gt;
+Please add this email to your contacts to avoid emails going to spam.
+&lt;br&gt;
+&lt;br&gt;
+If you are dropping off in store please see one of our friendly staff for m=
+ore instructions
+&lt;br&gt;
+&lt;br&gt;
+If you have ordered singles and are picking up please note these are kept o=
+ff site and will be picked and dropped off to LUNA within 2 business days
+</title>
+  <meta http-equiv=3D"Content-Type" content=3D"text/html; charset=3Dutf-8"/=
+>
+  <meta name=3D"viewport" content=3D"width=3Ddevice-width"/>
+ =20
+ =20
+
+
+ =20
+    <table class=3D"body" style=3D"height: 100% !important; width: 100% !im=
+portant; border-spacing: 0; border-collapse: collapse;">
+      <tbody><tr>
+        <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#34;S=
+egoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#34;Ca=
+ntarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica Neu=
+e&#34;, sans-serif;">
+          <table class=3D"header row" style=3D"width: 100%; border-spacing:=
+ 0; border-collapse: collapse; margin: 40px 0 20px;">
+  <tbody><tr>
+    <td class=3D"header__cell" style=3D"font-family: -apple-system, BlinkMa=
+cSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;U=
+buntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;,=
+ &#34;Helvetica Neue&#34;, sans-serif;">
+      <center>
+
+        <table class=3D"container" style=3D"width: 560px; text-align: left;=
+ border-spacing: 0; border-collapse: collapse; margin: 0 auto;">
+          <tbody><tr>
+            <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#=
+34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#3=
+4;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica=
+ Neue&#34;, sans-serif;">
+
+              <table class=3D"row" style=3D"width: 100%; border-spacing: 0;=
+ border-collapse: collapse;">
+                <tbody><tr>
+                  <td class=3D"shop-name__cell" style=3D"font-family: -appl=
+e-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Ox=
+ygen&#34;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34=
+;Droid Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif;">
+                      <h1 class=3D"shop-name__text" style=3D"font-weight: n=
+ormal; font-size: 30px; color: #333; margin: 0;">
+                        <a href=3D"https://www.lunacards.com.au/_t/c/v3/REDACTED" style=3D"font-si=
+ze: 30px; color: #333; text-decoration: none;">Luna Cards</a>
+                      </h1>
+                  </td>
+
+                    <td class=3D"order-number__cell" style=3D"font-family: =
+-apple-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#=
+34;Oxygen&#34;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;,=
+ &#34;Droid Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif; text-transform=
+: uppercase; font-size: 14px; color: #999;" align=3D"right">
+                      <span class=3D"order-number__text" style=3D"font-size=
+: 16px;">
+                        Order #LC54368
+                      </span>
+                    </td>
+                </tr>
+              </tbody></table>
+
+            </td>
+          </tr>
+        </tbody></table>
+
+      </center>
+    </td>
+  </tr>
+</tbody></table>
+
+          <table class=3D"row content" style=3D"width: 100%; border-spacing=
+: 0; border-collapse: collapse;">
+  <tbody><tr>
+    <td class=3D"content__cell" style=3D"font-family: -apple-system, BlinkM=
+acSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;=
+Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;=
+, &#34;Helvetica Neue&#34;, sans-serif; padding-bottom: 40px; border-width:=
+ 0;">
+      <center>
+        <table class=3D"container" style=3D"width: 560px; text-align: left;=
+ border-spacing: 0; border-collapse: collapse; margin: 0 auto;">
+          <tbody><tr>
+            <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#=
+34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#3=
+4;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica=
+ Neue&#34;, sans-serif;">
+             =20
+            <h2 style=3D"font-weight: normal; font-size: 24px; margin: 0 0 =
+10px;"> Thank you for your purchase!=20
+If you have ordered a grading service and are not dropping off in store ple=
+ase send us a photo of your cards and note your order number and that you w=
+ill not be dropping them off to grading@lunacards.com.au and more instructi=
+ons will follow.
+<br/>
+Please add this email to your contacts to avoid emails going to spam.
+<br/>
+<br/>
+If you are dropping off in store please see one of our friendly staff for m=
+ore instructions
+<br/>
+<br/>
+If you have ordered singles and are picking up please note these are kept o=
+ff site and will be picked and dropped off to LUNA within 2 business days
+</h2>
+            <p style=3D"color: #777; line-height: 150%; font-size: 16px; ma=
+rgin: 0;">
+ =20
+ =20
+ =20
+   =20
+     =20
+ =20
+</p>
+           =20
+              <table class=3D"row actions" style=3D"width: 100%; border-spa=
+cing: 0; border-collapse: collapse; margin-top: 20px;">
+  <tbody><tr>
+    <td class=3D"empty-line" style=3D"font-family: -apple-system, BlinkMacS=
+ystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubu=
+ntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &=
+#34;Helvetica Neue&#34;, sans-serif; line-height: 0em;">=A0</td>
+  </tr>
+  <tr>
+    <td class=3D"actions__cell" style=3D"font-family: -apple-system, BlinkM=
+acSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;=
+Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;=
+, &#34;Helvetica Neue&#34;, sans-serif;">
+      <table class=3D"button main-action-cell" style=3D"border-spacing: 0; =
+border-collapse: collapse;">
+        <tbody><tr>
+          <td class=3D"button__cell" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; border-radius: 4px;" align=3D"=
+center" bgcolor=3D"#1990C6"><a class=3D"button__text" href=3D"https://www.l=
+unacards.com.au/_t/c/v3/REDACTED" style=3D"font-size: 16px; text-decoration:=
+ none; display: block; text-align: center; color: #fff; padding: 20px 25px;=
+">View your order</a></td>
+        </tr>
+      </tbody></table>
+     =20
+    <table class=3D"link secondary-action-cell" style=3D"border-spacing: 0;=
+ border-collapse: collapse; margin-top: 19px;">
+      <tbody><tr>
+        <td class=3D"link__cell" style=3D"font-family: -apple-system, Blink=
+MacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34=
+;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34=
+;, &#34;Helvetica Neue&#34;, sans-serif; border-radius: 4px;" align=3D"cent=
+er">or <a href=3D"https://www.lunacards.com.au/_t/c/v3/REDACTED" style=3D"font-size: 16px; text-de=
+coration: none; color: #1990C6;">Visit our store</a>
+</td>
+      </tr>
+    </tbody></table>
+
+
+    </td>
+  </tr>
+</tbody></table>
+
+           =20
+
+            </td>
+          </tr>
+        </tbody></table>
+      </center>
+    </td>
+  </tr>
+</tbody></table>
+
+         =20
+         =20
+
+          <table class=3D"row section" style=3D"width: 100%; border-spacing=
+: 0; border-collapse: collapse;">
+  <tbody><tr>
+    <td class=3D"section__cell" style=3D"font-family: -apple-system, BlinkM=
+acSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;=
+Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;=
+, &#34;Helvetica Neue&#34;, sans-serif; padding: 40px 0;">
+      <center>
+        <table class=3D"container" style=3D"width: 560px; text-align: left;=
+ border-spacing: 0; border-collapse: collapse; margin: 0 auto;">
+          <tbody><tr>
+            <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#=
+34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#3=
+4;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica=
+ Neue&#34;, sans-serif;">
+              <h3 style=3D"font-weight: normal; font-size: 20px; margin: 0 =
+0 25px;">Order summary</h3>
+            </td>
+          </tr>
+        </tbody></table>
+        <table class=3D"container" style=3D"width: 560px; text-align: left;=
+ border-spacing: 0; border-collapse: collapse; margin: 0 auto;">
+          <tbody><tr>
+            <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#=
+34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#3=
+4;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica=
+ Neue&#34;, sans-serif;">
+             =20
+           =20
+<table class=3D"row" style=3D"width: 100%; border-spacing: 0; border-collap=
+se: collapse;">
+ =20
+  <tbody><tr class=3D"order-list__item" style=3D"width: 100%; border-top-wi=
+dth: 1px; border-top-color: #e5e5e5; border-top-style: none;">
+    <td class=3D"order-list__item__cell" style=3D"font-family: -apple-syste=
+m, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#3=
+4;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid =
+Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif;">
+      <table style=3D"border-spacing: 0; border-collapse: collapse;">
+        <tbody><tr><td style=3D"font-family: -apple-system, BlinkMacSystemF=
+ont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#3=
+4;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;He=
+lvetica Neue&#34;, sans-serif;">
+         =20
+            <img src=3D"https://cdn.shopify.com/s/files/1/0863/5773/7770/fi=
+les/704143_compact_cropped.jpg?v=3D1782930471" align=3D"left" width=3D"60" =
+height=3D"60" class=3D"order-list__product-image" style=3D"margin-right: 15=
+px; border-radius: 8px; border: 1px solid #e5e5e5;"/>
+         =20
+        </td>
+        <td class=3D"order-list__product-description-cell" style=3D"font-fa=
+mily: -apple-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#3=
+4;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans=
+&#34;, &#34;Droid Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif; width: 1=
+00%;">
+         =20
+
+          <span class=3D"order-list__item-title" style=3D"font-size: 16px; =
+font-weight: 600; line-height: 1.4; color: #555;">30th Celebration Elite Tr=
+ainer Box - New=A0=D7=A01</span><br/>
+
+         =20
+            <span class=3D"order-list__item-variant" style=3D"font-size: 14=
+px; color: #999; font-weight: 400;"></span><br/>
+         =20
+
+         =20
+
+         =20
+           =20
+         =20
+        </td>
+          <td class=3D"order-list__price-cell" style=3D"font-family: -apple=
+-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxy=
+gen&#34;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;=
+Droid Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif; white-space: nowrap;=
+">
+           =20
+            <p class=3D"order-list__item-price" style=3D"color: #555; line-=
+height: 150%; font-size: 16px; font-weight: 600; margin: 4px 0 0 15px;" ali=
+gn=3D"right">
+             =20
+                $149.00
+             =20
+            </p>
+          </td>
+      </tr></tbody></table>
+    </td>
+  </tr>
+</tbody></table>
+
+            <table class=3D"row subtotal-lines" style=3D"width: 100%; borde=
+r-spacing: 0; border-collapse: collapse; margin-top: 15px; border-top-width=
+: 1px; border-top-color: #e5e5e5; border-top-style: solid;">
+  <tbody><tr>
+    <td class=3D"subtotal-spacer" style=3D"font-family: -apple-system, Blin=
+kMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#3=
+4;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#3=
+4;, &#34;Helvetica Neue&#34;, sans-serif; width: 40%;"></td>
+    <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#34;Segoe=
+ UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#34;Cantar=
+ell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica Neue&#3=
+4;, sans-serif;">
+      <table class=3D"row subtotal-table" style=3D"width: 100%; border-spac=
+ing: 0; border-collapse: collapse; margin-top: 20px;">
+       =20
+
+       =20
+<tbody><tr class=3D"subtotal-line">
+  <td class=3D"subtotal-line__title" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding: 2px 0;">
+    <p style=3D"color: #777; line-height: 1.2em; font-size: 16px; margin: 4=
+px 0 0;">
+      <span style=3D"font-size: 16px;">Subtotal</span>
+    </p>
+  </td>
+  <td class=3D"subtotal-line__value" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding: 2px 0;" align=3D"righ=
+t">
+    <strong style=3D"font-size: 16px; color: #555;">$149.00</strong>
+  </td>
+</tr>
+
+       =20
+         =20
+<tr class=3D"subtotal-line">
+  <td class=3D"subtotal-line__title" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding: 2px 0;">
+    <p style=3D"color: #777; line-height: 1.2em; font-size: 16px; margin: 4=
+px 0 0;">
+      <span style=3D"font-size: 16px;">Shipping</span>
+    </p>
+  </td>
+  <td class=3D"subtotal-line__value" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding: 2px 0;" align=3D"righ=
+t">
+    <strong style=3D"font-size: 16px; color: #555;">$15.00</strong>
+  </td>
+</tr>
+
+       =20
+
+       =20
+
+       =20
+<tr class=3D"subtotal-line">
+  <td class=3D"subtotal-line__title" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding: 2px 0;">
+    <p style=3D"color: #777; line-height: 1.2em; font-size: 16px; margin: 4=
+px 0 0;">
+      <span style=3D"font-size: 16px;">Taxes</span>
+    </p>
+  </td>
+  <td class=3D"subtotal-line__value" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding: 2px 0;" align=3D"righ=
+t">
+    <strong style=3D"font-size: 16px; color: #555;">$0.00</strong>
+  </td>
+</tr>
+
+
+       =20
+      </tbody></table>
+      <table class=3D"row subtotal-table subtotal-table--total" style=3D"wi=
+dth: 100%; border-spacing: 0; border-collapse: collapse; margin-top: 20px; =
+border-top-width: 2px; border-top-color: #e5e5e5; border-top-style: solid;"=
+>
+       =20
+<tbody><tr class=3D"subtotal-line">
+  <td class=3D"subtotal-line__title" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding: 20px 0 0;">
+    <p style=3D"color: #777; line-height: 1.2em; font-size: 16px; margin: 4=
+px 0 0;">
+      <span style=3D"font-size: 16px;">Total</span>
+    </p>
+  </td>
+  <td class=3D"subtotal-line__value" style=3D"font-family: -apple-system, B=
+linkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, =
+&#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans=
+&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding: 20px 0 0;" align=3D"r=
+ight">
+    <strong style=3D"font-size: 24px; color: #555;">$164.00 AUD</strong>
+  </td>
+</tr>
+
+      </tbody></table>
+
+     =20
+
+     =20
+     =20
+     =20
+
+     =20
+    </td>
+  </tr>
+</tbody></table>
+
+
+            </td>
+          </tr>
+        </tbody></table>
+      </center>
+    </td>
+  </tr>
+</tbody></table>
+
+          <table class=3D"row section" style=3D"width: 100%; border-spacing=
+: 0; border-collapse: collapse;">
+  <tbody><tr>
+    <td class=3D"section__cell" style=3D"font-family: -apple-system, BlinkM=
+acSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;=
+Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;=
+, &#34;Helvetica Neue&#34;, sans-serif; padding: 40px 0;">
+      <center>
+        <table class=3D"container" style=3D"width: 560px; text-align: left;=
+ border-spacing: 0; border-collapse: collapse; margin: 0 auto;">
+          <tbody><tr>
+            <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#=
+34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#3=
+4;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica=
+ Neue&#34;, sans-serif;">
+              <h3 style=3D"font-weight: normal; font-size: 20px; margin: 0 =
+0 25px;">Customer information</h3>
+            </td>
+          </tr>
+        </tbody></table>
+        <table class=3D"container" style=3D"width: 560px; text-align: left;=
+ border-spacing: 0; border-collapse: collapse; margin: 0 auto;">
+          <tbody><tr>
+            <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#=
+34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#3=
+4;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica=
+ Neue&#34;, sans-serif;">
+             =20
+            <table class=3D"row" style=3D"width: 100%; border-spacing: 0; b=
+order-collapse: collapse;">
+              <tbody><tr>
+               =20
+                <td class=3D"customer-info__item" style=3D"font-family: -ap=
+ple-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;=
+Oxygen&#34;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#=
+34;Droid Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding-bottom: 4=
+0px; width: 50%;" valign=3D"top">
+                  <h4 style=3D"font-weight: 500; font-size: 16px; color: #5=
+55; margin: 0 0 5px;">Shipping address</h4>
+                  <p style=3D"color: #777; line-height: 150%; font-size: 16=
+px; margin: 0;">Sample Buyer<br/>1 Example Street<br/>Sampletown VIC 3000<br/>Australia</p>
+                </td>
+               =20
+               =20
+                <td class=3D"customer-info__item" style=3D"font-family: -ap=
+ple-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;=
+Oxygen&#34;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#=
+34;Droid Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding-bottom: 4=
+0px; width: 50%;" valign=3D"top">
+                  <h4 style=3D"font-weight: 500; font-size: 16px; color: #5=
+55; margin: 0 0 5px;">Billing address</h4>
+                  <p style=3D"color: #777; line-height: 150%; font-size: 16=
+px; margin: 0;">Sample Buyer<br/>1 Example Street<br/>Sampletown VIC 3000<br/>Australia</p>
+                </td>
+               =20
+              </tr>
+            </tbody></table>
+            <table class=3D"row" style=3D"width: 100%; border-spacing: 0; b=
+order-collapse: collapse;">
+              <tbody><tr>
+               =20
+                <td class=3D"customer-info__item" style=3D"font-family: -ap=
+ple-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;=
+Oxygen&#34;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#=
+34;Droid Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding-bottom: 4=
+0px; width: 50%;" valign=3D"top">
+                  <h4 style=3D"font-weight: 500; font-size: 16px; color: #5=
+55; margin: 0 0 5px;">Shipping method</h4>
+                  <p style=3D"color: #777; line-height: 150%; font-size: 16=
+px; margin: 0;">Standard</p>
+                </td>
+               =20
+               =20
+               =20
+                <td class=3D"customer-info__item" style=3D"font-family: -ap=
+ple-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;=
+Oxygen&#34;, &#34;Ubuntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#=
+34;Droid Sans&#34;, &#34;Helvetica Neue&#34;, sans-serif; padding-bottom: 4=
+0px; width: 50%;" valign=3D"top">
+                  <h4 style=3D"font-weight: 500; font-size: 16px; color: #5=
+55; margin: 0 0 5px;">Payment method</h4>
+                 =20
+                   =20
+                     =20
+                       =20
+                            <p class=3D"customer-info__item-content" style=
+=3D"color: #777; line-height: 150%; font-size: 16px; margin: 0;">
+                              <img src=3D"https://cdn.shopify.com/shopifycl=
+oud/shopify/assets/payment_icons/visa-03f2f5d7681a492fa62c98a67d0cbb04c8e4a=
+452222ca8350df5141383bae1e9.svg" class=3D"customer-info__item-credit" heigh=
+t=3D"24" style=3D"height: 24px; display: inline-block; margin-right: 10px; =
+margin-top: 5px; margin-bottom: -6px;"/>
+                              <span style=3D"font-size: 16px;">ending with =
+0000 </span>
+                            </p>
+                         =20
+                 =20
+                   =20
+                 =20
+                </td>
+               =20
+              </tr>
+            </tbody></table>
+
+            </td>
+          </tr>
+        </tbody></table>
+      </center>
+    </td>
+  </tr>
+</tbody></table>
+
+          <table class=3D"row footer" style=3D"width: 100%; border-spacing:=
+ 0; border-collapse: collapse; border-top-width: 1px; border-top-color: #e5=
+e5e5; border-top-style: solid;">
+  <tbody><tr>
+    <td class=3D"footer__cell" style=3D"font-family: -apple-system, BlinkMa=
+cSystemFont, &#34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;U=
+buntu&#34;, &#34;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;,=
+ &#34;Helvetica Neue&#34;, sans-serif; padding: 35px 0;">
+      <center>
+        <table class=3D"container" style=3D"width: 560px; text-align: left;=
+ border-spacing: 0; border-collapse: collapse; margin: 0 auto;">
+          <tbody><tr>
+            <td style=3D"font-family: -apple-system, BlinkMacSystemFont, &#=
+34;Segoe UI&#34;, &#34;Roboto&#34;, &#34;Oxygen&#34;, &#34;Ubuntu&#34;, &#3=
+4;Cantarell&#34;, &#34;Fira Sans&#34;, &#34;Droid Sans&#34;, &#34;Helvetica=
+ Neue&#34;, sans-serif;">
+             =20
+              <p class=3D"disclaimer__subtext" style=3D"color: #999; line-h=
+eight: 150%; font-size: 14px; margin: 0;">If you have any questions, reply =
+to this email or contact us at <a href=3D"mailto:orders@lunacards.com.au" s=
+tyle=3D"font-size: 14px; text-decoration: none; color: #1990C6;">orders@lun=
+acards.com.au</a></p>
+            </td>
+          </tr>
+        </tbody></table>
+      </center>
+    </td>
+  </tr>
+</tbody></table>
+
+<img src=3D"https://cdn.shopify.com/shopifycloud/shopify/assets/themes_supp=
+ort/notifications/spacer-1a26dfd5c56b21ac888f9f1610ef81191b571603cb207c6c0f=
+564148473cab3c.png" class=3D"spacer" height=3D"1" style=3D"min-width: 600px=
+; height: 0;"/>
+
+        </td>
+      </tr>
+    </tbody></table>
+ =20
+
+
+</body></html>
+--67d91360ea066890825120957d1e3d4151d804bb907dc47ba1aa888b2ac7--
