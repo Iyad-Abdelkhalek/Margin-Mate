@@ -42,3 +42,9 @@ sync-backups/
 build/
 dist/
 *.spec.bak
+
+# Claude Code local state. launch.json documents how to start the dev servers,
+# so it's worth versioning; anything else in here (permissions, session state)
+# is machine-local and may hold paths or secrets.
+.claude/*
+!.claude/launch.json

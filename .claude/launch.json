@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "marginmate",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-c", "import app; app.app.run(host='127.0.0.1', port=5050, use_reloader=False)"],
+      "port": 5050
+    },
+    {
+      "name": "cloudapi",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-c", "import os; os.environ.setdefault('DATABASE_URL','sqlite:///./cloud/_web_demo.db'); import uvicorn; uvicorn.run('cloud.main:app', host='127.0.0.1', port=8098)"],
+      "port": 8098
+    },
+    {
+      "name": "webdash",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "web"],
+      "port": 3000
+    }
+  ]
+}
