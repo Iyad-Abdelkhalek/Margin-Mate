@@ -106,3 +106,39 @@ def test_batches_are_linked_to_their_order(db):
     linked = conn.execute("SELECT order_id, quantity_received FROM inventory_batches").fetchall()
     conn.close()
     assert linked == [(oid, 2)]
+
+
+# ── Idempotency ───────────────────────────────────────────────────────────────
+# save_order_record's comment ("_auto_add_inventory is idempotent per delivery")
+# was an assumption, not a guarantee: nothing checked whether an order had
+# already produced a lot, so any second pass over a delivered order stocked it
+# twice. The phantom lot then sat in the FIFO queue and got consumed by a later
+# sale, silently costing that sale at the wrong price.
+
+def test_stocking_a_delivered_order_twice_does_not_duplicate(db):
+    oid = _delivered_order(db, order_number="IDEM1")
+    before = _inv(db, "Booster Box")["quantity"]
+
+    # Second pass over the same delivered order — a re-scan, a duplicate
+    # delivery email, or the tracker and the parser both landing it.
+    conn = db.get_conn()
+    order = dict(conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone())
+    db._auto_add_inventory(conn, order)
+    conn.commit()
+    conn.close()
+
+    assert _inv(db, "Booster Box")["quantity"] == before, "stock was added twice"
+
+
+def test_stocking_twice_creates_no_second_fifo_lot(db):
+    oid = _delivered_order(db, order_number="IDEM2", item_description="Elite Trainer Box")
+
+    conn = db.get_conn()
+    order = dict(conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone())
+    db._auto_add_inventory(conn, order)
+    conn.commit()
+    lots = conn.execute(
+        "SELECT COUNT(*) n FROM inventory_batches WHERE order_id = ?", (oid,)).fetchone()["n"]
+    conn.close()
+
+    assert lots == 1, f"order produced {lots} FIFO lots; a phantom lot corrupts FIFO cost basis"

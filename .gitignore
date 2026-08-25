@@ -3,6 +3,7 @@ config.json
 
 # Database — contains personal order data
 orders.db
+orders.db.bak-*
 
 # Python cache
 __pycache__/

@@ -767,11 +767,24 @@ def _load_app_config():
 
 
 def _auto_add_inventory(conn, data: dict):
-    """Create or update an inventory entry — only for delivered orders."""
+    """Create or update an inventory entry — only for delivered orders.
+
+    Idempotent per order: an order that already produced a FIFO lot is skipped.
+    Eleven call sites can reach this (a delivery email, a status upgrade, the
+    courier tracker, an edit, a re-scan), and several can fire for the same
+    order. Without this guard the second pass stocks the goods again and leaves
+    a phantom lot in the FIFO queue, which a later sale then consumes — costing
+    that sale at a price for stock the user never bought.
+    """
     product_name = (data.get("item_description") or "").strip()
     if not product_name:
         return
     if (data.get("status") or "") != "delivered":
+        return
+    order_id = data.get("id")
+    if order_id is not None and conn.execute(
+        "SELECT 1 FROM inventory_batches WHERE order_id = ? LIMIT 1", (order_id,)
+    ).fetchone():
         return
     qty = int(data.get("quantity") or 1)
     amount = float(data.get("amount") or 0)
