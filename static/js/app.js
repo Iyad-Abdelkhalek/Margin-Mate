@@ -1172,7 +1172,10 @@ const App = (() => {
       const isPresale  = s.status === "presale";
       const revenue    = s.sale_price * s.quantity_sold;
       const cost       = s.cost_price * s.quantity_sold;
-      const profit     = revenue - cost - (s.shipping_cost || 0);
+      // Fees belong here: every other profit figure in the app nets them off
+      // (the sale modal's preview, get_stats, the analytics and tax SQL), so
+      // leaving them out made this card overstate every sale.
+      const profit     = revenue - cost - (s.shipping_cost || 0) - (s.fees || 0);
       const margin     = revenue > 0 ? profit / revenue : 0;
       const borderCls  = profit < 0 ? "ic--profit-neg" : margin >= 0.15 ? "ic--profit-high" : "ic--profit-mid";
       const profitCls  = profit >= 0 ? "green" : "red";
