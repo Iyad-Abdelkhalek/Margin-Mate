@@ -171,3 +171,40 @@ def test_fulfilling_a_presale_also_moves_its_preorder(db):
     row = [p for p in db.get_preorders(include_arrived=True) if p["id"] == pid][0]
     assert row["status"] == "arrived" and row["order_id"]
     assert [o for o in db.get_orders() if o["merchant"] == "EB Games"]
+
+
+# ── Double-arrival ────────────────────────────────────────────────────────────
+# Marking a pre-order arrived was guarded by reading its status and comparing,
+# then writing much later. Six rapid clicks put six requests in flight that all
+# read "pending" before any of them committed, so every one passed the guard:
+# six delivered orders, six FIFO lots, 6x the stock. The guard has to be the
+# write itself (UPDATE ... WHERE status != 'arrived'), not a prior read.
+
+def test_preorder_to_order_is_idempotent(db):
+    """The helper must not mint a second order for a pre-order that has one."""
+    pid = _preorder(db, order_number="EB-IDEM")
+    db.update_preorder(pid, {"status": "arrived"})
+
+    conn = db.get_conn()
+    row = dict(conn.execute("SELECT * FROM preorders WHERE id = ?", (pid,)).fetchone())
+    first = row["order_id"]
+    again = db._preorder_to_order(conn, row)
+    conn.commit()
+    n = conn.execute("SELECT COUNT(*) c FROM orders WHERE order_number = 'EB-IDEM'").fetchone()["c"]
+    conn.close()
+
+    assert again == first, "a second conversion minted a new order"
+    assert n == 1, f"{n} orders exist for one pre-order"
+
+
+def test_arriving_twice_does_not_double_the_stock(db):
+    pid = _preorder(db, order_number="EB-TWICE", quantity=24)
+    db.update_preorder(pid, {"status": "arrived"})
+    stock = lambda: next((i["quantity"] for i in db.get_inventory()
+                          if i["product_name"] == "One Piece - TCG - [OP-17] Booster"), 0)
+    assert stock() == 24
+
+    db.update_preorder(pid, {"status": "arrived"})
+    assert stock() == 24, "second arrival added the goods again"
+    orders = [o for o in db.get_orders() if o["order_number"] == "EB-TWICE"]
+    assert len(orders) == 1, f"{len(orders)} orders for one pre-order"

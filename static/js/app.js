@@ -2364,13 +2364,26 @@ const App = (() => {
     } else if (oEl) { oEl.innerHTML = ""; }
   }
 
+  // Double-submit guard. The server is authoritative — arrival is a conditional
+  // UPDATE that only one caller can win — but there's no reason to fire six
+  // requests before the first one answers, and the round trip is long enough
+  // that an impatient second click feels natural.
+  const _inFlight = new Set();
+  async function _once(key, fn) {
+    if (_inFlight.has(key)) return;
+    _inFlight.add(key);
+    try { return await fn(); } finally { _inFlight.delete(key); }
+  }
+
   async function markPreorderArrived(id) {
-    try {
-      await api.put(`/api/preorders/${id}`, { status: "arrived" });
-      toast("Arrived — it's an order now, and the stock is in inventory", "success");
-      // Orders too: the pre-order leaves this tab and turns up there.
-      loadPreorders(); loadInventory(); loadOrders(); loadStats();
-    } catch(e) { toast(e.message, "error"); }
+    return _once(`preorder-arrived-${id}`, async () => {
+      try {
+        await api.put(`/api/preorders/${id}`, { status: "arrived" });
+        toast("Arrived — it's an order now, and the stock is in inventory", "success");
+        // Orders too: the pre-order leaves this tab and turns up there.
+        loadPreorders(); loadInventory(); loadOrders(); loadStats();
+      } catch(e) { toast(e.message, "error"); }
+    });
   }
 
   async function duplicatePreorder(id) {
@@ -2924,16 +2937,18 @@ const App = (() => {
     if (!confirm(`Mark "${p.product_name || "this presale"}" as arrived?\n\n`
                  + `The order's stock comes into inventory and ${p.quantity} unit(s) `
                  + `are sold to ${p.customer} at ${fmtMoney(p.sale_price)} each.`)) return;
-    try {
-      // Send the date from here: the server stamps UTC, which is still
-      // yesterday for an AU seller doing this before ~10am.
-      const today = new Date();
-      const local = new Date(today.getTime() - today.getTimezoneOffset() * 60000)
-        .toISOString().slice(0, 10);
-      const r = await api.post(`/api/presales/${id}/arrived`, { sale_date: local });
-      toast(`Arrived — sold ${r.quantity} at ${fmtMoney(r.unit_cost)} cost each`, "success");
-      loadPresales(); loadInventory(); loadSalesTab(); loadStats(); loadOrders();
-    } catch (e) { toast(e.message, "error"); }
+    return _once(`presale-arrived-${id}`, async () => {
+      try {
+        // Send the date from here: the server stamps UTC, which is still
+        // yesterday for an AU seller doing this before ~10am.
+        const today = new Date();
+        const local = new Date(today.getTime() - today.getTimezoneOffset() * 60000)
+          .toISOString().slice(0, 10);
+        const r = await api.post(`/api/presales/${id}/arrived`, { sale_date: local });
+        toast(`Arrived — sold ${r.quantity} at ${fmtMoney(r.unit_cost)} cost each`, "success");
+        loadPresales(); loadInventory(); loadSalesTab(); loadStats(); loadOrders();
+      } catch (e) { toast(e.message, "error"); }
+    });
   }
 
   async function setPresaleStatus(id, status) {

@@ -2630,6 +2630,16 @@ def _preorder_to_order(conn, preorder: dict, add_stock=True):
     product_name = (preorder.get("product_name") or "").strip()
     if not product_name:
         return None
+
+    # Already converted: hand back the order it made rather than minting a
+    # second one. The caller's status check happens before its write, so two
+    # arrivals racing each other can both reach here believing they're first.
+    existing_order = preorder.get("order_id")
+    if existing_order and conn.execute(
+        "SELECT 1 FROM orders WHERE id = ?", (existing_order,)
+    ).fetchone():
+        return existing_order
+
     qty = int(preorder.get("quantity") or 1)
     amount = round(qty * float(preorder.get("unit_cost") or 0), 2)
     when = (preorder.get("arrived_at") or _now())[:10]
@@ -2715,7 +2725,17 @@ def update_preorder(item_id, data: dict):
         return False
     set_clause = ", ".join(f"{k} = ?" for k in fields)
     vals = list(fields.values()) + [item_id]
-    conn.execute(f"UPDATE preorders SET {set_clause} WHERE id = ?", vals)
+    # The arrival guard has to BE the write. Checking the status in a separate
+    # read lets concurrent requests — six impatient clicks on ✓ Arrived — all
+    # see "pending" before any of them commits, and every one then lands the
+    # stock again. Making the status change conditional means SQLite settles
+    # it: exactly one UPDATE matches, and the losers do no work.
+    guard = " AND status != 'arrived'" if transitioning_to_arrived else ""
+    cur = conn.execute(f"UPDATE preorders SET {set_clause} WHERE id = ?{guard}", vals)
+    if transitioning_to_arrived and cur.rowcount == 0:
+        conn.commit()
+        conn.close()
+        return True
 
     if transitioning_to_arrived:
         # Becomes a delivered order, which brings the stock in with it. The
