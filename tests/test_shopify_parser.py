@@ -129,3 +129,56 @@ def test_shopify_is_registered_for_email_scanning():
     cfg = json.loads((pathlib.Path(__file__).resolve().parent.parent
                       / "config.example.json").read_text(encoding="utf-8"))
     assert "shopifyemail.com" in cfg["merchants"]["Shopify"]["sender_patterns"]
+
+
+# ── A Shopify store on its own domain ─────────────────────────────────────────
+# Select Cards runs on Shopify — same plain-text template, same "Order summary"
+# block, same "<name> × <qty>" line — but sends from selectcards.com.au, where
+# nothing in the address says "Shopify". So the template parsed fine while
+# find_parser returned None and the email was never picked up. Custom-domain
+# stores need their domain registered; they do NOT need a parser of their own.
+
+def _selectcards():
+    import email
+    return email.message_from_bytes(
+        (FIXTURES / "selectcards_confirmed.eml").read_bytes())
+
+
+def test_a_custom_domain_shopify_store_is_routed_to_the_shopify_parser():
+    assert isinstance(rp.find_parser(_selectcards()), rp.ShopifyParser)
+
+
+def test_select_cards_order_parses_end_to_end():
+    rec = rp.parse_order_email(_selectcards())
+    assert rec.merchant == "Select Cards"      # display name, never "Shopify"
+    assert rec.order_number == "SA100291579"
+    assert rec.status == "confirmed"
+    assert rec.total == 265.85                 # 250.00 goods + 15.85 postage
+    assert rec.currency == "AUD"
+    assert not rec.needs_review
+
+
+def test_select_cards_line_total_is_divided_into_a_unit_price():
+    """Shopify prints the LINE total beside the quantity, not the unit price."""
+    item = rp.parse_order_email(_selectcards()).items[0]
+    assert item.name == "2026 NRL Brilliance Box"
+    assert item.quantity == 2
+    assert item.unit_price == 125.0            # 250.00 / 2, not 250.00
+
+
+def test_select_cards_domain_is_registered_for_email_scanning():
+    import json
+    cfg = json.loads((pathlib.Path(__file__).resolve().parent.parent
+                      / "config.example.json").read_text(encoding="utf-8"))
+    assert "selectcards.com.au" in cfg["merchants"]["Shopify"]["sender_patterns"], \
+        "IMAP search uses config sender_patterns; the class tuple alone won't fetch it"
+
+
+def test_the_select_cards_fixture_carries_no_personal_details():
+    import re
+    body = (FIXTURES / "selectcards_confirmed.eml").read_text(encoding="utf-8", errors="replace")
+    norm = re.sub(r"=\r?\n", "", body)
+    norm = re.sub(r"=[cC]2=[aA]0|=20", " ", norm)
+    for leak in ("REDACTED",):
+        assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
+        assert leak.lower() not in norm.lower(), f"{leak} left, hidden by encoding"

@@ -1228,7 +1228,14 @@ class ShopifyParser(BaseRetailerParser):
     merchant = "Shopify"
     # t.shopifyemail.com is Shopify Email's sending domain; myshopify.com
     # covers stores that never set up a custom sender.
-    sender_domains = ("shopifyemail.com", "myshopify.com", "shopify.com")
+    #
+    # A store that sends from its OWN domain still uses this template, but
+    # nothing in the address says "Shopify", so each one has to be named here
+    # (and in config.json's Shopify sender_patterns, which is what the IMAP
+    # search actually looks for). Add the domain, not a new parser — the
+    # merchant still comes from the sender's display name.
+    sender_domains = ("shopifyemail.com", "myshopify.com", "shopify.com",
+                      "selectcards.com.au")
 
     _ORDER_RE = re.compile(r"Order\s*#\s*([A-Za-z0-9][A-Za-z0-9-]{2,})", re.IGNORECASE)
     # "Total" then the amount on its own line; the currency code follows it.

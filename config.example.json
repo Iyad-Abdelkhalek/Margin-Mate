@@ -88,7 +88,8 @@
       "sender_patterns": [
         "myshopify.com",
         "shopify.com",
-        "shopifyemail.com"
+        "shopifyemail.com",
+        "selectcards.com.au"
       ],
       "enabled": true
     },
