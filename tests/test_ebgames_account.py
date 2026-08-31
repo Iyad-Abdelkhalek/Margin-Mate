@@ -123,3 +123,86 @@ def test_real_pages_are_not_mistaken_for_a_challenge():
     assert eb.is_challenge(_fixture("order_history_sample.html")) is False
     assert eb.is_challenge(_fixture("open_preorders.html")) is False
     assert eb.is_challenge(_fixture("signed_out.html")) is False
+
+
+# ── The sign-in window has to be visible ──────────────────────────────────────
+# Sync parks Chrome at --window-position=-32000,-32000 so it never steals
+# focus, and Chrome stores the last position in the profile. So the sign-in
+# window — the one thing the user must type into — reopened off-screen, and
+# "Connect" looked like it did nothing. Observed live at left=-3170.
+
+def test_signin_launch_pins_the_window_on_screen(monkeypatch):
+    captured = {}
+
+    def fake_popen(args, **kw):
+        captured["args"] = args
+        raise SystemExit                      # stop before a real Chrome starts
+
+    monkeypatch.setattr(eb.shutil, "which", lambda *_a, **_k: "chrome.exe")
+    monkeypatch.setattr(eb.subprocess, "Popen", fake_popen)
+    with pytest.raises(SystemExit):
+        eb._launch_chrome({"ebgames": {"background": True}}, url=eb.SIGN_IN_URL)
+
+    pos = [a for a in captured["args"] if a.startswith("--window-position")]
+    assert pos == [f"--window-position={eb._VISIBLE_POS[0]},{eb._VISIBLE_POS[1]}"], (
+        "sign-in must pin an on-screen position; without it Chrome restores the "
+        f"off-screen one the profile remembers. Got: {pos}"
+    )
+
+
+def test_sync_still_runs_off_screen(monkeypatch):
+    """The focus-stealing fix must not regress: sync stays parked."""
+    captured = {}
+
+    def fake_popen(args, **kw):
+        captured["args"] = args
+        raise SystemExit
+
+    monkeypatch.setattr(eb.shutil, "which", lambda *_a, **_k: "chrome.exe")
+    monkeypatch.setattr(eb.subprocess, "Popen", fake_popen)
+    with pytest.raises(SystemExit):
+        eb._launch_chrome({"ebgames": {"background": True}}, url=eb.ORDER_HISTORY_URL)
+
+    assert "--window-position=-32000,-32000" in captured["args"]
+
+
+def test_show_window_moves_and_raises():
+    """Reposition via CDP, then raise. Both are best-effort but both must fire."""
+    sent, fronted = [], []
+
+    class Session:
+        def send(self, method, params=None):
+            sent.append((method, params))
+            return {"windowId": 1}
+
+    class Ctx:
+        def new_cdp_session(self, _page):
+            return Session()
+
+    class Page:
+        context = Ctx()
+        def bring_to_front(self):
+            fronted.append(True)
+
+    eb._show_window(Page())
+
+    methods = [m for m, _ in sent]
+    assert "Browser.getWindowForTarget" in methods
+    bounds = next(p for m, p in sent if m == "Browser.setWindowBounds")["bounds"]
+    assert (bounds["left"], bounds["top"]) == eb._VISIBLE_POS
+    assert bounds["windowState"] == "normal"      # un-minimise as well as move
+    assert fronted, "window was moved but never raised"
+
+
+def test_show_window_survives_a_cdp_failure():
+    """A browser that won't move is no reason to fail the sign-in."""
+    class Ctx:
+        def new_cdp_session(self, _page):
+            raise RuntimeError("no CDP")
+
+    class Page:
+        context = Ctx()
+        def bring_to_front(self):
+            raise RuntimeError("no focus")
+
+    eb._show_window(Page())      # must not raise

@@ -330,6 +330,36 @@ def _find_chrome():
     return shutil.which("chrome") or shutil.which("chrome.exe")
 
 
+_VISIBLE_POS = (60, 60)
+_VISIBLE_SIZE = (1280, 900)
+
+
+def _show_window(page):
+    """Drag the managed window back on-screen and raise it.
+
+    Sync parks Chrome off-screen so it never steals focus, and Chrome remembers
+    that position in the profile. Signing in is the one thing the user must be
+    able to see, so don't trust wherever the window happens to be — put it
+    somewhere visible. Best-effort: failing to move it is not worth failing the
+    sign-in over, since the window may well be visible already.
+    """
+    try:
+        session = page.context.new_cdp_session(page)
+        window_id = session.send("Browser.getWindowForTarget")["windowId"]
+        session.send("Browser.setWindowBounds", {
+            "windowId": window_id,
+            "bounds": {"left": _VISIBLE_POS[0], "top": _VISIBLE_POS[1],
+                       "width": _VISIBLE_SIZE[0], "height": _VISIBLE_SIZE[1],
+                       "windowState": "normal"},
+        })
+    except Exception as e:                       # noqa: BLE001 - best effort
+        logger.warning("Could not reposition the EB Games window: %s", e)
+    try:
+        page.bring_to_front()
+    except Exception as e:                       # noqa: BLE001 - best effort
+        logger.warning("Could not raise the EB Games window: %s", e)
+
+
 def _launch_chrome(cfg, url=ORDER_HISTORY_URL):
     """Start our own Chrome with the debug port + persistent profile, detached so
     it outlives the app process."""
@@ -353,6 +383,12 @@ def _launch_chrome(cfg, url=ORDER_HISTORY_URL):
                        "Chrome. Using background (off-screen) mode instead.")
     if (opts.get("background") or opts.get("headless")) and url != SIGN_IN_URL:
         args += ["--window-position=-32000,-32000"]
+    elif url == SIGN_IN_URL:
+        # Pin it on-screen. Chrome stores the last window position in the
+        # profile, so once a background sync has parked this profile off-screen
+        # every later launch reopens there — including the one window the user
+        # actually has to type into.
+        args += [f"--window-position={_VISIBLE_POS[0]},{_VISIBLE_POS[1]}"]
     args.append(url)
     logger.info("Launching Chrome for EB Games on port %s", port)
     if os.name == "nt":
@@ -393,11 +429,15 @@ def open_signin(cfg: dict) -> str:
         _launch_chrome(cfg, url=SIGN_IN_URL)
         return "Chrome opened — sign in to EB Games, then press Sync."
 
+    # Chrome is already up — most likely the one a background sync left parked
+    # off-screen. Navigating it is not enough; it has to be moved somewhere the
+    # user can actually see and raised above the app window.
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         browser, page = _attach(pw, cfg)
         try:
             page.goto(SIGN_IN_URL, wait_until="domcontentloaded", timeout=60000)
+            _show_window(page)
         finally:
             browser.close()
     return "Chrome opened — sign in to EB Games, then press Sync."
