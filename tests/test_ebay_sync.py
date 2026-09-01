@@ -180,3 +180,124 @@ def test_a_transient_rate_limit_recovers(monkeypatch):
     monkeypatch.setattr(ebay_api.time, "sleep", lambda s: None)
     out = ebay_api.get_orders("tok", modified_since="2026-09-01T00:00:00.000Z")
     assert [o["orderId"] for o in out] == ["ok"]
+
+
+# ── Mapping a sold order into a sale ──────────────────────────────────────────
+import json
+import pathlib
+
+FIX = pathlib.Path(__file__).resolve().parent / "fixtures" / "ebay"
+
+
+def _fixture(name):
+    return json.loads((FIX / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def _inv(db, name, sku=None, qty=10, cost=10.0):
+    conn = db.get_conn()
+    conn.execute("INSERT INTO inventory (product_name, sku, quantity, cost_price, sale_price) "
+                 "VALUES (?,?,0,0,0)", (name, sku))
+    inv_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    db._insert_inventory_batch(conn, inv_id, qty, cost)
+    db._recompute_inventory_from_batches(conn, inv_id)
+    conn.commit(); conn.close()
+    return inv_id
+
+
+def test_a_shipped_order_becomes_a_completed_sale(db):
+    import ebay_sync
+    _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box", sku="PKMN-ETB-30TH")
+    ebay_sync.apply_order(db, _fixture("single_shipped"))
+
+    s = db.get_sales()[0]
+    assert s["source"] == "ebay"
+    assert s["ebay_order_id"] == "12-34567-89012"
+    assert s["status"] == "completed"
+    assert s["provisional"] == 0
+    assert s["sale_price"] * s["quantity_sold"] == 120.00
+    assert s["buyer_state"] == "VIC"
+    assert s["tracking_number"] == "36CWQ0000001"
+
+
+def test_our_own_postage_is_unknown_not_zero(db):
+    """The buyer paid 12.00; what it cost US to post is a different number."""
+    import ebay_sync
+    _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box", sku="PKMN-ETB-30TH")
+    ebay_sync.apply_order(db, _fixture("single_shipped"))
+    assert db.get_sales()[0]["shipping_cost"] is None
+
+
+def test_real_fees_are_preferred_over_the_model(db):
+    import ebay_sync
+    _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box", sku="PKMN-ETB-30TH")
+    ebay_sync.apply_order(db, _fixture("single_shipped"))
+    s = db.get_sales()[0]
+    assert s["fees"] == 22.28          # eBay's own: 17.99 FVF + 4.29 promoted
+    assert s["fees_estimated"] == 0
+
+
+def test_the_model_fills_in_when_ebay_reports_no_fees(db):
+    import ebay_sync, ebay_fees
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    ebay_sync.apply_order(db, _fixture("multi_unshipped"))
+    s = next(x for x in db.get_sales() if x["ebay_line_item_id"] == "2000000001")
+    assert s["fees_estimated"] == 1
+    assert s["fees"] == ebay_fees.calculate(50.00)
+
+
+def test_an_unmatched_line_goes_to_review_not_a_guess(db):
+    import ebay_sync
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    ebay_sync.apply_order(db, _fixture("multi_unshipped"))
+
+    refs = [r["ref"] for r in db.get_review_items()]
+    assert "12-34567-89013:2000000002" in refs
+    assert not any(s["ebay_line_item_id"] == "2000000002" for s in db.get_sales())
+
+
+def test_a_review_item_keeps_the_payload_so_it_can_be_actioned(db):
+    import ebay_sync
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    ebay_sync.apply_order(db, _fixture("multi_unshipped"))
+    item = next(r for r in db.get_review_items() if r["ref"].endswith("2000000002"))
+    assert json.loads(item["payload"])["sku"] == "UNKNOWN-SKU-XYZ"
+
+
+def test_resyncing_updates_and_never_duplicates(db):
+    import ebay_sync
+    _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box", sku="PKMN-ETB-30TH")
+    for _ in range(3):
+        ebay_sync.apply_order(db, _fixture("single_shipped"))
+    assert len(db.get_sales()) == 1
+
+
+def test_resyncing_does_not_drain_the_stock_again(db):
+    """The cost basis is taken once; an update must not re-consume FIFO."""
+    import ebay_sync
+    inv_id = _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box",
+                  sku="PKMN-ETB-30TH", qty=10, cost=40.0)
+    for _ in range(3):
+        ebay_sync.apply_order(db, _fixture("single_shipped"))
+    conn = db.get_conn()
+    remaining = conn.execute("SELECT SUM(quantity_remaining) FROM inventory_batches "
+                             "WHERE inventory_id = ?", (inv_id,)).fetchone()[0]
+    conn.close()
+    assert remaining == 9, f"three syncs consumed {10 - remaining} units"
+
+
+def test_a_matched_line_consumes_fifo_at_lot_cost(db):
+    import ebay_sync
+    inv_id = _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box",
+                  sku="PKMN-ETB-30TH", qty=10, cost=40.0)
+    ebay_sync.apply_order(db, _fixture("single_shipped"))
+    assert db.get_sales()[0]["cost_price"] == 40.0
+
+
+def test_an_unshipped_line_is_provisional(db):
+    import ebay_sync
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    ebay_sync.apply_order(db, _fixture("multi_unshipped"))
+    s = next(x for x in db.get_sales() if x["ebay_line_item_id"] == "2000000001")
+    assert s["status"] == "presale"
+    assert s["provisional"] == 1
+    assert s["shipping_cost"] is None

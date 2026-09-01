@@ -3,6 +3,7 @@ import sqlite3
 import json
 import logging
 import sys
+import logging
 from datetime import datetime, timezone, timedelta, date
 
 import paths
@@ -16,6 +17,9 @@ def _today():
     return datetime.now(timezone.utc).date().isoformat()
 
 DB_PATH = os.path.join(paths.get_data_dir(), "orders.db")
+
+
+logger = logging.getLogger("margin_mate.database")
 
 
 def get_conn():
@@ -3049,6 +3053,85 @@ def find_inventory_for_ebay(sku=None, listing_id=None, title=None):
         return None
     finally:
         conn.close()
+
+
+_EBAY_SALE_UPDATABLE = ("status", "provisional", "fees", "fees_estimated",
+                        "tracking_number", "carrier", "sale_price", "quantity_sold")
+
+
+def upsert_ebay_sale(data: dict):
+    """Create the sale on first sight; update it on every later sync.
+
+    Returns True when created. Cost basis is taken by record_sale exactly as a
+    manual sale does, so FIFO behaves identically -- and is deliberately NOT
+    re-taken on update, or every re-sync would drain the stock again.
+
+    shipping_cost is never passed: NULL means "not yet known", while 0 would
+    read as free postage and quietly inflate profit.
+    """
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT id FROM sales WHERE ebay_order_id = ? AND ebay_line_item_id = ?",
+        (data["ebay_order_id"], data["ebay_line_item_id"])).fetchone()
+    conn.close()
+
+    if row:
+        sets = {k: data[k] for k in _EBAY_SALE_UPDATABLE if k in data}
+        if not sets:
+            return False
+        conn = get_conn()
+        conn.execute(f"UPDATE sales SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+                     list(sets.values()) + [row["id"]])
+        conn.commit()
+        conn.close()
+        return False
+
+    sale_id, err = record_sale({
+        "inventory_id": data["inventory_id"],
+        "product_name": data.get("product_name"),
+        "quantity_sold": data["quantity_sold"],
+        "sale_price": data["sale_price"],
+        "sale_date": data.get("sale_date"),
+        "platform": "eBay",
+        "order_ref": data.get("order_ref"),
+        "fees": data.get("fees") or 0,
+        "status": "completed" if data.get("status") == "completed" else "presale",
+    })
+    if err:
+        logger.warning("eBay sale %s not recorded: %s", data.get("ebay_order_id"), err)
+        return False
+
+    extra = {k: data.get(k) for k in
+             ("source", "ebay_order_id", "ebay_line_item_id", "ebay_listing_id",
+              "buyer_state", "buyer_postcode", "fees_estimated", "provisional",
+              "tracking_number", "carrier")}
+    # record_sale coerces a missing shipping_cost to 0, which would read as free
+    # postage. What the BUYER paid is not what posting it cost us, and eBay
+    # cannot tell us that -- so it is unknown until the user says otherwise.
+    extra["shipping_cost"] = None
+    conn = get_conn()
+    conn.execute(f"UPDATE sales SET {', '.join(f'{k} = ?' for k in extra)} WHERE id = ?",
+                 list(extra.values()) + [sale_id])
+    conn.commit()
+    conn.close()
+    return True
+
+
+def reverse_ebay_sale(ebay_order_id, ebay_line_item_id):
+    """Cancellation or refund: undo the sale and return its units to their lots.
+
+    Returns False when there is no sale to reverse, which is what makes a
+    repeated cancellation harmless rather than restoring the stock twice.
+    """
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT id FROM sales WHERE ebay_order_id = ? AND ebay_line_item_id = ?",
+        (ebay_order_id, ebay_line_item_id)).fetchone()
+    conn.close()
+    if not row:
+        return False
+    delete_sale(row["id"])
+    return True
 
 
 def get_preorder_stats():
