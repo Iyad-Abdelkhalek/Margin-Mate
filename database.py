@@ -503,6 +503,16 @@ def init_db():
         );
     """)
 
+    c.execute("""CREATE TABLE IF NOT EXISTS sale_lot_consumption (
+        id INTEGER PRIMARY KEY,
+        sale_id INTEGER NOT NULL,
+        batch_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL,
+        cost_per_unit REAL NOT NULL,
+        created_at TEXT
+    )""")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_slc_sale ON sale_lot_consumption(sale_id)")
+
     conn.commit()
     conn.close()
 
@@ -632,7 +642,15 @@ def _fifo_cost(conn, inventory_id, qty):
 
 
 def _consume_fifo_batches(conn, inventory_id, qty):
-    """Consume qty units from FIFO batches oldest-first; return total cost consumed."""
+    """Consume qty units from FIFO batches oldest-first.
+
+    Returns (total_cost_consumed, taken_lots), where taken_lots is a list of
+    {"batch_id", "quantity", "cost_per_unit"} dicts recording exactly which
+    lots were drawn from and how much -- the record a later reversal needs to
+    put the units back where they came from. Any shortfall consumed at the
+    inventory item's blended cost_price (no lot covers it) is reflected only
+    in the total, not in taken_lots -- there is no lot to return those units to.
+    """
     batches = conn.execute(
         "SELECT id, quantity_remaining, cost_per_unit FROM inventory_batches "
         "WHERE inventory_id = ? AND quantity_remaining > 0 ORDER BY received_at ASC, id ASC",
@@ -640,6 +658,7 @@ def _consume_fifo_batches(conn, inventory_id, qty):
     ).fetchall()
     remaining = qty
     total = 0.0
+    taken_lots = []
     for b in batches:
         take = min(remaining, b["quantity_remaining"])
         total += take * b["cost_per_unit"]
@@ -647,13 +666,14 @@ def _consume_fifo_batches(conn, inventory_id, qty):
             "UPDATE inventory_batches SET quantity_remaining = quantity_remaining - ? WHERE id = ?",
             (take, b["id"]),
         )
+        taken_lots.append({"batch_id": b["id"], "quantity": take, "cost_per_unit": b["cost_per_unit"]})
         remaining -= take
         if remaining <= 0:
             break
     if remaining > 0:
         inv = conn.execute("SELECT cost_price FROM inventory WHERE id = ?", (inventory_id,)).fetchone()
         total += remaining * float(inv["cost_price"] or 0)
-    return round(total, 4)
+    return round(total, 4), taken_lots
 
 
 def get_fifo_cost(inventory_id, qty):
@@ -1397,8 +1417,9 @@ def mark_presale_arrived(presale_id, sale_date=None):
                 inventory_id = inv["id"] if inv else None
 
         # 3. Sell the presold units at the agreed price.
+        taken_lots = []          # stays empty when there is no stock row to draw from
         if inventory_id:
-            fifo_total = _consume_fifo_batches(conn, inventory_id, qty)
+            fifo_total, taken_lots = _consume_fifo_batches(conn, inventory_id, qty)
             unit_cost = round(fifo_total / qty, 4) if qty else 0
             conn.execute(
                 "UPDATE inventory SET quantity = MAX(0, quantity - ?), updated_at = ? WHERE id = ?",
@@ -1427,6 +1448,16 @@ def mark_presale_arrived(presale_id, sale_date=None):
              float(presale.get("fees") or 0)),
         )
         sale_id = c.lastrowid
+
+        # This path inserts its sale directly rather than through record_sale,
+        # so it has to record the FIFO draw itself -- otherwise reversing this
+        # sale falls back to the quantity-only restore that drifts stock.
+        if taken_lots:
+            c.executemany(
+                "INSERT INTO sale_lot_consumption "
+                "(sale_id, batch_id, quantity, cost_per_unit, created_at) VALUES (?,?,?,?,?)",
+                [(sale_id, t["batch_id"], t["quantity"], t["cost_per_unit"], _now())
+                 for t in taken_lots])
 
         now = _now()
         conn.execute(
@@ -2347,9 +2378,10 @@ def record_sale(data: dict):
     sale_price = round(float(data.get("sale_price") or 0) / qty, 4) if qty > 0 else 0
     product_name = (item["product_name"] if item else None) or data.get("product_name") or ""
 
+    taken_lots = []
     if not is_presale and inventory_id and item:
         # FIFO: consume oldest batches and use their actual cost
-        fifo_total = _consume_fifo_batches(conn, inventory_id, qty)
+        fifo_total, taken_lots = _consume_fifo_batches(conn, inventory_id, qty)
         cost_price = round(fifo_total / qty, 4) if qty else 0
     else:
         cost_price = float(item["cost_price"] if item else (data.get("cost_price") or 0))
@@ -2386,6 +2418,15 @@ def record_sale(data: dict):
         )
 
     sale_id = c.lastrowid
+
+    if taken_lots:
+        now = _now()
+        c.executemany(
+            "INSERT INTO sale_lot_consumption "
+            "(sale_id, batch_id, quantity, cost_per_unit, created_at) VALUES (?,?,?,?,?)",
+            [(sale_id, t["batch_id"], t["quantity"], t["cost_per_unit"], now)
+             for t in taken_lots])
+
     conn.commit()
     conn.close()
     return sale_id, None
@@ -2556,15 +2597,46 @@ def rebuild_tracking_urls():
     return len(rows)
 
 
+def _restore_sale_lots(conn, sale_id):
+    """Put a sale's units back in the lots they came from.
+
+    Returns True when the lots were restored, False when this sale predates the
+    consumption ledger -- its lots are unknowable, so the caller falls back to
+    restoring inventory.quantity rather than inventing one.
+    """
+    rows = conn.execute(
+        "SELECT batch_id, quantity FROM sale_lot_consumption WHERE sale_id = ?",
+        (sale_id,)).fetchall()
+    if not rows:
+        return False
+    inv_ids = set()
+    for r in rows:
+        conn.execute(
+            "UPDATE inventory_batches SET quantity_remaining = quantity_remaining + ? "
+            "WHERE id = ?", (r["quantity"], r["batch_id"]))
+        row = conn.execute("SELECT inventory_id FROM inventory_batches WHERE id = ?",
+                           (r["batch_id"],)).fetchone()
+        if row:
+            inv_ids.add(row["inventory_id"])
+    conn.execute("DELETE FROM sale_lot_consumption WHERE sale_id = ?", (sale_id,))
+    for inv_id in inv_ids:
+        _recompute_inventory_from_batches(conn, inv_id)
+    return True
+
+
 def delete_sale(sale_id):
     conn = get_conn()
     sale = conn.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone()
     # Only restore inventory if the sale was actually fulfilled (not a presale)
     if sale and sale["inventory_id"] and (sale["status"] or "completed") == "completed":
-        conn.execute(
-            "UPDATE inventory SET quantity = quantity + ?, updated_at = ? WHERE id = ?",
-            (sale["quantity_sold"], _now(), sale["inventory_id"]),
-        )
+        # Exact restore when we know the lots; otherwise the legacy behaviour,
+        # which leaves quantity and lots out of step but is the best available
+        # for a sale recorded before the ledger existed.
+        if not _restore_sale_lots(conn, sale_id):
+            conn.execute(
+                "UPDATE inventory SET quantity = quantity + ?, updated_at = ? WHERE id = ?",
+                (sale["quantity_sold"], _now(), sale["inventory_id"]),
+            )
     conn.execute("DELETE FROM sales WHERE id = ?", (sale_id,))
     conn.commit()
     conn.close()
