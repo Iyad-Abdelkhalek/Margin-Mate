@@ -43,3 +43,28 @@ def test_backend_profit_sql_nets_fees_everywhere():
     assert sums, "profit SQL not found"
     for s in sums:
         assert "fees" in s, f"profit SQL omits fees: {s}"
+
+
+# ── Provisional sales ─────────────────────────────────────────────────────────
+# An eBay sale that has not shipped has no known postage cost. Showing its
+# margin as settled would let unshipped orders quietly inflate reported profit,
+# which is the whole reason shipping_cost stays NULL rather than 0.
+
+def test_a_provisional_sale_is_marked_on_the_card():
+    src = APP_JS.read_text(encoding="utf-8")
+    assert 'const provisional = !!s.provisional;' in src
+    assert 'badge-provisional' in src
+
+
+def test_a_provisional_profit_is_shown_as_an_estimate():
+    """The tilde is what stops it reading as a settled number."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert '${provisional ? "~" : ""}' in src
+
+
+def test_the_sales_card_shows_where_a_sale_came_from():
+    """'Synced', not 'eBay' — the platform badge already says eBay, so the chip
+    has to carry the thing it does not: hand-entered vs pulled automatically."""
+    src = APP_JS.read_text(encoding="utf-8")
+    assert 's.source === "ebay"' in src
+    assert ">Synced</span>" in src

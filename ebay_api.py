@@ -2,6 +2,7 @@
 
 import base64
 import json
+import time
 import re
 import urllib.request
 import urllib.parse
@@ -46,6 +47,10 @@ def _basic_auth(client_id, client_secret):
     return base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
 
 
+class EbayRateLimited(RuntimeError):
+    """eBay asked us to slow down, or is briefly unavailable. Worth retrying."""
+
+
 def _get(url, headers):
     req = urllib.request.Request(url, headers=headers)
     try:
@@ -53,6 +58,10 @@ def _get(url, headers):
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
         body = e.read().decode()
+        # 429 and 5xx are transient; everything else is our problem to fix, not
+        # something a retry will help with.
+        if e.code == 429 or e.code >= 500:
+            raise EbayRateLimited(f"eBay API {e.code}: {body}")
         raise RuntimeError(f"eBay API {e.code}: {body}")
 
 
@@ -118,98 +127,47 @@ def refresh_access_token(client_id, client_secret, refresh_tok, env="sandbox"):
 
 # ── Order fetching ────────────────────────────────────────────────────────────
 
-def get_orders(access_token, env="sandbox", days_back=30):
-    """Fetch all orders from the last N days, handling pagination."""
+_MAX_ATTEMPTS = 5
+
+
+def get_orders(access_token, env="sandbox", modified_since=None, days_back=30):
+    """Sold orders modified since `modified_since` (ISO-8601 Z), paginated.
+
+    Filters on lastmodifieddate, not creationdate: an order's fulfilment,
+    cancellation or refund changes it long after it was created, and those
+    transitions are exactly what sync exists to notice.
+
+    Raises EbayRateLimited once backoff is exhausted. The caller must NOT
+    advance its cursor on that -- the unread window would be skipped forever.
+    """
     urls = _urls(env)
-    since = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime(
-        "%Y-%m-%dT%H:%M:%S.000Z"
-    )
-    all_orders = []
-    limit  = 50
-    offset = 0
+    if not modified_since:
+        modified_since = (datetime.now(timezone.utc)
+                          - timedelta(days=days_back)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    all_orders, limit, offset = [], 50, 0
+    headers = {"Authorization": f"Bearer {access_token}",
+               "Content-Type": "application/json"}
     while True:
         qs = urllib.parse.urlencode({
-            "filter": f"creationdate:[{since}..]",
+            "filter": f"lastmodifieddate:[{modified_since}..]",
             "limit":  limit,
             "offset": offset,
         })
-        data = _get(
-            f"{urls['orders']}?{qs}",
-            {
-                "Authorization":  f"Bearer {access_token}",
-                "Content-Type":   "application/json",
-            },
-        )
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                data = _get(f"{urls['orders']}?{qs}", headers)
+                break
+            except EbayRateLimited:
+                if attempt == _MAX_ATTEMPTS - 1:
+                    raise
+                time.sleep(2 ** attempt)
         batch = data.get("orders", [])
         all_orders.extend(batch)
         if len(batch) < limit:
             break
         offset += limit
     return all_orders
-
-
-# ── Order mapping ─────────────────────────────────────────────────────────────
-
-def map_order(ebay_order):
-    """Map an eBay order dict to the Margin Mate orders schema."""
-    # Status
-    fulfill_status = ebay_order.get("orderFulfillmentStatus", "NOT_STARTED")
-    cancel_state   = ebay_order.get("cancelStatus", {}).get("cancelState", "")
-
-    if cancel_state in ("CANCEL_REQUESTED", "COMPLETED"):
-        status = "cancelled"
-    elif fulfill_status == "FULFILLED":
-        status = "delivered"
-    elif fulfill_status == "IN_PROGRESS":
-        status = "shipped"
-    else:
-        status = "confirmed"
-
-    # Line items → description + qty
-    line_items = ebay_order.get("lineItems", [])
-    if len(line_items) == 1:
-        description = line_items[0].get("title", "")
-        qty = int(line_items[0].get("quantity", 1))
-    elif line_items:
-        titles = [li.get("title", "") for li in line_items[:3]]
-        description = "; ".join(t for t in titles if t)
-        if len(line_items) > 3:
-            description += f" +{len(line_items) - 3} more"
-        qty = sum(int(li.get("quantity", 1)) for li in line_items)
-    else:
-        description = ebay_order.get("orderId", "")
-        qty = 1
-
-    # Amount
-    pricing = ebay_order.get("pricingSummary", {})
-    total   = pricing.get("total", {})
-    amount  = float(total.get("value", 0))
-
-    # Tracking from first fulfillment instruction
-    tracking_number = None
-    carrier         = None
-    for f in ebay_order.get("fulfillmentStartInstructions", []):
-        step = f.get("shippingStep", {})
-        if step.get("trackingNumber"):
-            tracking_number = step["trackingNumber"]
-            carrier = step.get("shippingCarrierCode")
-            break
-
-    order_date = ebay_order.get("creationDate", "")[:10]
-
-    return {
-        "merchant":        "eBay",
-        "order_number":    ebay_order.get("orderId", ""),
-        "status":          status,
-        "item_description": description,
-        "amount":          amount,
-        "currency":        total.get("currency", "AUD"),
-        "order_date":      order_date,
-        "tracking_number": tracking_number,
-        "carrier":         carrier,
-        "email_uid":       f"ebay-{ebay_order.get('orderId', '')}",
-        "quantity":        qty,
-    }
 
 
 # ── Browse / Market Research API (application token) ───────────────────────────

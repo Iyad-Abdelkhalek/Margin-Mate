@@ -1,0 +1,48 @@
+{
+  "orderId": "12-34567-89013",
+  "creationDate": "2026-08-28T01:00:00.000Z",
+  "lastModifiedDate": "2026-08-28T01:00:00.000Z",
+  "orderFulfillmentStatus": "NOT_STARTED",
+  "orderPaymentStatus": "PAID",
+  "cancelStatus": {"cancelState": "NONE_REQUESTED"},
+  "buyer": {"username": "sample_buyer2"},
+  "pricingSummary": {
+    "priceSubtotal": {"value": "80.00", "currency": "AUD"},
+    "deliveryCost": {"value": "0.00", "currency": "AUD"},
+    "total": {"value": "80.00", "currency": "AUD"}
+  },
+  "fulfillmentStartInstructions": [{
+    "shippingStep": {
+      "shipTo": {
+        "fullName": "Sample Buyer Two",
+        "contactAddress": {
+          "addressLine1": "2 Example Street",
+          "city": "Othertown",
+          "stateOrProvince": "NSW",
+          "postalCode": "2000",
+          "countryCode": "AU"
+        }
+      }
+    }
+  }],
+  "lineItems": [
+    {
+      "lineItemId": "2000000001",
+      "legacyItemId": "225000000002",
+      "sku": "OP-17-BOOSTER",
+      "title": "One Piece OP-17 Booster",
+      "quantity": 2,
+      "lineItemCost": {"value": "50.00", "currency": "AUD"},
+      "lineItemFulfillmentStatus": "NOT_STARTED"
+    },
+    {
+      "lineItemId": "2000000002",
+      "legacyItemId": "225000000003",
+      "sku": "UNKNOWN-SKU-XYZ",
+      "title": "Something Not In Inventory",
+      "quantity": 1,
+      "lineItemCost": {"value": "30.00", "currency": "AUD"},
+      "lineItemFulfillmentStatus": "NOT_STARTED"
+    }
+  ]
+}

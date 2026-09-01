@@ -1,0 +1,201 @@
+"""Turn eBay sold orders into Margin Mate sales.
+
+One sale per LINE ITEM, so a multi-line order gets a cost basis per item rather
+than one blended number.
+
+Matching is deliberately strict — SKU, then the listing this app published,
+then an exact title, then the review queue. A wrong match consumes the wrong
+FIFO lot, which corrupts the sale's profit and the remaining stock's cost basis
+at the same time. Asking is cheap; unpicking that is not.
+"""
+import json
+import logging
+
+import ebay_fees
+
+logger = logging.getLogger("margin_mate.ebay_sync")
+
+# eBay reports several cancel states; any of these means the money is going back.
+_CANCELLED = ("CANCEL_REQUESTED", "CANCEL_CLOSED_FOR_COMMITMENT", "COMPLETED")
+_REFUNDED = ("REFUNDED", "PARTIALLY_REFUNDED")
+
+
+def _money(node, *path):
+    """A float out of eBay's nested {"value": "1.23"} shape, or None."""
+    for key in path:
+        node = (node or {}).get(key) or {}
+    try:
+        return float(node.get("value"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _shipping_step(order):
+    for f in order.get("fulfillmentStartInstructions") or []:
+        step = f.get("shippingStep") or {}
+        if step:
+            return step
+    return {}
+
+
+def buyer_address(order):
+    addr = (_shipping_step(order).get("shipTo") or {}).get("contactAddress") or {}
+    return addr.get("stateOrProvince"), addr.get("postalCode")
+
+
+def tracking(order):
+    step = _shipping_step(order)
+    return step.get("trackingNumber"), step.get("shippingCarrierCode")
+
+
+def reported_fees(line):
+    """eBay's own fee figures for a line, or None when it reports none.
+
+    Preferred over our model whenever present: these are what eBay actually
+    billed, including promo rates and anything our model does not know about.
+    """
+    fees = line.get("marketplaceFees")
+    if not fees:
+        return None
+    total = 0.0
+    for f in fees:
+        v = _money(f, "amount")
+        if v:
+            total += v
+    return round(total, 2) if total else None
+
+
+def is_shipped(order, line):
+    """Has this line actually gone out?
+
+    Line status first: a partially-shipped order is IN_PROGRESS overall while
+    one of its lines is already FULFILLED, and that line is genuinely shipped.
+    """
+    if line.get("lineItemFulfillmentStatus") == "FULFILLED":
+        return True
+    if line.get("lineItemFulfillmentStatus") == "NOT_STARTED":
+        return False
+    return (order.get("orderFulfillmentStatus") == "FULFILLED"
+            or bool(order.get("fulfillmentHrefs")))
+
+
+def is_reversed(order):
+    """Cancelled or refunded — either way the sale must be undone."""
+    if (order.get("cancelStatus") or {}).get("cancelState") in _CANCELLED:
+        return True
+    return (order.get("orderPaymentStatus") or "") in _REFUNDED
+
+
+def apply_order(db, order):
+    """Record or update every line of one eBay order.
+
+    Returns counts: recorded / updated / review / reversed.
+    """
+    order_id = order.get("orderId")
+    state, postcode = buyer_address(order)
+    track_no, carrier = tracking(order)
+    sale_date = (order.get("creationDate") or "")[:10]
+    report = {"recorded": 0, "updated": 0, "review": 0, "reversed": 0}
+
+    for line in order.get("lineItems") or []:
+        line_id = line.get("lineItemId")
+        ref = f"{order_id}:{line_id}"
+        qty = int(line.get("quantity") or 1)
+        gross = _money(line, "lineItemCost") or 0.0
+
+        if is_reversed(order):
+            if db.reverse_ebay_sale(order_id, line_id):
+                report["reversed"] += 1
+            continue
+
+        inv_id = db.find_inventory_for_ebay(
+            sku=line.get("sku"),
+            listing_id=line.get("legacyItemId"),
+            title=line.get("title"),
+        )
+        if inv_id is None:
+            db.add_review_item(
+                "ebay", ref, "no confident inventory match",
+                title=line.get("title"), sku=line.get("sku"),
+                listing_id=line.get("legacyItemId"), quantity=qty,
+                sale_price=gross, payload=json.dumps(line))
+            report["review"] += 1
+            continue
+
+        fees = reported_fees(line)
+        estimated = 0
+        if fees is None:
+            fees = ebay_fees.calculate(gross)
+            estimated = 1
+
+        shipped = is_shipped(order, line)
+        created = db.upsert_ebay_sale({
+            "ebay_order_id": order_id,
+            "ebay_line_item_id": line_id,
+            "ebay_listing_id": line.get("legacyItemId"),
+            "inventory_id": inv_id,
+            "product_name": line.get("title"),
+            "quantity_sold": qty,
+            "sale_price": gross,
+            "sale_date": sale_date,
+            "source": "ebay",
+            "fees": fees,
+            "fees_estimated": estimated,
+            "buyer_state": state,
+            "buyer_postcode": postcode,
+            "tracking_number": track_no if shipped else None,
+            "carrier": carrier if shipped else None,
+            "status": "completed" if shipped else "presale",
+            "provisional": 0 if shipped else 1,
+            "order_ref": order_id,
+        })
+        report["recorded" if created else "updated"] += 1
+    return report
+
+
+def run_sync(db, cfg, fetch=None):
+    """One sync pass. `fetch` is injectable so tests never touch the network.
+
+    The cursor advances only on a clean pass. Moving it after a partial failure
+    would skip the unread window forever, and nothing would ever notice.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    ebay = cfg.get("ebay", {})
+    state = db.get_ebay_sync_state()
+    db.set_ebay_sync_state(last_run_at=datetime.now(timezone.utc).isoformat())
+
+    since = state.get("cursor_modified_at")
+    try:
+        orders = (fetch or _default_fetch)(ebay, since)
+    except Exception as e:                # noqa: BLE001 - reported, not raised
+        logger.warning("eBay sync failed: %s", e)
+        db.set_ebay_sync_state(last_error=str(e))
+        return {"error": str(e)}
+
+    totals = {"recorded": 0, "updated": 0, "review": 0, "reversed": 0}
+    high = None
+    for o in orders:
+        for k, v in apply_order(db, o).items():
+            totals[k] += v
+        mod = o.get("lastModifiedDate")
+        if mod and (high is None or mod > high):
+            high = mod
+
+    if high:
+        # Rewound: eBay's timestamps are not strictly ordered across writes, and
+        # re-reading a couple of minutes is free where missing one is not.
+        cursor = (datetime.fromisoformat(high.replace("Z", "+00:00"))
+                  - timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        db.set_ebay_sync_state(cursor_modified_at=cursor)
+    db.set_ebay_sync_state(last_success_at=datetime.now(timezone.utc).isoformat(),
+                           last_error="")
+    totals["orders"] = len(orders)
+    return totals
+
+
+def _default_fetch(ebay, since):
+    import ebay_api
+    return ebay_api.get_orders(ebay["access_token"],
+                               ebay.get("environment", "sandbox"),
+                               modified_since=since)

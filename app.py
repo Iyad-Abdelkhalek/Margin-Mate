@@ -196,6 +196,43 @@ def reschedule_courier_tracker(cfg):
         )
 
 
+def run_ebay_sync():
+    """Scheduled eBay pull. Never raises: a scheduler job that throws just
+    disappears from the log, so failures are recorded in the sync state where
+    the Settings page can show them."""
+    try:
+        import ebay_sync
+        cfg = load_config()
+        ebay = _ensure_ebay_token(cfg.get("ebay", {}))
+        if ebay.get("needs_reconnect") or not ebay.get("access_token"):
+            database.set_ebay_sync_state(
+                last_error="eBay needs reconnecting" if ebay.get("needs_reconnect")
+                else "eBay not connected")
+            return
+        cfg["ebay"] = ebay
+        result = ebay_sync.run_sync(database, cfg)
+        logging.getLogger("margin_mate").info("ebay sync: %s", result)
+    except Exception as e:                # noqa: BLE001 - recorded, never raised
+        logging.getLogger("margin_mate").warning("ebay sync failed: %s", e)
+        try:
+            database.set_ebay_sync_state(last_error=str(e))
+        except Exception:
+            pass
+
+
+def reschedule_ebay_sync(cfg):
+    ebay = cfg.get("ebay", {})
+    if scheduler.get_job("ebay_sync"):
+        scheduler.remove_job("ebay_sync")
+    # Off unless connected: polling with no token just writes errors.
+    if ebay.get("sync_auto") and ebay.get("refresh_token"):
+        minutes = max(5, int(ebay.get("sync_interval_minutes") or 15))
+        scheduler.add_job(
+            run_ebay_sync, "interval", minutes=minutes,
+            id="ebay_sync", misfire_grace_time=600,
+        )
+
+
 def run_daily_reminders():
     """Discord alerts for presell lead time and upcoming subscription charges."""
     try:
@@ -1360,28 +1397,51 @@ def _ebay_callback_url():
 
 
 def _ensure_ebay_token(ebay):
-    """Refresh the access token if it's expired or about to expire. Returns updated ebay dict."""
+    """Refresh the access token when it is missing, expired, or nearly so.
+
+    A refresh token is scope-bound and revocable; when it stops working the only
+    fix is the user reconnecting. Say so on the dict rather than raising, so a
+    background sync degrades into a visible "reconnect" state instead of a 500
+    nobody is watching.
+
+    Refreshes 5 minutes early: a token that expires mid-sync fails the run for
+    no reason.
+    """
+    from datetime import timedelta
     expiry = ebay.get("token_expiry", "")
-    if not expiry:
+    due = True
+    if expiry:
+        exp_dt = datetime.fromisoformat(expiry)
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        due = exp_dt <= datetime.now(timezone.utc) + timedelta(minutes=5)
+    if not due or not ebay.get("refresh_token"):
         return ebay
-    exp_dt = datetime.fromisoformat(expiry)
-    if exp_dt.tzinfo is None:
-        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-    if exp_dt <= datetime.now(timezone.utc):
+
+    try:
         tokens = ebay_api.refresh_access_token(
             ebay["client_id"], ebay["client_secret"],
             ebay["refresh_token"], ebay.get("environment", "sandbox"),
         )
-        ebay["access_token"] = tokens["access_token"]
-        if "refresh_token" in tokens:
-            ebay["refresh_token"] = tokens["refresh_token"]
-        from datetime import timedelta
-        ebay["token_expiry"] = (
-            datetime.now(timezone.utc) + timedelta(seconds=tokens.get("expires_in", 7200))
-        ).isoformat()
+    except Exception as e:                # noqa: BLE001 - surfaced to the UI instead
+        ebay["needs_reconnect"] = True
+        ebay["last_auth_error"] = str(e)
         cfg = load_config()
         cfg["ebay"] = ebay
         save_config(cfg)
+        return ebay
+
+    ebay["access_token"] = tokens["access_token"]
+    if "refresh_token" in tokens:
+        ebay["refresh_token"] = tokens["refresh_token"]
+    ebay["token_expiry"] = (
+        datetime.now(timezone.utc) + timedelta(seconds=tokens.get("expires_in", 7200))
+    ).isoformat()
+    ebay["needs_reconnect"] = False
+    ebay["last_auth_error"] = ""
+    cfg = load_config()
+    cfg["ebay"] = ebay
+    save_config(cfg)
     return ebay
 
 
@@ -1466,28 +1526,59 @@ def api_ebay_save_settings():
     return jsonify({"success": True})
 
 
-@app.route("/api/ebay/sync", methods=["POST"])
-def api_ebay_sync():
+@app.route("/api/ebay/sync-now", methods=["POST"])
+def api_ebay_sync_now():
+    import ebay_sync
     cfg  = load_config()
-    ebay = cfg.get("ebay", {})
+    ebay = _ensure_ebay_token(cfg.get("ebay", {}))
+    if ebay.get("needs_reconnect"):
+        return jsonify({"error": "eBay needs reconnecting — click Connect",
+                        "needs_reconnect": True}), 401
     if not ebay.get("access_token"):
         return jsonify({"error": "eBay not connected — click Connect first"}), 400
-    try:
-        ebay     = _ensure_ebay_token(ebay)
-        days     = int((request.json or {}).get("days_back", 30))
-        orders   = ebay_api.get_orders(ebay["access_token"], ebay.get("environment", "sandbox"), days)
-        imported = 0
-        updated  = 0
-        for o in orders:
-            mapped = ebay_api.map_order(o)
-            added  = database.upsert_order_by_uid(mapped)
-            if added:
-                imported += 1
-            else:
-                updated += 1
-        return jsonify({"success": True, "imported": imported, "updated": updated, "total": len(orders)})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    cfg["ebay"] = ebay
+    result = ebay_sync.run_sync(database, cfg)
+    if result.get("error"):
+        return jsonify(result), 502
+    return jsonify(result)
+
+
+@app.route("/api/ebay/sync-status", methods=["GET"])
+def api_ebay_sync_status():
+    cfg   = load_config()
+    ebay  = cfg.get("ebay", {})
+    state = database.get_ebay_sync_state()
+    return jsonify({
+        "connected":        bool(ebay.get("refresh_token")),
+        "needs_reconnect":  bool(ebay.get("needs_reconnect")),
+        "last_auth_error":  ebay.get("last_auth_error") or "",
+        "auto":             bool(ebay.get("sync_auto")),
+        "interval_minutes": int(ebay.get("sync_interval_minutes") or 15),
+        "last_success_at":  state.get("last_success_at"),
+        "last_run_at":      state.get("last_run_at"),
+        "last_error":       state.get("last_error") or "",
+        "review_open":      len(database.get_review_items()),
+    })
+
+
+@app.route("/api/ebay/sync-settings", methods=["PUT"])
+def api_ebay_sync_settings():
+    cfg  = load_config()
+    ebay = cfg.get("ebay", {})
+    data = request.json or {}
+    if "auto" in data:
+        ebay["sync_auto"] = bool(data["auto"])
+    if "interval_minutes" in data:
+        ebay["sync_interval_minutes"] = max(5, int(data["interval_minutes"] or 15))
+    cfg["ebay"] = ebay
+    save_config(cfg)
+    reschedule_ebay_sync(cfg)
+    return jsonify({"success": True})
+
+
+@app.route("/api/review-items", methods=["GET"])
+def api_review_items():
+    return jsonify(database.get_review_items())
 
 
 @app.route("/api/ebay/disconnect", methods=["POST"])
@@ -1931,6 +2022,10 @@ def _start():
         reschedule_reminders(load_config())
     except Exception as e:
         logging.getLogger("margin_mate").warning("reminders not scheduled at boot: %s", e)
+    try:
+        reschedule_ebay_sync(load_config())
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("ebay sync not scheduled at boot: %s", e)
 scheduler.start()
 
 

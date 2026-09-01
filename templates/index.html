@@ -674,10 +674,45 @@
             <button class="btn btn-ghost" onclick="App.saveEbaySettings()">Save Settings</button>
             <button id="ebay-test-btn" class="btn btn-primary" onclick="App.testEbayConnection()">Test Connection</button>
             <button id="ebay-connect-btn" class="btn btn-ghost" onclick="App.connectEbay()">Connect Account</button>
-            <button class="btn btn-ghost" onclick="App.syncEbay()" id="ebay-sync-btn">⟳ Sync Orders</button>
+            <button class="btn btn-ghost" onclick="App.syncEbay()" id="ebay-sync-btn">⟳ Sync now</button>
             <button class="btn btn-danger btn-sm" onclick="App.disconnectEbay()" id="ebay-disconnect-btn" style="display:none">Disconnect</button>
           </div>
           <p id="ebay-sync-result" style="font-size:12px;color:var(--t3);margin-top:8px"></p>
+
+          <div id="ebay-reconnect-banner" class="banner banner-warn" style="display:none;margin-top:10px">
+            <strong>Reconnect eBay.</strong>
+            <span id="ebay-reconnect-reason"></span>
+            Your refresh token stopped working, so syncing has paused — click
+            <em>Connect Account</em> above to grant access again.
+          </div>
+
+          <div class="settings-row" style="margin-top:14px">
+            <div>
+              <span class="label" style="margin:0">Sync sold orders automatically</span>
+              <p style="font-size:12px;color:var(--t3);margin:2px 0 0">
+                Pulls sold orders in the background. Unshipped ones arrive as
+                provisional — their postage cost isn’t known yet, so they don’t
+                count toward settled profit.
+              </p>
+            </div>
+            <label class="toggle" style="margin-left:auto">
+              <input type="checkbox" id="ebay-sync-auto" onchange="App.saveEbaySyncSettings()" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <div class="form-group">
+              <label class="label">Check every (minutes)</label>
+              <input id="ebay-sync-interval" class="input input-full" type="number"
+                     min="5" step="5" value="15" onchange="App.saveEbaySyncSettings()" />
+            </div>
+            <div class="form-group">
+              <label class="label">Last successful sync</label>
+              <p id="ebay-last-sync" style="margin:8px 0 0;font-size:13px;color:var(--t2)">Never</p>
+            </div>
+          </div>
+          <p id="ebay-sync-error" style="font-size:12px;color:var(--red);margin-top:8px"></p>
+          <p id="ebay-review-note" style="font-size:12px;color:var(--t3);margin-top:4px"></p>
 
           <hr />
           <h4 class="settings-subhead">eBay Selling Plan</h4>
