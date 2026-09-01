@@ -276,7 +276,7 @@ const App = (() => {
   const MERCHANT_ABBREV = { Amazon:"AMZ", Target:"TGT", Kmart:"KMT", Shopify:"SHF", BigW:"BGW", eBay:"EBY" };
 
   function badge(status) {
-    const labels = { confirmed:"Confirmed", shipped:"Shipped", delivered:"Delivered", cancelled:"Cancelled", refunded:"Refunded" };
+    const labels = { preorder:"EB Games Pre-order", confirmed:"Confirmed", shipped:"Shipped", delivered:"Delivered", cancelled:"Cancelled", refunded:"Refunded" };
     return `<span class="badge badge-${status}"><span class="badge-dot"></span>${labels[status]||status}</span>`;
   }
 
@@ -573,7 +573,7 @@ const App = (() => {
         o = all.find(x => x.id === id) || {};
       }
       const merchants = ["Amazon","Target","Kmart","Shopify","BigW"];
-      const statuses  = ["confirmed","shipped","delivered","cancelled","refunded"];
+      const statuses  = ["preorder","confirmed","shipped","delivered","cancelled","refunded"];
 
       const html = `<form id="order-form">
         <div class="form-row">
