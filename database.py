@@ -400,6 +400,49 @@ def init_db():
         CREATE INDEX IF NOT EXISTS ix_bot_income_date ON bot_income(income_date);
     """)
 
+    # ── eBay order sync ───────────────────────────────────────────────────────
+    # Identity and provenance on a synced sale. fees_estimated marks a fee our
+    # own model produced rather than one eBay reported; provisional marks a sale
+    # whose postage is not yet known, so it must not read as settled margin.
+    for col_def in ("source TEXT DEFAULT 'manual'", "ebay_order_id TEXT",
+                    "ebay_line_item_id TEXT", "ebay_listing_id TEXT",
+                    "buyer_state TEXT", "buyer_postcode TEXT",
+                    "fees_estimated INTEGER DEFAULT 0",
+                    "provisional INTEGER DEFAULT 0",
+                    "tracking_number TEXT", "carrier TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE sales ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
+
+    # Partial index: a manual sale leaves both ids NULL and must stay
+    # unconstrained, and SQLite treats every NULL as distinct in any case.
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_sales_ebay_line "
+                 "ON sales(ebay_order_id, ebay_line_item_id) "
+                 "WHERE ebay_order_id IS NOT NULL")
+
+    conn.execute("""CREATE TABLE IF NOT EXISTS ebay_sync_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        cursor_modified_at TEXT, last_run_at TEXT,
+        last_success_at TEXT, last_error TEXT
+    )""")
+    conn.execute("INSERT OR IGNORE INTO ebay_sync_state (id) VALUES (1)")
+
+    # A line we will not guess at. Keeping the payload means it can be actioned
+    # later without re-fetching the order.
+    conn.execute("""CREATE TABLE IF NOT EXISTS review_items (
+        id INTEGER PRIMARY KEY,
+        source TEXT NOT NULL, ref TEXT NOT NULL,
+        title TEXT, sku TEXT, listing_id TEXT,
+        quantity INTEGER, sale_price REAL,
+        payload TEXT, reason TEXT NOT NULL,
+        status TEXT DEFAULT 'open', created_at TEXT
+    )""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_review_items_ref "
+                 "ON review_items(source, ref)")
+    conn.commit()
+
     # Foreign-currency orders: keep the original figure alongside the converted
     # one so the conversion is auditable and the source amount is never lost.
     for col_def in ("original_amount REAL", "original_currency TEXT", "fx_rate REAL",
@@ -2916,6 +2959,96 @@ def delete_preorder(item_id):
     conn.execute("DELETE FROM preorders WHERE id = ?", (item_id,))
     conn.commit()
     conn.close()
+
+
+# ── eBay order sync ───────────────────────────────────────────────────────────
+
+def get_ebay_sync_state():
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM ebay_sync_state WHERE id = 1").fetchone()
+    conn.close()
+    return dict(row) if row else {}
+
+
+def set_ebay_sync_state(**fields):
+    """Update the single sync-state row. Unknown keys are ignored."""
+    allowed = ("cursor_modified_at", "last_run_at", "last_success_at", "last_error")
+    sets = {k: v for k, v in fields.items() if k in allowed}
+    if not sets:
+        return False
+    conn = get_conn()
+    conn.execute(f"UPDATE ebay_sync_state SET {', '.join(f'{k} = ?' for k in sets)} "
+                 "WHERE id = 1", list(sets.values()))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def add_review_item(source, ref, reason, **fields):
+    """Queue a line we will not guess at. Idempotent on (source, ref)."""
+    conn = get_conn()
+    conn.execute(
+        "INSERT OR IGNORE INTO review_items (source, ref, title, sku, listing_id, "
+        "quantity, sale_price, payload, reason, status, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,'open',?)",
+        (source, ref, fields.get("title"), fields.get("sku"), fields.get("listing_id"),
+         fields.get("quantity"), fields.get("sale_price"), fields.get("payload"),
+         reason, _now()))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def get_review_items(status="open"):
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM review_items WHERE status = ? ORDER BY id DESC",
+                        (status,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def resolve_review_item(item_id, status="resolved"):
+    conn = get_conn()
+    conn.execute("UPDATE review_items SET status = ? WHERE id = ?", (status, item_id))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def find_inventory_for_ebay(sku=None, listing_id=None, title=None):
+    """The inventory item a sold eBay line refers to, or None.
+
+    SKU, then the listing published from this app (ebay_listings already maps
+    ebay_listing_id -> inventory_id), then an exact name match.
+
+    Deliberately no fuzzy fallback. A wrong match consumes the wrong FIFO lot,
+    which corrupts this sale's profit and the remaining stock's cost basis at
+    once -- far worse than asking, so anything less certain goes to review.
+    """
+    conn = get_conn()
+    try:
+        if sku:
+            row = conn.execute(
+                "SELECT id FROM inventory WHERE sku = ? AND sku IS NOT NULL AND sku != '' "
+                "LIMIT 1", (sku,)).fetchone()
+            if row:
+                return row["id"]
+        if listing_id:
+            row = conn.execute(
+                "SELECT inventory_id FROM ebay_listings WHERE ebay_listing_id = ? "
+                "AND inventory_id IS NOT NULL LIMIT 1", (str(listing_id),)).fetchone()
+            if row:
+                return row["inventory_id"]
+        if title:
+            row = conn.execute(
+                "SELECT id FROM inventory "
+                "WHERE LOWER(TRIM(product_name)) = LOWER(TRIM(?)) LIMIT 1",
+                (title,)).fetchone()
+            if row:
+                return row["id"]
+        return None
+    finally:
+        conn.close()
 
 
 def get_preorder_stats():
