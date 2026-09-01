@@ -1466,30 +1466,6 @@ def api_ebay_save_settings():
     return jsonify({"success": True})
 
 
-@app.route("/api/ebay/sync", methods=["POST"])
-def api_ebay_sync():
-    cfg  = load_config()
-    ebay = cfg.get("ebay", {})
-    if not ebay.get("access_token"):
-        return jsonify({"error": "eBay not connected — click Connect first"}), 400
-    try:
-        ebay     = _ensure_ebay_token(ebay)
-        days     = int((request.json or {}).get("days_back", 30))
-        orders   = ebay_api.get_orders(ebay["access_token"], ebay.get("environment", "sandbox"), days)
-        imported = 0
-        updated  = 0
-        for o in orders:
-            mapped = ebay_api.map_order(o)
-            added  = database.upsert_order_by_uid(mapped)
-            if added:
-                imported += 1
-            else:
-                updated += 1
-        return jsonify({"success": True, "imported": imported, "updated": updated, "total": len(orders)})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
 @app.route("/api/ebay/disconnect", methods=["POST"])
 def api_ebay_disconnect():
     cfg  = load_config()

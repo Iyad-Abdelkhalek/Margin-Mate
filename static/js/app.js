@@ -3766,11 +3766,15 @@ const App = (() => {
     const resultEl = document.getElementById("ebay-sync-result");
     if (resultEl) resultEl.textContent = "Syncing…";
     try {
-      const r = await api.post("/api/ebay/sync", { days_back: 90 });
-      const msg = `Synced ${r.total} orders — ${r.imported} new, ${r.updated} already tracked`;
+      const r = await api.post("/api/ebay/sync-now", {});
+      if (r.error) throw new Error(r.error);
+      const bits = [`${r.recorded||0} new`, `${r.updated||0} updated`];
+      if (r.review)   bits.push(`${r.review} need review`);
+      if (r.reversed) bits.push(`${r.reversed} reversed`);
+      const msg = `Synced ${r.orders||0} eBay orders — ${bits.join(", ")}`;
       if (resultEl) resultEl.textContent = msg;
       toast(msg, "success");
-      loadOrders(); loadStats();
+      loadSalesTab(); loadInventory(); loadStats();
     } catch(e) {
       if (resultEl) resultEl.textContent = "";
       toast(e.message, "error");
