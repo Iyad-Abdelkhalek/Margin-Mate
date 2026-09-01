@@ -141,3 +141,27 @@ def test_delivering_fulfils_a_presale_against_it(db):
     assert len(sales) == 1
     assert sales[0]["quantity_sold"] == 2
     assert sales[0]["cost_price"] == 12.95        # FIFO cost, not the deposit
+
+
+# ── Accounting ────────────────────────────────────────────────────────────────
+# Deposits are cash out, not a P&L expense. Expensing a deposit AND costing the
+# goods at full price on arrival counts the same money twice -- once as an
+# expense, once inside COGS. Cost reaches profit only through FIFO on sale.
+
+def test_a_deposit_does_not_change_reported_profit(db):
+    before = db.get_stats()["profit"]
+    db.sync_ebgames_preorders([
+        {"product_name": "P", "order_number": "EB-P11", "quantity": 24,
+         "unit_cost": 12.95, "amount_paid": 72.0},
+    ])
+    assert db.get_stats()["profit"] == before, \
+        "a deposit moved profit; it is cash out, not an expense"
+
+
+def test_the_commitment_is_visible_as_cash(db):
+    db.sync_ebgames_preorders([
+        {"product_name": "P", "order_number": "EB-P12", "quantity": 24,
+         "unit_cost": 12.95, "amount_paid": 72.0},
+    ])
+    s = db.get_preorder_stats()
+    assert s["total_paid"] == 72.0
