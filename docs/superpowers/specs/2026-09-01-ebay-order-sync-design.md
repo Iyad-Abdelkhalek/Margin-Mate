@@ -158,11 +158,39 @@ outbound shipping cost.
 
 ### Cancellations and refunds
 
-A cancelled or refunded order reverses its sale and returns the units to the batch
-they came from. This is the one place the existing code cannot be reused as-is:
-`delete_sale` restores `inventory.quantity` but **does not return units to the
-FIFO lots**, which is a known open bug that desyncs stock from lots. Reversal here
-must restore the lot, so it needs a correct path rather than `delete_sale`.
+A cancelled or refunded order reverses its sale and returns the units to the lots
+they came from.
+
+Today that is impossible. `delete_sale` restores `inventory.quantity` but does
+**not** return units to the FIFO lots, because nothing records which lots a sale
+consumed — `sales` keeps only a blended `cost_price`. Every deleted sale therefore
+leaves `quantity` and the lots permanently out of step; it has already done so
+twice in this ledger.
+
+Working around it was considered and rejected. A manual delete desyncs one item
+and a human notices; sync cancels automatically, repeatedly, unattended. So this
+adds the missing record:
+
+```sql
+CREATE TABLE sale_lot_consumption (
+  id INTEGER PRIMARY KEY,
+  sale_id INTEGER NOT NULL,
+  batch_id INTEGER NOT NULL,
+  quantity INTEGER NOT NULL,
+  cost_per_unit REAL NOT NULL,
+  created_at TEXT
+);
+CREATE INDEX ix_slc_sale ON sale_lot_consumption(sale_id);
+```
+
+`_consume_fifo_batches` returns what it took, `record_sale` writes those rows, and
+reversal restores each lot exactly and rebuilds the inventory row from its lots.
+`delete_sale` uses the same path, so manual deletes stop drifting too.
+
+**Sales recorded before this table exists have no rows in it.** Their history
+cannot be reconstructed — the lots they drew from are unknowable after the fact.
+Reversing one falls back to today's behaviour (restore `quantity` only) and says
+so, rather than inventing a lot. This is a deliberate limit, not an oversight.
 
 ## Testing
 
@@ -180,5 +208,5 @@ and Python/JS fee parity.
 
 - Syncing eBay *purchases* (things bought on eBay).
 - Auto-pulling actual outbound postage cost from a carrier.
-- Fixing `delete_sale`'s FIFO restore generally — this spec only needs a correct
-  reversal path for eBay sales.
+- Repairing the stock drift that past deletes already caused. The consumption
+  ledger makes future reversals exact; it cannot recover what was never recorded.
