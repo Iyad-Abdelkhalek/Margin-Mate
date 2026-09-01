@@ -1171,6 +1171,10 @@ const App = (() => {
     }
     el.innerHTML = `<div class="ic-grid">${sales.map((s, i) => {
       const isPresale  = s.status === "presale";
+      // Provisional: synced from eBay but not yet shipped, so our postage cost
+      // is still unknown. Its margin is an estimate and must not read as
+      // settled -- hence the tilde and the badge.
+      const provisional = !!s.provisional;
       const revenue    = s.sale_price * s.quantity_sold;
       const cost       = s.cost_price * s.quantity_sold;
       // Fees belong here: every other profit figure in the app nets them off
@@ -1180,12 +1184,14 @@ const App = (() => {
       const margin     = revenue > 0 ? profit / revenue : 0;
       const borderCls  = profit < 0 ? "ic--profit-neg" : margin >= 0.15 ? "ic--profit-high" : "ic--profit-mid";
       const profitCls  = profit >= 0 ? "green" : "red";
-      const profitStr  = `${profit >= 0 ? "+" : ""}${fmtMoney(profit)}`;
+      const profitStr  = `${provisional ? "~" : ""}${profit >= 0 ? "+" : ""}${fmtMoney(profit)}`;
       return `<div class="ic ${borderCls}" style="animation-delay:${i*0.03}s">
         <div class="ic-head">
           <div class="ic-head-left">
             ${_platformBadge(s.platform || s.order_ref)}
             ${isPresale ? `<span class="badge badge-presale"><span class="badge-dot"></span>Pre-sale</span>` : ""}
+            ${s.source === "ebay" ? `<span class="ic-badge ic-badge-ebay" title="Pulled from eBay automatically, not entered by hand">Synced</span>` : ""}
+            ${provisional ? `<span class="badge badge-provisional" title="Not shipped yet — postage cost unknown, so this margin is provisional"><span class="badge-dot"></span>Provisional</span>` : ""}
           </div>
           <span class="ic-date">${fmtDate(s.sale_date)}</span>
         </div>
@@ -3636,6 +3642,7 @@ const App = (() => {
 
 // ── eBay Integration ───────────────────────────────────────────
   async function loadEbaySettings() {
+    loadEbaySyncStatus();          // sync panel is independent of the OAuth card
     try {
       const [cfg, status] = await Promise.all([
         api.get("/api/config"),
@@ -3762,6 +3769,36 @@ const App = (() => {
     } catch(e) { toast(e.message, "error"); }
   }
 
+  async function loadEbaySyncStatus() {
+    try {
+      const st = await api.get("/api/ebay/sync-status");
+      const set = (id, fn) => { const el = document.getElementById(id); if (el) fn(el); };
+
+      set("ebay-sync-auto",     el => el.checked = !!st.auto);
+      set("ebay-sync-interval", el => el.value   = st.interval_minutes || 15);
+      set("ebay-last-sync",     el => el.textContent = st.last_success_at
+            ? new Date(st.last_success_at).toLocaleString() : "Never");
+      set("ebay-sync-error",    el => el.textContent = st.last_error || "");
+      set("ebay-review-note",   el => el.textContent = st.review_open
+            ? `${st.review_open} sold item${st.review_open > 1 ? "s" : ""} couldn't be matched to inventory — check the review queue.`
+            : "");
+      // A dead refresh token is the one failure the user has to act on.
+      set("ebay-reconnect-banner", el => el.style.display = st.needs_reconnect ? "" : "none");
+      set("ebay-reconnect-reason", el => el.textContent = st.last_auth_error || "");
+    } catch (e) { /* settings page may not be open */ }
+  }
+
+  async function saveEbaySyncSettings() {
+    try {
+      await api.put("/api/ebay/sync-settings", {
+        auto: document.getElementById("ebay-sync-auto")?.checked || false,
+        interval_minutes: parseInt(document.getElementById("ebay-sync-interval")?.value) || 15,
+      });
+      toast("Sync settings saved", "success");
+      loadEbaySyncStatus();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
   async function syncEbay() {
     const resultEl = document.getElementById("ebay-sync-result");
     if (resultEl) resultEl.textContent = "Syncing…";
@@ -3774,7 +3811,7 @@ const App = (() => {
       const msg = `Synced ${r.orders||0} eBay orders — ${bits.join(", ")}`;
       if (resultEl) resultEl.textContent = msg;
       toast(msg, "success");
-      loadSalesTab(); loadInventory(); loadStats();
+      loadSalesTab(); loadInventory(); loadStats(); loadEbaySyncStatus();
     } catch(e) {
       if (resultEl) resultEl.textContent = "";
       toast(e.message, "error");
@@ -5660,6 +5697,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     openInventoryModal, deleteInventoryItem, switchInvSubtab, _pickSuggestion, _toggleOutOfStock,
     openDuplicatesModal, _scanDuplicates, mergeDuplicate, rejectDuplicate, swapDuplicate,
     openSaleModal, deleteSale, fulfillPresale, _doFulfill,
+    loadEbaySyncStatus, saveEbaySyncSettings,
     loadPreorders, openPreorderModal, duplicatePreorder, deletePreorder, markPreorderArrived,
     openPasteEmailModal, _extractPastedEmail,
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,

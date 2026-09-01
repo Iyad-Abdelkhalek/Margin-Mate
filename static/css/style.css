@@ -850,6 +850,8 @@ textarea.input {
 .badge-refunded     { background: var(--purple-dim); color: var(--purple); border-color: rgba(167,139,250,.2);  }
 .badge-presale      { background: var(--yellow-dim); color: var(--yellow); border-color: rgba(255,208,64,.2);   }
 .badge-presale .badge-dot      { background: var(--yellow); }
+.badge-provisional { background: var(--yellow-dim); color: var(--yellow); border-color: rgba(255,208,64,.2); }
+.badge-provisional .badge-dot { background: var(--yellow); }
 .badge-preorder    { background: var(--purple-dim); color: var(--purple); border-color: rgba(167,139,250,.2); }
 .badge-preorder .badge-dot    { background: var(--purple); }
 .badge-preorder-pending { background: var(--purple-dim); color: var(--purple); border-color: rgba(167,139,250,.2); }
