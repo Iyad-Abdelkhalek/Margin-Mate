@@ -276,7 +276,7 @@ const App = (() => {
   const MERCHANT_ABBREV = { Amazon:"AMZ", Target:"TGT", Kmart:"KMT", Shopify:"SHF", BigW:"BGW", eBay:"EBY" };
 
   function badge(status) {
-    const labels = { confirmed:"Confirmed", shipped:"Shipped", delivered:"Delivered", cancelled:"Cancelled", refunded:"Refunded" };
+    const labels = { preorder:"EB Games Pre-order", confirmed:"Confirmed", shipped:"Shipped", delivered:"Delivered", cancelled:"Cancelled", refunded:"Refunded" };
     return `<span class="badge badge-${status}"><span class="badge-dot"></span>${labels[status]||status}</span>`;
   }
 
@@ -364,6 +364,7 @@ const App = (() => {
       const s = await api.get("/api/stats");
       // Order stats sidebar counts
       document.getElementById("sc-all").textContent       = s.orders_total;
+      document.getElementById("sc-preorder").textContent  = s.orders_preorder;
       document.getElementById("sc-confirmed").textContent = s.orders_confirmed;
       document.getElementById("sc-shipped").textContent   = s.orders_shipped;
       document.getElementById("sc-delivered").textContent = s.orders_delivered;
@@ -573,7 +574,7 @@ const App = (() => {
         o = all.find(x => x.id === id) || {};
       }
       const merchants = ["Amazon","Target","Kmart","Shopify","BigW"];
-      const statuses  = ["confirmed","shipped","delivered","cancelled","refunded"];
+      const statuses  = ["preorder","confirmed","shipped","delivered","cancelled","refunded"];
 
       const html = `<form id="order-form">
         <div class="form-row">

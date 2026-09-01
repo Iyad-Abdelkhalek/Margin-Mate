@@ -2039,8 +2039,22 @@ def update_order(order_id, data: dict):
     conn.execute(f"UPDATE orders SET {set_clause} WHERE id = ?", vals)
     if transitioning_to_delivered or resync:
         _auto_add_inventory(conn, merged)
+    if transitioning_to_delivered:
+        _settle_preorder_for_order(conn, order_id)
+        # Presold units are owed the moment the goods land. mark_presale_arrived
+        # opens its own connection, so it cannot join this transaction: collect
+        # the ids here and run them after the close below. Stock and balance
+        # land first on purpose -- interrupted, that leaves a visible open
+        # presale, where the reverse would leave a sale with no cost basis.
+        pending_presales = [r["id"] for r in conn.execute(
+            "SELECT id FROM presales WHERE order_id = ? AND status = 'presold'",
+            (order_id,)).fetchall()]
+    else:
+        pending_presales = []
     conn.commit()
     conn.close()
+    for presale_id in pending_presales:
+        mark_presale_arrived(presale_id)
     # Truthy dict on success (False on failure), so `if not update_order(...)`
     # still reads correctly while callers can surface `warning`.
     return {"updated": True, "warning": warning}
@@ -2614,6 +2628,66 @@ def duplicate_preorder(item_id):
     return new_id
 
 
+def _ensure_preorder_order(conn, preorder: dict):
+    """The orders row standing for an OPEN pre-order, created once.
+
+    Status `preorder`, so it shows in Orders as its own section and reaches
+    Presales (which reads orders) without landing any stock -- stock only lands
+    when the order becomes `delivered`.
+
+    `amount` is the full commitment, not the deposit: _auto_add_inventory
+    derives cost per unit from amount / quantity, so a deposit here would cost
+    the goods at a fraction of what they really cost.
+
+    Deliberately does NOT set expected_arrival -- that is the user's manual
+    override, and resolve_expected_arrival already reads the street date from
+    preorders.expected_date by order_number.
+    """
+    existing = preorder.get("order_id")
+    if existing and conn.execute(
+        "SELECT 1 FROM orders WHERE id = ?", (existing,)
+    ).fetchone():
+        return existing
+
+    qty = int(preorder.get("quantity") or 1)
+    amount = round(qty * float(preorder.get("unit_cost") or 0), 2)
+    cols = ["merchant", "order_number", "status", "item_description",
+            "amount", "quantity", "order_date", "notes"]
+    vals = ["EB Games", preorder.get("order_number") or "", "preorder",
+            preorder.get("product_name"), amount, qty,
+            (preorder.get("created_at") or _now())[:10], preorder.get("notes")]
+    c = conn.cursor()
+    c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES "
+              f"({', '.join('?' for _ in cols)})", vals)
+    order_id = c.lastrowid
+    conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?",
+                 (order_id, preorder["id"]))
+    return order_id
+
+
+def _settle_preorder_for_order(conn, order_id):
+    """Mark the pre-order behind a delivered order fully paid.
+
+    The balance is settled by SETTING amount_paid to the full cost, never by
+    adding to it, so delivering twice cannot bill the goods twice.
+
+    Guarded by `status != 'arrived'` in the WHERE clause rather than a prior
+    read: concurrent deliveries would both pass a read-based check.
+    """
+    row = conn.execute(
+        "SELECT id, quantity, unit_cost FROM preorders WHERE order_id = ?",
+        (order_id,)).fetchone()
+    if not row:
+        return False
+    total = round(int(row["quantity"] or 1) * float(row["unit_cost"] or 0), 2)
+    now = _now()
+    cur = conn.execute(
+        "UPDATE preorders SET status = 'arrived', amount_paid = ?, "
+        "arrived_at = ?, updated_at = ? WHERE id = ? AND IFNULL(status,'') != 'arrived'",
+        (total, now, now, row["id"]))
+    return cur.rowcount > 0
+
+
 def _preorder_to_order(conn, preorder: dict, add_stock=True):
     """Turn an arrived pre-order into a real, delivered order.
 
@@ -2742,9 +2816,23 @@ def update_preorder(item_id, data: dict):
         # pre-order row is kept for its payment history but drops out of the
         # Pre-orders list — the order carries it from here.
         merged["arrived_at"] = data["arrived_at"]
-        order_id = _preorder_to_order(conn, merged)
+        # An open pre-order already has an order (sync makes one). Arrival means
+        # that order is delivered -- flip it and let the delivered path land the
+        # stock. Calling _preorder_to_order here would return the existing id
+        # and skip _auto_add_inventory entirely, so nothing would arrive.
+        order_id = merged.get("order_id") or _preorder_to_order(conn, merged)
         if order_id:
-            conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?", (order_id, item_id))
+            conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?",
+                         (order_id, item_id))
+            row = conn.execute("SELECT * FROM orders WHERE id = ?",
+                               (order_id,)).fetchone()
+            if row and (row["status"] or "") != "delivered":
+                delivered = dict(row)
+                delivered["status"] = "delivered"
+                conn.execute(
+                    "UPDATE orders SET status = 'delivered', updated_at = ? "
+                    "WHERE id = ? AND status != 'delivered'", (_now(), order_id))
+                _auto_add_inventory(conn, delivered)
 
     conn.commit()
     conn.close()
@@ -3121,6 +3209,10 @@ def sync_ebgames_preorders(records: list):
                 vals,
             )
             created += 1
+            new_id = c.lastrowid
+            row = dict(conn.execute(
+                "SELECT * FROM preorders WHERE id = ?", (new_id,)).fetchone())
+            _ensure_preorder_order(conn, row)
             continue
 
         # Once the user has logged payments, that ledger owns amount_paid — the
@@ -3154,6 +3246,14 @@ def sync_ebgames_preorders(records: list):
         else:
             unchanged += 1
 
+    # Existing rows too: a pre-order that predates this feature, or whose order
+    # was deleted, still needs one. Idempotent by preorders.order_id.
+    for row in conn.execute(
+        "SELECT * FROM preorders WHERE supplier = 'EB Games' "
+        "AND IFNULL(status, '') != 'arrived'"
+    ).fetchall():
+        _ensure_preorder_order(conn, dict(row))
+
     flagged = [n for n in by_number if n not in seen_numbers]
 
     conn.commit()
@@ -3169,6 +3269,7 @@ def get_stats():
 
     orders_total = c.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     orders_confirmed = c.execute("SELECT COUNT(*) FROM orders WHERE status='confirmed'").fetchone()[0]
+    orders_preorder = c.execute("SELECT COUNT(*) FROM orders WHERE status='preorder'").fetchone()[0]
     orders_shipped = c.execute("SELECT COUNT(*) FROM orders WHERE status='shipped'").fetchone()[0]
     orders_delivered = c.execute("SELECT COUNT(*) FROM orders WHERE status='delivered'").fetchone()[0]
     orders_cancelled = c.execute("SELECT COUNT(*) FROM orders WHERE status IN ('cancelled','refunded')").fetchone()[0]
@@ -3202,6 +3303,7 @@ def get_stats():
     conn.close()
     return {
         "orders_total": orders_total,
+        "orders_preorder": orders_preorder,
         "orders_confirmed": orders_confirmed,
         "orders_shipped": orders_shipped,
         "orders_delivered": orders_delivered,

@@ -669,8 +669,12 @@ With the app running (`python app.py --browser`):
 
 1. **Orders** — an "EB Games Pre-order" pill; your 6 open pre-orders appear
    under it, badged "EB Games Pre-order" rather than "Confirmed".
-2. **Presales** — the OP-19 pre-orders (due 2027-03-05) should be absent, being
-   far outside 40 business days; the Mini Case Set (2026-10-30) should appear.
+2. **Presales** — verified 2026-09-01: none of the six appear, correctly. The
+   nearest release (Mini Case Set, 2026-10-30) is **43** business days out, not
+   inside 40 — this plan originally predicted it would appear, which was wrong.
+   The mechanism was proven separately: `resolve_expected_arrival` returns
+   2026-11-20 with source `preorder` for order 360, i.e. the street date is
+   found by `order_number` without `expected_arrival` being touched.
 3. **Delivery** — mark one delivered in Orders. Stock lands at full unit cost,
    the pre-order shows fully paid, and any presale against it completes.
 4. **Reports** — the headline profit must not move when a deposit is recorded.
