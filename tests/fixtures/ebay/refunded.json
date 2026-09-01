@@ -1,0 +1,97 @@
+{
+  "orderId": "12-34567-89012",
+  "creationDate": "2026-08-20T04:11:02.000Z",
+  "lastModifiedDate": "2026-08-26T08:00:00.000Z",
+  "orderFulfillmentStatus": "FULFILLED",
+  "orderPaymentStatus": "REFUNDED",
+  "cancelStatus": {
+    "cancelState": "NONE_REQUESTED"
+  },
+  "buyer": {
+    "username": "sample_buyer"
+  },
+  "pricingSummary": {
+    "priceSubtotal": {
+      "value": "120.00",
+      "currency": "AUD"
+    },
+    "deliveryCost": {
+      "value": "12.00",
+      "currency": "AUD"
+    },
+    "total": {
+      "value": "132.00",
+      "currency": "AUD"
+    }
+  },
+  "fulfillmentStartInstructions": [
+    {
+      "shippingStep": {
+        "shipTo": {
+          "fullName": "Sample Buyer",
+          "contactAddress": {
+            "addressLine1": "1 Example Street",
+            "city": "Suburb",
+            "stateOrProvince": "VIC",
+            "postalCode": "3000",
+            "countryCode": "AU"
+          }
+        },
+        "trackingNumber": "36CWQ0000001",
+        "shippingCarrierCode": "AUSTRALIA_POST"
+      }
+    }
+  ],
+  "fulfillmentHrefs": [
+    "https://api.ebay.com/sell/fulfillment/v1/order/12-34567-89012/shipping_fulfillment/1"
+  ],
+  "lineItems": [
+    {
+      "lineItemId": "1000000001",
+      "legacyItemId": "225000000001",
+      "sku": "PKMN-ETB-30TH",
+      "title": "Pokemon TCG 30th Celebration Elite Trainer Box",
+      "quantity": 1,
+      "lineItemCost": {
+        "value": "120.00",
+        "currency": "AUD"
+      },
+      "deliveryCost": {
+        "shippingCost": {
+          "value": "12.00",
+          "currency": "AUD"
+        }
+      },
+      "lineItemFulfillmentStatus": "FULFILLED",
+      "ebayCollectAndRemitTaxes": [],
+      "marketplaceFees": [
+        {
+          "feeType": "FINAL_VALUE_FEE",
+          "amount": {
+            "value": "17.99",
+            "currency": "AUD"
+          }
+        },
+        {
+          "feeType": "AD_FEE",
+          "amount": {
+            "value": "4.29",
+            "currency": "AUD"
+          }
+        }
+      ]
+    }
+  ],
+  "paymentSummary": {
+    "refunds": [
+      {
+        "refundId": "5001",
+        "refundDate": "2026-08-26T08:00:00.000Z",
+        "amount": {
+          "value": "132.00",
+          "currency": "AUD"
+        }
+      }
+    ]
+  }
+}

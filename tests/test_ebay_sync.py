@@ -301,3 +301,118 @@ def test_an_unshipped_line_is_provisional(db):
     assert s["status"] == "presale"
     assert s["provisional"] == 1
     assert s["shipping_cost"] is None
+
+
+# ── Fulfilment ────────────────────────────────────────────────────────────────
+# A partially-shipped order is IN_PROGRESS overall while one line is already
+# FULFILLED. Reading only the order-level status would hold a shipped line in
+# provisional forever, and flipping the whole order would settle a line that
+# has not moved.
+
+def test_fulfilment_flips_the_sale_out_of_presale(db):
+    import ebay_sync
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    ebay_sync.apply_order(db, _fixture("multi_unshipped"))
+    s = next(x for x in db.get_sales() if x["ebay_line_item_id"] == "2000000001")
+    assert s["status"] == "presale" and s["provisional"] == 1
+
+    ebay_sync.apply_order(db, _fixture("partial_shipment"))
+    s = next(x for x in db.get_sales() if x["ebay_line_item_id"] == "2000000001")
+    assert s["status"] == "completed"
+    assert s["provisional"] == 0
+    assert s["tracking_number"] == "36CWQ0000001"
+    assert s["carrier"] == "AUSTRALIA_POST"
+
+
+def test_the_unshipped_line_of_a_partial_order_stays_provisional(db):
+    """It is still sitting on the shelf; only its sibling went out."""
+    import ebay_sync
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    _inv(db, "Something Not In Inventory", sku="UNKNOWN-SKU-XYZ")
+    ebay_sync.apply_order(db, _fixture("multi_unshipped"))
+    ebay_sync.apply_order(db, _fixture("partial_shipment"))
+    s = next(x for x in db.get_sales() if x["ebay_line_item_id"] == "2000000002")
+    assert s["status"] == "presale"
+    assert s["provisional"] == 1
+
+
+def test_shipping_cost_stays_null_after_fulfilment(db):
+    """eBay knows the buyer paid postage; it never knows what ours cost."""
+    import ebay_sync
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    ebay_sync.apply_order(db, _fixture("multi_unshipped"))
+    ebay_sync.apply_order(db, _fixture("partial_shipment"))
+    s = next(x for x in db.get_sales() if x["ebay_line_item_id"] == "2000000001")
+    assert s["shipping_cost"] is None, "0 would read as free postage"
+
+
+def test_a_provisional_sale_does_not_count_as_firm_profit(db):
+    import ebay_sync
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    before = db.get_stats()["profit"]
+    ebay_sync.apply_order(db, _fixture("multi_unshipped"))
+    assert db.get_stats()["profit"] == before, \
+        "an unshipped sale inflated reported profit"
+
+
+# ── Cancellation and refund ───────────────────────────────────────────────────
+# Reversal has to return units to the LOT they came from, not just to the
+# quantity column. Sync cancels unattended, so an approximate restore would
+# drift the ledger silently and repeatedly.
+
+def test_a_cancellation_reverses_the_sale_and_restores_the_lot(db):
+    import ebay_sync
+    inv_id = _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box",
+                  sku="PKMN-ETB-30TH", qty=10, cost=40.0)
+    ebay_sync.apply_order(db, _fixture("single_shipped"))
+    assert len(db.get_sales()) == 1
+
+    ebay_sync.apply_order(db, _fixture("cancelled"))
+
+    assert db.get_sales() == []
+    conn = db.get_conn()
+    remaining = conn.execute("SELECT SUM(quantity_remaining) FROM inventory_batches "
+                             "WHERE inventory_id = ?", (inv_id,)).fetchone()[0]
+    qty = conn.execute("SELECT quantity FROM inventory WHERE id = ?",
+                       (inv_id,)).fetchone()[0]
+    conn.close()
+    assert remaining == 10, "units did not return to the lot"
+    assert qty == remaining, f"quantity={qty} lots={remaining}; they drifted apart"
+
+
+def test_a_refund_reverses_the_sale_too(db):
+    import ebay_sync
+    _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box", sku="PKMN-ETB-30TH")
+    ebay_sync.apply_order(db, _fixture("single_shipped"))
+    ebay_sync.apply_order(db, _fixture("refunded"))
+    assert db.get_sales() == []
+
+
+def test_cancelling_twice_does_not_double_restore(db):
+    import ebay_sync
+    inv_id = _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box",
+                  sku="PKMN-ETB-30TH", qty=10, cost=40.0)
+    ebay_sync.apply_order(db, _fixture("single_shipped"))
+    ebay_sync.apply_order(db, _fixture("cancelled"))
+    ebay_sync.apply_order(db, _fixture("cancelled"))
+
+    conn = db.get_conn()
+    remaining = conn.execute("SELECT SUM(quantity_remaining) FROM inventory_batches "
+                             "WHERE inventory_id = ?", (inv_id,)).fetchone()[0]
+    conn.close()
+    assert remaining == 10, "a second cancellation restored the units again"
+
+
+def test_cancelling_an_order_we_never_recorded_is_harmless(db):
+    """The first sync may well be the cancelled one."""
+    import ebay_sync
+    report = ebay_sync.apply_order(db, _fixture("cancelled"))
+    assert report["reversed"] == 0
+    assert db.get_sales() == []
+
+
+def test_reversal_reports_what_it_undid(db):
+    import ebay_sync
+    _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box", sku="PKMN-ETB-30TH")
+    ebay_sync.apply_order(db, _fixture("single_shipped"))
+    assert ebay_sync.apply_order(db, _fixture("cancelled"))["reversed"] == 1
