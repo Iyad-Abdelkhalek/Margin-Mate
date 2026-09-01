@@ -2,6 +2,7 @@
 
 import base64
 import json
+import time
 import re
 import urllib.request
 import urllib.parse
@@ -46,6 +47,10 @@ def _basic_auth(client_id, client_secret):
     return base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
 
 
+class EbayRateLimited(RuntimeError):
+    """eBay asked us to slow down, or is briefly unavailable. Worth retrying."""
+
+
 def _get(url, headers):
     req = urllib.request.Request(url, headers=headers)
     try:
@@ -53,6 +58,10 @@ def _get(url, headers):
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
         body = e.read().decode()
+        # 429 and 5xx are transient; everything else is our problem to fix, not
+        # something a retry will help with.
+        if e.code == 429 or e.code >= 500:
+            raise EbayRateLimited(f"eBay API {e.code}: {body}")
         raise RuntimeError(f"eBay API {e.code}: {body}")
 
 
@@ -118,28 +127,41 @@ def refresh_access_token(client_id, client_secret, refresh_tok, env="sandbox"):
 
 # ── Order fetching ────────────────────────────────────────────────────────────
 
-def get_orders(access_token, env="sandbox", days_back=30):
-    """Fetch all orders from the last N days, handling pagination."""
+_MAX_ATTEMPTS = 5
+
+
+def get_orders(access_token, env="sandbox", modified_since=None, days_back=30):
+    """Sold orders modified since `modified_since` (ISO-8601 Z), paginated.
+
+    Filters on lastmodifieddate, not creationdate: an order's fulfilment,
+    cancellation or refund changes it long after it was created, and those
+    transitions are exactly what sync exists to notice.
+
+    Raises EbayRateLimited once backoff is exhausted. The caller must NOT
+    advance its cursor on that -- the unread window would be skipped forever.
+    """
     urls = _urls(env)
-    since = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime(
-        "%Y-%m-%dT%H:%M:%S.000Z"
-    )
-    all_orders = []
-    limit  = 50
-    offset = 0
+    if not modified_since:
+        modified_since = (datetime.now(timezone.utc)
+                          - timedelta(days=days_back)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    all_orders, limit, offset = [], 50, 0
+    headers = {"Authorization": f"Bearer {access_token}",
+               "Content-Type": "application/json"}
     while True:
         qs = urllib.parse.urlencode({
-            "filter": f"creationdate:[{since}..]",
+            "filter": f"lastmodifieddate:[{modified_since}..]",
             "limit":  limit,
             "offset": offset,
         })
-        data = _get(
-            f"{urls['orders']}?{qs}",
-            {
-                "Authorization":  f"Bearer {access_token}",
-                "Content-Type":   "application/json",
-            },
-        )
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                data = _get(f"{urls['orders']}?{qs}", headers)
+                break
+            except EbayRateLimited:
+                if attempt == _MAX_ATTEMPTS - 1:
+                    raise
+                time.sleep(2 ** attempt)
         batch = data.get("orders", [])
         all_orders.extend(batch)
         if len(batch) < limit:

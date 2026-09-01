@@ -1360,28 +1360,51 @@ def _ebay_callback_url():
 
 
 def _ensure_ebay_token(ebay):
-    """Refresh the access token if it's expired or about to expire. Returns updated ebay dict."""
+    """Refresh the access token when it is missing, expired, or nearly so.
+
+    A refresh token is scope-bound and revocable; when it stops working the only
+    fix is the user reconnecting. Say so on the dict rather than raising, so a
+    background sync degrades into a visible "reconnect" state instead of a 500
+    nobody is watching.
+
+    Refreshes 5 minutes early: a token that expires mid-sync fails the run for
+    no reason.
+    """
+    from datetime import timedelta
     expiry = ebay.get("token_expiry", "")
-    if not expiry:
+    due = True
+    if expiry:
+        exp_dt = datetime.fromisoformat(expiry)
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        due = exp_dt <= datetime.now(timezone.utc) + timedelta(minutes=5)
+    if not due or not ebay.get("refresh_token"):
         return ebay
-    exp_dt = datetime.fromisoformat(expiry)
-    if exp_dt.tzinfo is None:
-        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-    if exp_dt <= datetime.now(timezone.utc):
+
+    try:
         tokens = ebay_api.refresh_access_token(
             ebay["client_id"], ebay["client_secret"],
             ebay["refresh_token"], ebay.get("environment", "sandbox"),
         )
-        ebay["access_token"] = tokens["access_token"]
-        if "refresh_token" in tokens:
-            ebay["refresh_token"] = tokens["refresh_token"]
-        from datetime import timedelta
-        ebay["token_expiry"] = (
-            datetime.now(timezone.utc) + timedelta(seconds=tokens.get("expires_in", 7200))
-        ).isoformat()
+    except Exception as e:                # noqa: BLE001 - surfaced to the UI instead
+        ebay["needs_reconnect"] = True
+        ebay["last_auth_error"] = str(e)
         cfg = load_config()
         cfg["ebay"] = ebay
         save_config(cfg)
+        return ebay
+
+    ebay["access_token"] = tokens["access_token"]
+    if "refresh_token" in tokens:
+        ebay["refresh_token"] = tokens["refresh_token"]
+    ebay["token_expiry"] = (
+        datetime.now(timezone.utc) + timedelta(seconds=tokens.get("expires_in", 7200))
+    ).isoformat()
+    ebay["needs_reconnect"] = False
+    ebay["last_auth_error"] = ""
+    cfg = load_config()
+    cfg["ebay"] = ebay
+    save_config(cfg)
     return ebay
 
 
