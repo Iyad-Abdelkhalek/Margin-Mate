@@ -3269,6 +3269,7 @@ def get_stats():
 
     orders_total = c.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     orders_confirmed = c.execute("SELECT COUNT(*) FROM orders WHERE status='confirmed'").fetchone()[0]
+    orders_preorder = c.execute("SELECT COUNT(*) FROM orders WHERE status='preorder'").fetchone()[0]
     orders_shipped = c.execute("SELECT COUNT(*) FROM orders WHERE status='shipped'").fetchone()[0]
     orders_delivered = c.execute("SELECT COUNT(*) FROM orders WHERE status='delivered'").fetchone()[0]
     orders_cancelled = c.execute("SELECT COUNT(*) FROM orders WHERE status IN ('cancelled','refunded')").fetchone()[0]
@@ -3302,6 +3303,7 @@ def get_stats():
     conn.close()
     return {
         "orders_total": orders_total,
+        "orders_preorder": orders_preorder,
         "orders_confirmed": orders_confirmed,
         "orders_shipped": orders_shipped,
         "orders_delivered": orders_delivered,

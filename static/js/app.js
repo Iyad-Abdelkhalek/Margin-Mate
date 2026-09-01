@@ -364,6 +364,7 @@ const App = (() => {
       const s = await api.get("/api/stats");
       // Order stats sidebar counts
       document.getElementById("sc-all").textContent       = s.orders_total;
+      document.getElementById("sc-preorder").textContent  = s.orders_preorder;
       document.getElementById("sc-confirmed").textContent = s.orders_confirmed;
       document.getElementById("sc-shipped").textContent   = s.orders_shipped;
       document.getElementById("sc-delivered").textContent = s.orders_delivered;
