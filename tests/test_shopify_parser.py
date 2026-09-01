@@ -182,3 +182,54 @@ def test_the_select_cards_fixture_carries_no_personal_details():
     for leak in ("REDACTED",):
         assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
         assert leak.lower() not in norm.lower(), f"{leak} left, hidden by encoding"
+
+
+# ── A store outside Australia ─────────────────────────────────────────────────
+# Topps UK is on Shopify Email, so it routed correctly and the merchant came
+# through — but nothing else did. Two assumptions baked into the patterns were
+# Australia-shaped: that the order number is written "Order #1234" (Topps omits
+# the hash) and that money starts with "$" (Topps bills in GBP, so every amount
+# begins with "£"). The result was an order with no number, no items and no
+# total, landing in the review queue.
+
+def _topps():
+    import email
+    return email.message_from_bytes((FIXTURES / "topps_uk_confirmed.eml").read_bytes())
+
+
+def test_an_order_number_without_a_hash_is_still_found():
+    assert rp.parse_order_email(_topps()).order_number == "UK-1264282-S"
+
+
+def test_order_summary_is_not_mistaken_for_an_order_number():
+    """Dropping the '#' must not let the words 'Order summary' match."""
+    rec = rp.parse_order_email(_topps())
+    assert rec.order_number is not None
+    assert "summary" not in rec.order_number.lower()
+
+
+def test_a_pound_total_is_read_with_its_currency():
+    rec = rp.parse_order_email(_topps())
+    assert rec.total == 419.00        # 400.00 goods + 19.00 postage
+    assert rec.currency == "GBP"      # not the AUD default
+
+
+def test_a_pound_line_item_is_read_and_divided():
+    item = rp.parse_order_email(_topps()).items[0]
+    assert item.name == "Topps F1® Eccellenza 2026"
+    assert item.quantity == 2
+    assert item.unit_price == 200.0   # £400.00 line total / 2
+
+
+def test_a_foreign_currency_order_is_not_flagged_for_review():
+    assert not rp.parse_order_email(_topps()).needs_review
+
+
+def test_the_topps_fixture_carries_no_personal_details():
+    import re
+    body = (FIXTURES / "topps_uk_confirmed.eml").read_text(encoding="utf-8", errors="replace")
+    norm = re.sub(r"=\r?\n", "", body)
+    norm = re.sub(r"=[cC]2=[aA]0|=20", " ", norm)
+    for leak in ("REDACTED",):
+        assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
+        assert leak.lower() not in norm.lower(), f"{leak} left, hidden by encoding"

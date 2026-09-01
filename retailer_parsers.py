@@ -1237,19 +1237,28 @@ class ShopifyParser(BaseRetailerParser):
     sender_domains = ("shopifyemail.com", "myshopify.com", "shopify.com",
                       "selectcards.com.au")
 
-    _ORDER_RE = re.compile(r"Order\s*#\s*([A-Za-z0-9][A-Za-z0-9-]{2,})", re.IGNORECASE)
+    # The "#" is optional: Topps UK writes "Order UK-1264282-S". Without a hash
+    # to anchor on, "Order summary" — a heading in every one of these emails —
+    # would match, so the token must contain a digit.
+    _ORDER_RE = re.compile(
+        r"Order\s*#?\s*(?=[A-Za-z0-9-]*\d)([A-Za-z0-9][A-Za-z0-9-]{2,})",
+        re.IGNORECASE)
+    # Shopify is not an Australian shop front: a UK store bills in "£400.00",
+    # a European one in "€". Matching only "$" silently lost every amount and
+    # dropped the order into the review queue with no total and no items.
+    _SYM = r"[$£€¥]?\s*"
     # "Total" then the amount on its own line; the currency code follows it.
     _TOTAL_RE = re.compile(
-        r"^Total\s*$\s*\n+\s*\$?\s*(?P<amount>[\d,]+\.\d{2})\s*(?P<cur>[A-Z]{3})?\s*$",
+        r"^Total\s*$\s*\n+\s*" + _SYM + r"(?P<amount>[\d,]+\.\d{2})\s*(?P<cur>[A-Z]{3})?\s*$",
         re.IGNORECASE | re.MULTILINE)
     _SUBTOTAL_RE = re.compile(
-        r"^Subtotal\s*$\s*\n+\s*\$?\s*([\d,]+\.\d{2})", re.IGNORECASE | re.MULTILINE)
+        r"^Subtotal\s*$\s*\n+\s*" + _SYM + r"([\d,]+\.\d{2})", re.IGNORECASE | re.MULTILINE)
     # "<name> × <qty>" then its price. The price is the LINE total in Shopify's
     # template, not the unit price — dividing is what keeps a 2-unit line from
     # recording twice its real cost.
     _ITEM_RE = re.compile(
         r"^(?P<name>.+?)\s*[×x]\s*(?P<qty>\d+)\s*$\s*\n+\s*"
-        r"\$\s*(?P<line_total>[\d,]+\.\d{2})",
+        + _SYM + r"(?P<line_total>[\d,]+\.\d{2})",
         re.MULTILINE)
 
     def matches(self, from_addr: str, subject: str) -> bool:
