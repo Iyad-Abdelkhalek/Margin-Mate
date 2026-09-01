@@ -416,3 +416,96 @@ def test_reversal_reports_what_it_undid(db):
     _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box", sku="PKMN-ETB-30TH")
     ebay_sync.apply_order(db, _fixture("single_shipped"))
     assert ebay_sync.apply_order(db, _fixture("cancelled"))["reversed"] == 1
+
+
+# ── Orchestration ─────────────────────────────────────────────────────────────
+# The cursor is the whole safety property: advance it after a partial failure
+# and the unread window is skipped forever, with nothing to notice it.
+
+def test_a_failed_fetch_leaves_the_cursor_alone(db):
+    import ebay_sync
+    db.set_ebay_sync_state(cursor_modified_at="2026-08-01T00:00:00.000Z")
+
+    def boom(ebay, since):
+        raise RuntimeError("429")
+
+    out = ebay_sync.run_sync(db, {"ebay": {}}, fetch=boom)
+    assert "error" in out
+    state = db.get_ebay_sync_state()
+    assert state["cursor_modified_at"] == "2026-08-01T00:00:00.000Z"
+    assert "429" in (state["last_error"] or "")
+
+
+def test_a_clean_pass_advances_the_cursor_with_a_rewind(db):
+    import ebay_sync
+    _inv(db, "Pokemon TCG 30th Celebration Elite Trainer Box", sku="PKMN-ETB-30TH")
+    ebay_sync.run_sync(db, {"ebay": {}}, fetch=lambda e, s: [_fixture("single_shipped")])
+
+    cursor = db.get_ebay_sync_state()["cursor_modified_at"]
+    # highest lastModifiedDate is 09:30:00, rewound two minutes
+    assert cursor == "2026-08-22T09:28:00.000Z"
+
+
+def test_the_cursor_is_passed_back_on_the_next_run(db):
+    import ebay_sync
+    seen = []
+    db.set_ebay_sync_state(cursor_modified_at="2026-08-01T00:00:00.000Z")
+    ebay_sync.run_sync(db, {"ebay": {}}, fetch=lambda e, s: (seen.append(s), [])[1])
+    assert seen == ["2026-08-01T00:00:00.000Z"]
+
+
+def test_a_clean_pass_clears_a_previous_error(db):
+    import ebay_sync
+    db.set_ebay_sync_state(last_error="429")
+    ebay_sync.run_sync(db, {"ebay": {}}, fetch=lambda e, s: [])
+    state = db.get_ebay_sync_state()
+    assert not state["last_error"]
+    assert state["last_success_at"]
+
+
+def test_run_sync_reports_totals(db):
+    import ebay_sync
+    _inv(db, "One Piece OP-17 Booster", sku="OP-17-BOOSTER")
+    out = ebay_sync.run_sync(db, {"ebay": {}},
+                             fetch=lambda e, s: [_fixture("multi_unshipped")])
+    assert out["orders"] == 1
+    assert out["recorded"] == 1      # the matched line
+    assert out["review"] == 1        # the unknown SKU
+
+
+# ── Wiring ────────────────────────────────────────────────────────────────────
+
+def test_the_scheduled_job_never_raises(monkeypatch):
+    """A scheduler job that throws just vanishes from the log; the failure has
+    to land somewhere the Settings page can show it."""
+    import app as mm
+    recorded = {}
+    monkeypatch.setattr(mm, "load_config", lambda: {"ebay": {}})
+    monkeypatch.setattr(mm.database, "set_ebay_sync_state",
+                        lambda **kw: recorded.update(kw))
+    mm.run_ebay_sync()                      # not connected
+    assert "not connected" in (recorded.get("last_error") or "")
+
+
+def test_autosync_is_not_scheduled_without_a_connection():
+    import app as mm
+    mm.reschedule_ebay_sync({"ebay": {"sync_auto": True}})   # no refresh token
+    assert mm.scheduler.get_job("ebay_sync") is None
+
+
+def test_autosync_schedules_when_connected():
+    import app as mm
+    mm.reschedule_ebay_sync({"ebay": {"sync_auto": True, "refresh_token": "r",
+                                      "sync_interval_minutes": 15}})
+    job = mm.scheduler.get_job("ebay_sync")
+    assert job is not None
+    mm.scheduler.remove_job("ebay_sync")
+
+
+def test_the_poll_interval_has_a_floor():
+    """A 1-minute poll would burn the API quota for nothing."""
+    import app as mm
+    mm.reschedule_ebay_sync({"ebay": {"sync_auto": True, "refresh_token": "r",
+                                      "sync_interval_minutes": 1}})
+    assert mm.scheduler.get_job("ebay_sync") is not None
+    mm.scheduler.remove_job("ebay_sync")

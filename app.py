@@ -196,6 +196,43 @@ def reschedule_courier_tracker(cfg):
         )
 
 
+def run_ebay_sync():
+    """Scheduled eBay pull. Never raises: a scheduler job that throws just
+    disappears from the log, so failures are recorded in the sync state where
+    the Settings page can show them."""
+    try:
+        import ebay_sync
+        cfg = load_config()
+        ebay = _ensure_ebay_token(cfg.get("ebay", {}))
+        if ebay.get("needs_reconnect") or not ebay.get("access_token"):
+            database.set_ebay_sync_state(
+                last_error="eBay needs reconnecting" if ebay.get("needs_reconnect")
+                else "eBay not connected")
+            return
+        cfg["ebay"] = ebay
+        result = ebay_sync.run_sync(database, cfg)
+        logging.getLogger("margin_mate").info("ebay sync: %s", result)
+    except Exception as e:                # noqa: BLE001 - recorded, never raised
+        logging.getLogger("margin_mate").warning("ebay sync failed: %s", e)
+        try:
+            database.set_ebay_sync_state(last_error=str(e))
+        except Exception:
+            pass
+
+
+def reschedule_ebay_sync(cfg):
+    ebay = cfg.get("ebay", {})
+    if scheduler.get_job("ebay_sync"):
+        scheduler.remove_job("ebay_sync")
+    # Off unless connected: polling with no token just writes errors.
+    if ebay.get("sync_auto") and ebay.get("refresh_token"):
+        minutes = max(5, int(ebay.get("sync_interval_minutes") or 15))
+        scheduler.add_job(
+            run_ebay_sync, "interval", minutes=minutes,
+            id="ebay_sync", misfire_grace_time=600,
+        )
+
+
 def run_daily_reminders():
     """Discord alerts for presell lead time and upcoming subscription charges."""
     try:
@@ -1489,6 +1526,61 @@ def api_ebay_save_settings():
     return jsonify({"success": True})
 
 
+@app.route("/api/ebay/sync-now", methods=["POST"])
+def api_ebay_sync_now():
+    import ebay_sync
+    cfg  = load_config()
+    ebay = _ensure_ebay_token(cfg.get("ebay", {}))
+    if ebay.get("needs_reconnect"):
+        return jsonify({"error": "eBay needs reconnecting — click Connect",
+                        "needs_reconnect": True}), 401
+    if not ebay.get("access_token"):
+        return jsonify({"error": "eBay not connected — click Connect first"}), 400
+    cfg["ebay"] = ebay
+    result = ebay_sync.run_sync(database, cfg)
+    if result.get("error"):
+        return jsonify(result), 502
+    return jsonify(result)
+
+
+@app.route("/api/ebay/sync-status", methods=["GET"])
+def api_ebay_sync_status():
+    cfg   = load_config()
+    ebay  = cfg.get("ebay", {})
+    state = database.get_ebay_sync_state()
+    return jsonify({
+        "connected":        bool(ebay.get("refresh_token")),
+        "needs_reconnect":  bool(ebay.get("needs_reconnect")),
+        "last_auth_error":  ebay.get("last_auth_error") or "",
+        "auto":             bool(ebay.get("sync_auto")),
+        "interval_minutes": int(ebay.get("sync_interval_minutes") or 15),
+        "last_success_at":  state.get("last_success_at"),
+        "last_run_at":      state.get("last_run_at"),
+        "last_error":       state.get("last_error") or "",
+        "review_open":      len(database.get_review_items()),
+    })
+
+
+@app.route("/api/ebay/sync-settings", methods=["PUT"])
+def api_ebay_sync_settings():
+    cfg  = load_config()
+    ebay = cfg.get("ebay", {})
+    data = request.json or {}
+    if "auto" in data:
+        ebay["sync_auto"] = bool(data["auto"])
+    if "interval_minutes" in data:
+        ebay["sync_interval_minutes"] = max(5, int(data["interval_minutes"] or 15))
+    cfg["ebay"] = ebay
+    save_config(cfg)
+    reschedule_ebay_sync(cfg)
+    return jsonify({"success": True})
+
+
+@app.route("/api/review-items", methods=["GET"])
+def api_review_items():
+    return jsonify(database.get_review_items())
+
+
 @app.route("/api/ebay/disconnect", methods=["POST"])
 def api_ebay_disconnect():
     cfg  = load_config()
@@ -1930,6 +2022,10 @@ def _start():
         reschedule_reminders(load_config())
     except Exception as e:
         logging.getLogger("margin_mate").warning("reminders not scheduled at boot: %s", e)
+    try:
+        reschedule_ebay_sync(load_config())
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("ebay sync not scheduled at boot: %s", e)
 scheduler.start()
 
 
