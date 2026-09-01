@@ -2614,6 +2614,43 @@ def duplicate_preorder(item_id):
     return new_id
 
 
+def _ensure_preorder_order(conn, preorder: dict):
+    """The orders row standing for an OPEN pre-order, created once.
+
+    Status `preorder`, so it shows in Orders as its own section and reaches
+    Presales (which reads orders) without landing any stock -- stock only lands
+    when the order becomes `delivered`.
+
+    `amount` is the full commitment, not the deposit: _auto_add_inventory
+    derives cost per unit from amount / quantity, so a deposit here would cost
+    the goods at a fraction of what they really cost.
+
+    Deliberately does NOT set expected_arrival -- that is the user's manual
+    override, and resolve_expected_arrival already reads the street date from
+    preorders.expected_date by order_number.
+    """
+    existing = preorder.get("order_id")
+    if existing and conn.execute(
+        "SELECT 1 FROM orders WHERE id = ?", (existing,)
+    ).fetchone():
+        return existing
+
+    qty = int(preorder.get("quantity") or 1)
+    amount = round(qty * float(preorder.get("unit_cost") or 0), 2)
+    cols = ["merchant", "order_number", "status", "item_description",
+            "amount", "quantity", "order_date", "notes"]
+    vals = ["EB Games", preorder.get("order_number") or "", "preorder",
+            preorder.get("product_name"), amount, qty,
+            (preorder.get("created_at") or _now())[:10], preorder.get("notes")]
+    c = conn.cursor()
+    c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES "
+              f"({', '.join('?' for _ in cols)})", vals)
+    order_id = c.lastrowid
+    conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?",
+                 (order_id, preorder["id"]))
+    return order_id
+
+
 def _preorder_to_order(conn, preorder: dict, add_stock=True):
     """Turn an arrived pre-order into a real, delivered order.
 
@@ -3121,6 +3158,10 @@ def sync_ebgames_preorders(records: list):
                 vals,
             )
             created += 1
+            new_id = c.lastrowid
+            row = dict(conn.execute(
+                "SELECT * FROM preorders WHERE id = ?", (new_id,)).fetchone())
+            _ensure_preorder_order(conn, row)
             continue
 
         # Once the user has logged payments, that ledger owns amount_paid — the
@@ -3153,6 +3194,14 @@ def sync_ebgames_preorders(records: list):
             updated += 1
         else:
             unchanged += 1
+
+    # Existing rows too: a pre-order that predates this feature, or whose order
+    # was deleted, still needs one. Idempotent by preorders.order_id.
+    for row in conn.execute(
+        "SELECT * FROM preorders WHERE supplier = 'EB Games' "
+        "AND IFNULL(status, '') != 'arrived'"
+    ).fetchall():
+        _ensure_preorder_order(conn, dict(row))
 
     flagged = [n for n in by_number if n not in seen_numbers]
 
