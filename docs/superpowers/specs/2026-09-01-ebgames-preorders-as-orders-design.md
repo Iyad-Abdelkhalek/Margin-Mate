@@ -89,7 +89,7 @@ display-only option was rejected: it would have needed a parallel presale path.
 
 ### 4. Delivery settles everything at once
 
-Marking the order delivered does three things in **one transaction**:
+Marking the order delivered does three things:
 
 1. Settles the balance: `preorders.amount_paid` → `quantity × unit_cost`.
 2. Lands the stock at **full unit cost** so FIFO and margin are right (the
@@ -97,9 +97,18 @@ Marking the order delivered does three things in **one transaction**:
    `amount / quantity`, which is why `amount` is the full commitment).
 3. Fulfils any linked presales — sale recorded, cost basis consumed.
 
-All-or-nothing. A half-applied delivery — stock with no sale, or a sale with no
-cost basis — is the expensive failure, and is the same reason
-`mark_presale_arrived` runs both halves on one connection.
+Steps 1 and 2 share the order's transaction, so stock and balance move together
+or not at all. Step 3 cannot join them: `mark_presale_arrived` opens its own
+connection by design, precisely so that *it* is atomic — it runs landing the
+stock and recording the sale as one unit, which is the failure that actually
+costs money (stock with no sale, or a sale with no cost basis).
+
+So the honest guarantee is: each step is atomic, and they run in an order where
+an interruption is recoverable. If the process dies between steps 2 and 3 the
+goods are in stock and paid for, with a presale still showing open — visible,
+and fixed by pressing Fulfil. The reverse order would leave a sale with no cost
+basis, which is not recoverable by hand. Do not "improve" this by fulfilling
+presales first.
 
 ### 5. Money: deposits are cash, not expense
 
