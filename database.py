@@ -2039,6 +2039,8 @@ def update_order(order_id, data: dict):
     conn.execute(f"UPDATE orders SET {set_clause} WHERE id = ?", vals)
     if transitioning_to_delivered or resync:
         _auto_add_inventory(conn, merged)
+    if transitioning_to_delivered:
+        _settle_preorder_for_order(conn, order_id)
     conn.commit()
     conn.close()
     # Truthy dict on success (False on failure), so `if not update_order(...)`
@@ -2649,6 +2651,29 @@ def _ensure_preorder_order(conn, preorder: dict):
     conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?",
                  (order_id, preorder["id"]))
     return order_id
+
+
+def _settle_preorder_for_order(conn, order_id):
+    """Mark the pre-order behind a delivered order fully paid.
+
+    The balance is settled by SETTING amount_paid to the full cost, never by
+    adding to it, so delivering twice cannot bill the goods twice.
+
+    Guarded by `status != 'arrived'` in the WHERE clause rather than a prior
+    read: concurrent deliveries would both pass a read-based check.
+    """
+    row = conn.execute(
+        "SELECT id, quantity, unit_cost FROM preorders WHERE order_id = ?",
+        (order_id,)).fetchone()
+    if not row:
+        return False
+    total = round(int(row["quantity"] or 1) * float(row["unit_cost"] or 0), 2)
+    now = _now()
+    cur = conn.execute(
+        "UPDATE preorders SET status = 'arrived', amount_paid = ?, "
+        "arrived_at = ?, updated_at = ? WHERE id = ? AND IFNULL(status,'') != 'arrived'",
+        (total, now, now, row["id"]))
+    return cur.rowcount > 0
 
 
 def _preorder_to_order(conn, preorder: dict, add_stock=True):

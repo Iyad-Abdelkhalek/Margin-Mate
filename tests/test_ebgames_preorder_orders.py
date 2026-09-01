@@ -90,3 +90,32 @@ def test_arrival_lands_the_stock_at_full_unit_cost(db):
     inv = next(i for i in db.get_inventory() if i["product_name"] == "Booster Case")
     assert inv["quantity"] == 24
     assert inv["cost_price"] == 12.95      # full cost, not the 72.00 deposit
+
+
+def test_delivering_the_order_settles_the_balance(db):
+    db.sync_ebgames_preorders([
+        {"product_name": "P", "order_number": "EB-P8", "quantity": 24,
+         "unit_cost": 12.95, "amount_paid": 72.0},
+    ])
+    oid = _order_row(db, "EB-P8")["id"]
+
+    db.update_order(oid, {"status": "delivered"})
+
+    pre = next(p for p in db.get_preorders(include_arrived=True)
+               if p["order_number"] == "EB-P8")
+    assert pre["amount_paid"] == 310.80    # 24 x 12.95, deposit topped up
+    assert pre["status"] == "arrived"
+
+
+def test_settling_is_idempotent(db):
+    db.sync_ebgames_preorders([
+        {"product_name": "P", "order_number": "EB-P9", "quantity": 2,
+         "unit_cost": 10.0, "amount_paid": 5.0},
+    ])
+    oid = _order_row(db, "EB-P9")["id"]
+    db.update_order(oid, {"status": "delivered"})
+    db.update_order(oid, {"status": "delivered"})
+
+    pre = next(p for p in db.get_preorders(include_arrived=True)
+               if p["order_number"] == "EB-P9")
+    assert pre["amount_paid"] == 20.0      # not 40.0
