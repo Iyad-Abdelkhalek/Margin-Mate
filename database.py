@@ -2779,9 +2779,23 @@ def update_preorder(item_id, data: dict):
         # pre-order row is kept for its payment history but drops out of the
         # Pre-orders list — the order carries it from here.
         merged["arrived_at"] = data["arrived_at"]
-        order_id = _preorder_to_order(conn, merged)
+        # An open pre-order already has an order (sync makes one). Arrival means
+        # that order is delivered -- flip it and let the delivered path land the
+        # stock. Calling _preorder_to_order here would return the existing id
+        # and skip _auto_add_inventory entirely, so nothing would arrive.
+        order_id = merged.get("order_id") or _preorder_to_order(conn, merged)
         if order_id:
-            conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?", (order_id, item_id))
+            conn.execute("UPDATE preorders SET order_id = ? WHERE id = ?",
+                         (order_id, item_id))
+            row = conn.execute("SELECT * FROM orders WHERE id = ?",
+                               (order_id,)).fetchone()
+            if row and (row["status"] or "") != "delivered":
+                delivered = dict(row)
+                delivered["status"] = "delivered"
+                conn.execute(
+                    "UPDATE orders SET status = 'delivered', updated_at = ? "
+                    "WHERE id = ? AND status != 'delivered'", (_now(), order_id))
+                _auto_add_inventory(conn, delivered)
 
     conn.commit()
     conn.close()

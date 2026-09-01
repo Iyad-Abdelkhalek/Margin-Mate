@@ -62,3 +62,31 @@ def test_the_preorder_records_its_order_id(db):
     ])
     pre = next(p for p in db.get_preorders() if p["order_number"] == "EB-P5")
     assert pre["order_id"] == _order_row(db, "EB-P5")["id"]
+
+
+def test_arrival_reuses_the_synced_order(db):
+    db.sync_ebgames_preorders([
+        {"product_name": "P", "order_number": "EB-P6", "quantity": 2, "unit_cost": 10.0},
+    ])
+    pid = next(p["id"] for p in db.get_preorders() if p["order_number"] == "EB-P6")
+    before = _order_row(db, "EB-P6")["id"]
+
+    db.update_preorder(pid, {"status": "arrived"})
+
+    orders = [o for o in db.get_orders() if o["order_number"] == "EB-P6"]
+    assert len(orders) == 1, f"{len(orders)} orders after arrival"
+    assert orders[0]["id"] == before, "arrival created a second order"
+    assert orders[0]["status"] == "delivered"
+
+
+def test_arrival_lands_the_stock_at_full_unit_cost(db):
+    db.sync_ebgames_preorders([
+        {"product_name": "Booster Case", "order_number": "EB-P7",
+         "quantity": 24, "unit_cost": 12.95, "amount_paid": 72.0},
+    ])
+    pid = next(p["id"] for p in db.get_preorders() if p["order_number"] == "EB-P7")
+    db.update_preorder(pid, {"status": "arrived"})
+
+    inv = next(i for i in db.get_inventory() if i["product_name"] == "Booster Case")
+    assert inv["quantity"] == 24
+    assert inv["cost_price"] == 12.95      # full cost, not the 72.00 deposit
