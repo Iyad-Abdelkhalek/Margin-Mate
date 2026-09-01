@@ -119,3 +119,25 @@ def test_settling_is_idempotent(db):
     pre = next(p for p in db.get_preorders(include_arrived=True)
                if p["order_number"] == "EB-P9")
     assert pre["amount_paid"] == 20.0      # not 40.0
+
+
+def test_delivering_fulfils_a_presale_against_it(db):
+    db.sync_ebgames_preorders([
+        {"product_name": "Booster Case", "order_number": "EB-P10",
+         "quantity": 24, "unit_cost": 12.95, "amount_paid": 72.0},
+    ])
+    oid = _order_row(db, "EB-P10")["id"]
+    pres = db.add_presale({
+        "order_id": oid, "product_name": "Booster Case", "customer": "Buyer",
+        "quantity": 2, "sale_price": 40.0, "platform": "eBay",
+    })
+    assert pres, "presale not created"
+
+    db.update_order(oid, {"status": "delivered"})
+
+    rows = [p for p in db.get_presales() if p["order_id"] == oid]
+    assert all(p["status"] == "arrived" for p in rows), "presale left open"
+    sales = [s for s in db.get_sales() if s["product_name"] == "Booster Case"]
+    assert len(sales) == 1
+    assert sales[0]["quantity_sold"] == 2
+    assert sales[0]["cost_price"] == 12.95        # FIFO cost, not the deposit

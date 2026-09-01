@@ -2041,8 +2041,20 @@ def update_order(order_id, data: dict):
         _auto_add_inventory(conn, merged)
     if transitioning_to_delivered:
         _settle_preorder_for_order(conn, order_id)
+        # Presold units are owed the moment the goods land. mark_presale_arrived
+        # opens its own connection, so it cannot join this transaction: collect
+        # the ids here and run them after the close below. Stock and balance
+        # land first on purpose -- interrupted, that leaves a visible open
+        # presale, where the reverse would leave a sale with no cost basis.
+        pending_presales = [r["id"] for r in conn.execute(
+            "SELECT id FROM presales WHERE order_id = ? AND status = 'presold'",
+            (order_id,)).fetchall()]
+    else:
+        pending_presales = []
     conn.commit()
     conn.close()
+    for presale_id in pending_presales:
+        mark_presale_arrived(presale_id)
     # Truthy dict on success (False on failure), so `if not update_order(...)`
     # still reads correctly while callers can surface `warning`.
     return {"updated": True, "warning": warning}
