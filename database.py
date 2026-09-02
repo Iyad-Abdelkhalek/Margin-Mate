@@ -2155,6 +2155,84 @@ def order_items_needing_names(order_number, merchant="Kmart", lengths=TRUNCATED_
     return rows
 
 
+def apply_product_names(names, merchant="Kmart"):
+    """Apply an authoritative {sku: full name} mapping supplied by the user.
+
+    This exists because the truncation cannot be resolved automatically. Kmart
+    cuts product names at 50 characters in its OWN order record, not just in the
+    email — getOrderByHash returns the identical 49-character string behind the
+    login — and the catalog has no entry at all for a delisted pre-order. So for
+    those items no Kmart surface holds the full name, and a person supplying it
+    is the only route.
+
+    Writes to two places, and the second is the one that matters longer term:
+      - every matching line item, so existing orders read correctly;
+      - product_cache, which kmart_lookup consults BEFORE any live lookup, so a
+        future order of the same SKU is named correctly at ingestion with no
+        network call and no repeat of this exercise.
+    """
+    conn = get_conn()
+    updated = cached = 0
+    unmatched = []
+    try:
+        for sku, name in (names or {}).items():
+            sku, name = str(sku).strip(), " ".join(str(name or "").split())
+            if not sku or not name:
+                continue
+            cur = conn.execute(
+                "UPDATE order_items SET name = ? WHERE sku = ? AND name != ? AND order_id IN "
+                "(SELECT id FROM orders WHERE merchant = ?)",
+                (name, sku, name, merchant))
+            updated += cur.rowcount
+            if cur.rowcount == 0:
+                still = conn.execute(
+                    "SELECT 1 FROM order_items oi JOIN orders o ON o.id = oi.order_id "
+                    "WHERE oi.sku = ? AND o.merchant = ? LIMIT 1", (sku, merchant)).fetchone()
+                if not still:
+                    unmatched.append(sku)
+            conn.execute(
+                "INSERT INTO product_cache (retailer, sku, product_name, updated_at) VALUES (?,?,?,?) "
+                "ON CONFLICT(retailer, sku) DO UPDATE SET product_name = excluded.product_name, "
+                "updated_at = excluded.updated_at",
+                (merchant, sku, name, _now()))
+            cached += 1
+
+        # Keep each affected order's summary line in step; it is what the Orders
+        # list renders, so leaving it stale would look like nothing had changed.
+        for row in conn.execute(
+                "SELECT DISTINCT order_id FROM order_items WHERE sku IN (%s)"
+                % ",".join("?" * len(names or {})), tuple(str(k) for k in (names or {}))).fetchall():
+            parts = [r["name"] for r in conn.execute(
+                "SELECT name FROM order_items WHERE order_id = ? ORDER BY id",
+                (row["order_id"],)).fetchall()]
+            conn.execute("UPDATE orders SET item_description = ?, updated_at = ? WHERE id = ?",
+                         ("; ".join(n for n in parts if n) or None, _now(), row["order_id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"updated": updated, "cached": cached, "unmatched": sorted(set(unmatched))}
+
+
+def all_truncated_kmart_items():
+    """Every stored Kmart line item still sitting at the email's truncation cut,
+    across all orders — what an account-wide name sync has to repair.
+
+    order_items_needing_names() answers the same question for one order, driven
+    by an incoming email. This one is the standalone sweep, so it is not tied to
+    an email arriving.
+    """
+    conn = get_conn()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT oi.id, oi.sku, oi.name, o.order_number FROM order_items oi "
+        "JOIN orders o ON o.id = oi.order_id "
+        "WHERE o.merchant = 'Kmart' AND oi.sku IS NOT NULL AND oi.sku != '' "
+        "AND LENGTH(oi.name) IN (" + ",".join("?" * len(TRUNCATED_NAME_LENGTHS)) + ") "
+        "ORDER BY oi.id",
+        TRUNCATED_NAME_LENGTHS).fetchall()]
+    conn.close()
+    return rows
+
+
 def set_order_item_name(item_id, name):
     """Replace one line item's name, and keep the order's summary text in step."""
     if not name:

@@ -532,6 +532,16 @@ def _repair_truncated_kmart_names(msg, order_number, database_mod=None):
     and makes no network call -- unless the order actually has a stored name
     sitting at the truncation length, so a delivery email for a healthy order
     costs one indexed query.
+
+    Tempering what this can achieve, verified live 2026-09-02 against the
+    signed-in account: Kmart's 50-character cut is in its OWN order record, not
+    just the email template. getOrderByHash returns the identical 49-character
+    name behind the login. So when the order finally ships this usually finds
+    the same truncated string and correctly changes nothing. It is kept because
+    it costs one query, it is the right shape if Kmart ever returns a fuller
+    name, and it cannot make anything worse -- it only writes a name that
+    differs from the stored one. The reliable fix for a name already cut off is
+    database.apply_product_names(), supplied by hand.
     """
     import kmart_order
     db = database_mod or database
