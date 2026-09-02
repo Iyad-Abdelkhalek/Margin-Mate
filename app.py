@@ -588,9 +588,13 @@ def api_delete_bot_income(income_id):
 def api_presale_candidates():
     """Orders you can presell against: shipped, or landing inside the window."""
     cfg = load_config()
+    items = database.get_presale_candidates(cfg)
     return jsonify({
         "window_business_days": database.presale_window_days(cfg),
-        "items": database.get_presale_candidates(cfg),
+        "items": items,
+        # One row per product: what you can presell is a property of the
+        # product, not of the order it happens to have arrived on.
+        "groups": database.group_presale_candidates(items),
     })
 
 

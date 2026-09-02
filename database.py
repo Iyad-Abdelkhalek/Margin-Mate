@@ -1155,6 +1155,64 @@ def _presold_by_order(conn):
     return {r["order_id"]: int(r["qty"] or 0) for r in rows}
 
 
+def group_presale_candidates(items):
+    """Roll the candidate ORDERS up into one row per product.
+
+    What you can presell is a property of the product, not of the purchase
+    order it happens to have arrived on -- six Kmart orders of the same booster
+    bundle is one thing you can sell twelve of, and listing them separately
+    makes you add up your own stock before you can list.
+
+    Grouped on a squashed lower-cased name: the same product is worded
+    identically across orders from one retailer, and anything looser risks
+    merging two different products into one sellable pile.
+    """
+    import re as _re
+
+    groups = {}
+    for c in items:
+        name = (c.get("item_description") or "").strip()
+        key = _re.sub(r"\s+", " ", name.lower())
+        qty = int(c.get("quantity") or 0)
+        presold = int(c.get("presold_quantity") or 0)
+        avail = c.get("available_quantity")
+        avail = int(avail) if avail is not None else max(0, qty - presold)
+
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {
+                "product_name": name, "quantity": 0, "presold": 0, "available": 0,
+                "orders": [], "merchants": [], "earliest_arrival": None,
+                "soonest_business_days": None, "overdue": False, "undated": False,
+            }
+        g["quantity"] += qty
+        g["presold"] += presold
+        g["available"] += avail
+        g["orders"].append({
+            "id": c.get("id"), "merchant": c.get("merchant"),
+            "order_number": c.get("order_number"), "quantity": qty,
+            "available": avail, "expected_arrival": c.get("expected_arrival"),
+            "business_days": c.get("business_days_to_arrival"),
+            "unit_cost": c.get("unit_cost"), "shipped": bool(c.get("shipped")),
+        })
+        if c.get("merchant") and c["merchant"] not in g["merchants"]:
+            g["merchants"].append(c["merchant"])
+        arrival = c.get("expected_arrival")
+        if arrival and (g["earliest_arrival"] is None or arrival < g["earliest_arrival"]):
+            g["earliest_arrival"] = arrival
+        bd = c.get("business_days_to_arrival")
+        if bd is not None and (g["soonest_business_days"] is None
+                               or bd < g["soonest_business_days"]):
+            g["soonest_business_days"] = bd
+        g["overdue"] = g["overdue"] or bool(c.get("overdue"))
+        g["undated"] = g["undated"] or not arrival
+
+    out = list(groups.values())
+    # Most sellable first; an undated pile sinks rather than leading.
+    out.sort(key=lambda g: (-g["available"], g["product_name"].lower()))
+    return out
+
+
 def get_presale_candidates(cfg=None, today=None):
     """Orders you could presell against: already shipped, or landing soon.
 

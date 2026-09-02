@@ -2418,6 +2418,7 @@ const App = (() => {
   // the window, can be committed to a customer. Marking it arrived lands the
   // stock and completes the sale in one step.
   let _presaleCandidates = [];
+  let _presaleGroups = [];
   let _presales = [];
   let _presaleWindow = 40;
 
@@ -2437,6 +2438,7 @@ const App = (() => {
         api.get("/api/presales"),
       ]);
       _presaleCandidates = cand.items || [];
+      _presaleGroups = cand.groups || [];
       _presaleWindow = cand.window_business_days || 40;
       _presales = list || [];
       const sub = document.getElementById("presale-sub");
@@ -2513,55 +2515,50 @@ const App = (() => {
   function _renderPresaleCandidates() {
     const el = document.getElementById("presale-candidates");
     if (!el) return;
-    if (!_presaleCandidates.length) {
+    if (!_presaleGroups.length) {
       el.innerHTML = emptyState("📅", "Nothing to presell yet",
         `Orders appear here once they ship, or once their arrival date is within ${_presaleWindow} business days.`);
       return;
     }
-    el.innerHTML = `${_bundleBar()}<div class="ic-grid">${_presaleCandidates.map((c, i) => {
-      const sold = c.presold_quantity;
-      const left = c.available_quantity;
+    // One card per product. What you can presell is a property of the product,
+    // not of the purchase order it happened to arrive on — six Kmart orders of
+    // the same bundle is one thing you can sell twelve of, and splitting them
+    // made you add up your own stock before you could list anything.
+    el.innerHTML = `<div class="ic-grid">${_presaleGroups.map((g, i) => {
+      const orders = g.orders || [];
+      const spread = orders.length > 1
+        ? `<p class="ic-sub-meta">${orders.length} orders · ${esc((g.merchants || []).join(", "))}</p>` : "";
+      const when = g.earliest_arrival
+        ? `First lands ${fmtDate(g.earliest_arrival)}${g.soonest_business_days != null
+            ? ` · ${g.soonest_business_days} business days` : ""}`
+        : (g.undated ? "No arrival date yet" : "");
       return `<div class="ic" style="animation-delay:${i * 0.04}s">
         <div class="ic-head">
           <div class="ic-head-left">
-            ${left ? `<label class="bundle-pick" title="Add to a bundle">
-              <input type="checkbox" ${_bundlePick.has(c.id) ? "checked" : ""}
-                     onchange="App.toggleBundlePick(${c.id}, this.checked)" /></label>` : ""}
-            ${c.merchant ? `<span class="ic-badge ic-badge-src">${esc(c.merchant)}</span>` : ""}
-            ${c.shipped ? `<span class="badge badge-shipped"><span class="badge-dot"></span>Shipped</span>` : ""}
+            ${(g.merchants || []).slice(0, 2).map(m =>
+              `<span class="ic-badge ic-badge-src">${esc(m)}</span>`).join("")}
+            ${g.overdue ? `<span class="badge badge-shipped"><span class="badge-dot"></span>Overdue</span>` : ""}
           </div>
-          ${sold > 0 ? `<span class="badge badge-delivered">${sold} presold</span>` : ""}
+          ${g.presold > 0 ? `<span class="badge badge-delivered">${g.presold} presold</span>` : ""}
         </div>
-        <p class="ic-title">${esc(c.item_description || "(no description)")}</p>
-        <p class="ic-sub-meta">${_arrivalLine(c)}</p>
+        <p class="ic-title">${esc(g.product_name || "(no description)")}</p>
+        ${spread}
+        <p class="ic-sub-meta">${esc(when)}</p>
         <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
           <div class="ic-stat">
-            <span class="ic-stat-label">Cost each</span>
-            <span class="ic-stat-value">${fmtMoney(c.unit_cost)}</span>
+            <span class="ic-stat-label">Ready to presell</span>
+            <span class="ic-stat-value ${g.available ? "green" : ""}">${g.available}</span>
           </div>
           <div class="ic-stat">
-            <span class="ic-stat-label">Left to sell</span>
-            <span class="ic-stat-value ${left ? "" : "red"}">${left} of ${c.quantity}</span>
+            <span class="ic-stat-label">Ordered</span>
+            <span class="ic-stat-value muted">${g.quantity}</span>
           </div>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
-          <input type="date" class="input" style="flex:1;font-size:12px;padding:5px 8px"
-                 value="${esc(c.expected_arrival || "")}"
-                 title="Expected arrival — yours overrides the parsed date"
-                 onchange="App.setExpectedArrival(${c.id}, this.value)" />
-          <button class="btn btn-primary btn-sm" ${left ? "" : "disabled"}
-                  onclick="App.openPresellModal(${c.id})">Presell</button>
+          <div class="ic-actions">
+            ${g.available ? `<button class="btn-sell" onclick="App.openPresellModal(${i})">Presell</button>` : ""}
+          </div>
         </div>
       </div>`;
     }).join("")}</div>`;
-  }
-
-  async function setExpectedArrival(orderId, value) {
-    try {
-      await api.put(`/api/orders/${orderId}/expected-arrival`, { expected_arrival: value || null });
-      toast(value ? "Arrival date saved" : "Arrival date cleared", "success");
-      loadPresales();
-    } catch (e) { toast(e.message, "error"); }
   }
 
   function _renderPresaleList() {
@@ -2615,8 +2612,18 @@ const App = (() => {
   }
 
 
-  function openPresellModal(orderId) {
-    const c = _presaleCandidates.find(o => o.id === orderId) || {};
+  function openPresellModal(groupIndex) {
+    const g = _presaleGroups[groupIndex] || { orders: [] };
+    // The modal still speaks in one product; the split across orders happens on
+    // submit, earliest-arriving first, so the buyer gets the stock that lands
+    // soonest and each presale still points at a real order.
+    const first = g.orders[0] || {};
+    const c = {
+      item_description: g.product_name,
+      quantity: g.quantity, available_quantity: g.available,
+      merchant: (g.merchants || []).join(", "),
+      expected_arrival: g.earliest_arrival, unit_cost: first.unit_cost,
+    };
     const platforms = ["eBay", "Facebook", "Discord", "Instagram", "In person", "Other"];
     showModal(`Presell — ${c.item_description || ""}`, `<form id="presell-form">
       <p class="muted" style="font-size:12px;margin:0 0 12px">
@@ -2700,11 +2707,23 @@ const App = (() => {
     document.getElementById("presell-form").onsubmit = async (ev) => {
       ev.preventDefault();
       try {
+        // Allocate across the group's orders, soonest arrival first.
+        const want = parseInt(document.getElementById("ps-qty").value) || 1;
+        const slices = [];
+        let left = want;
+        for (const o of [...(g.orders || [])].sort((a, b) =>
+              String(a.expected_arrival || "9999").localeCompare(String(b.expected_arrival || "9999")))) {
+          if (left <= 0) break;
+          const take = Math.min(left, o.available || 0);
+          if (take > 0) { slices.push({ order_id: o.id, quantity: take }); left -= take; }
+        }
+        if (!slices.length) { toast("Nothing left to presell for this product", "error"); return; }
+        for (const slice of slices)
         await api.post("/api/presales", {
-          order_id: orderId,
+          order_id: slice.order_id,
           customer: document.getElementById("ps-customer").value.trim(),
           product_name: document.getElementById("ps-item").value.trim(),
-          quantity: parseInt(document.getElementById("ps-qty").value) || 1,
+          quantity: slice.quantity,
           platform: document.getElementById("ps-platform").value,
           payment_type: document.getElementById("ps-payment").value,
           deposit_amount: parseFloat(document.getElementById("ps-deposit").value) || 0,
