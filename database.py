@@ -2118,6 +2118,65 @@ def get_order_items(order_id):
     return rows
 
 
+# ── Kmart truncated-name repair ──────────────────────────────────────
+
+# Kmart cuts product names at 50 characters in its emails, and the invoice is
+# the ONLY Kmart mail that carries line items at all. So the single email we can
+# enrich from arrives while the order is still unshipped — which is exactly when
+# Kmart's guest order route returns no line items to resolve names against. The
+# names become available later, on dispatch, by which point no email carries
+# items and the enrichment never re-runs. These two helpers let a later email
+# repair the names already in the database.
+
+# Kmart's cut is exactly 50 characters, trimmed back to 49 where it lands on a
+# space. So a truncated name is 49 or 50 characters and nothing else — a
+# LENGTH >= 49 test would keep flagging names it had already repaired and
+# re-query Kmart on every later email for the same order, forever.
+TRUNCATED_NAME_LENGTHS = (49, 50)
+
+
+def order_items_needing_names(order_number, merchant="Kmart", lengths=TRUNCATED_NAME_LENGTHS):
+    """Stored line items whose name is still at the email's truncation length.
+
+    A genuine 49- or 50-character name gets re-resolved harmlessly — the lookup
+    returns the same text or a longer one — but a name of any other length is
+    known-complete and is never touched.
+    """
+    conn = get_conn()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT oi.id, oi.sku, oi.name FROM order_items oi "
+        "JOIN orders o ON o.id = oi.order_id "
+        "WHERE o.order_number = ? AND o.merchant = ? "
+        "AND oi.sku IS NOT NULL AND oi.sku != '' "
+        "AND LENGTH(oi.name) IN (" + ",".join("?" * len(lengths)) + ") "
+        "ORDER BY oi.id",
+        (order_number, merchant, *lengths)).fetchall()]
+    conn.close()
+    return rows
+
+
+def set_order_item_name(item_id, name):
+    """Replace one line item's name, and keep the order's summary text in step."""
+    if not name:
+        return False
+    conn = get_conn()
+    try:
+        cur = conn.execute("UPDATE order_items SET name = ? WHERE id = ?", (name, item_id))
+        if cur.rowcount:
+            row = conn.execute(
+                "SELECT order_id FROM order_items WHERE id = ?", (item_id,)).fetchone()
+            if row:
+                names = [r["name"] for r in conn.execute(
+                    "SELECT name FROM order_items WHERE order_id = ? ORDER BY id",
+                    (row["order_id"],)).fetchall()]
+                conn.execute("UPDATE orders SET item_description = ?, updated_at = ? WHERE id = ?",
+                             ("; ".join(n for n in names if n) or None, _now(), row["order_id"]))
+        conn.commit()
+        return bool(cur.rowcount)
+    finally:
+        conn.close()
+
+
 # ── Parse-failure review queue ────────────────────────────────────────────────
 
 def record_parse_failure(email_uid, merchant_guess, subject, from_hdr, received_date, reasons):

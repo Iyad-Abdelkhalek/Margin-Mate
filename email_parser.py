@@ -524,6 +524,43 @@ def scan_emails_for_preorders(config, from_date_str: str, to_date_str: str, keyw
 
 # ── Merchant parsers ──────────────────────────────────────────────────────────
 
+
+def _repair_truncated_kmart_names(msg, order_number, database_mod=None):
+    """Re-resolve Kmart line-item names that are still at the email's 50-char cut.
+
+    Runs on Kmart emails that carry no line items of their own. Does nothing --
+    and makes no network call -- unless the order actually has a stored name
+    sitting at the truncation length, so a delivery email for a healthy order
+    costs one indexed query.
+    """
+    import kmart_order
+    db = database_mod or database
+    pending = db.order_items_needing_names(order_number)
+    if not pending:
+        return 0
+
+    _, html = get_email_body(msg)
+    order = kmart_order.fetch_order_by_hash(kmart_order.extract_order_hash(html))
+    if not order or not order.get("items"):
+        return 0                      # not shipped yet -- names still not exposed
+
+    by_sku = {str(i["sku"]): i["name"] for i in order["items"] if i.get("sku") and i.get("name")}
+    fixed = 0
+    for row in pending:
+        full = by_sku.get(str(row["sku"]))
+        if full and full != row["name"]:
+            if db.set_order_item_name(row["id"], full):
+                fixed += 1
+                try:
+                    db.cache_product("Kmart", str(row["sku"]), full)
+                except Exception:     # noqa: BLE001 -- cache is best-effort
+                    pass
+    if fixed:
+        logger.info("kmart: repaired %d truncated product name(s) on order %s",
+                    fixed, order_number)
+    return fixed
+
+
 class MerchantParser:
     name = "Unknown"
 
@@ -1074,6 +1111,18 @@ class EmailChecker:
                     kmart_lookup.enrich_items(rec.items, database)
                 except Exception as e:
                     logger.warning("kmart name enrichment skipped: %s", e)
+            elif rec.merchant == "Kmart" and rec.order_number:
+                # The invoice is the only Kmart email carrying line items, and it
+                # arrives while the order is still unshipped -- exactly when the
+                # guest order route returns no items to resolve names against. So
+                # the one chance to enrich is the one time Kmart has nothing to
+                # give. Every LATER Kmart email (dispatch, delivery) is the moment
+                # the names do exist, and carries the same ?h= hash -- so repair
+                # the names already in the database from here instead.
+                try:
+                    _repair_truncated_kmart_names(msg, rec.order_number)
+                except Exception as e:
+                    logger.warning("kmart name repair skipped: %s", e)
             logger.info(
                 "parse ok=%s merchant=%s uid=%s status=%s order=%s items=%d review=%s",
                 rec.status is not None, rec.merchant, email_uid, rec.status,
