@@ -3917,16 +3917,23 @@ const App = (() => {
   async function resolveReview(id, ignore) {
     const pick = document.getElementById(`rv-pick-${id}`)?.value || "";
     if (!ignore && !pick) { toast("Pick what this was, or press Not mine", "error"); return; }
+    // Read the per-listing units the same way _reviewUnitsChanged does. This
+    // was missing: `units` was referenced below without ever being declared, so
+    // in strict mode building the body threw ReferenceError -- and because that
+    // happened OUTSIDE the try, it escaped as an unhandled rejection with no
+    // request, no toast and no error. Matching appeared to do nothing at all,
+    // while "Not mine" kept working because the ignore branch never reads it.
+    const units = parseInt(document.getElementById(`rv-units-${id}`)?.value) || 1;
     // Only an inventory match can take a cost basis. An order match means the
     // An order match is a PRESALE: sold, goods still arriving. It lands in the
     // Presales tab against that order and becomes a real sale, with cost basis,
     // when the order is delivered. Marking it ignored -- which is what this did
     // at first -- silently threw the sale away for good.
-    const body = ignore ? { ignore: true }
-      : pick.startsWith("order:")
-        ? { order_id: parseInt(pick.split(":")[1]), units_per_sale: units }
-        : { inventory_id: parseInt(pick.split(":")[1]), units_per_sale: units };
     try {
+      const body = ignore ? { ignore: true }
+        : pick.startsWith("order:")
+          ? { order_id: parseInt(pick.split(":")[1]), units_per_sale: units }
+          : { inventory_id: parseInt(pick.split(":")[1]), units_per_sale: units };
       const r = await api.post(`/api/review-items/${id}`, body);
       if (r.error) throw new Error(r.error);
       toast(r.dismissed ? "Dismissed - won't be asked again"
