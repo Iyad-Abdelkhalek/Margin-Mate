@@ -77,7 +77,50 @@ def _today():
     return datetime.now(timezone.utc).date().isoformat()
 
 
+DEFAULT_PORT = 8770
+
+
+def _port_is_free(port: int) -> bool:
+    """Deliberately WITHOUT SO_REUSEADDR.
+
+    On Windows that option behaves like SO_REUSEPORT: the bind succeeds even
+    when another process is already listening, so the probe would answer "free"
+    for a port in use and two instances would fight over it.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
 def _find_free_port() -> int:
+    """The port to serve on: the configured one when it is available.
+
+    A random port each launch makes OAuth impossible -- eBay matches the
+    redirect URL exactly against the one registered in the developer console,
+    and http://localhost:53421/... is a different URL tomorrow. So prefer a
+    stable port and only fall back to a random one if it is genuinely taken.
+
+    Override with MARGIN_MATE_PORT, or config.json {"port": 1234}.
+    """
+    preferred = os.environ.get("MARGIN_MATE_PORT")
+    if not preferred:
+        try:
+            preferred = (load_config() or {}).get("port")
+        except Exception:
+            preferred = None
+    try:
+        preferred = int(preferred) if preferred else DEFAULT_PORT
+    except (TypeError, ValueError):
+        preferred = DEFAULT_PORT
+
+    if _port_is_free(preferred):
+        return preferred
+    logging.getLogger("margin_mate").warning(
+        "port %s is busy — falling back to a random one, which will break the "
+        "eBay callback URL until you free it", preferred)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("", 0))
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
