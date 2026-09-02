@@ -3769,6 +3769,27 @@ const App = (() => {
     } catch(e) { toast(e.message, "error"); }
   }
 
+  function jumpToSetting(e, id) {
+    e.preventDefault();
+    const target = document.getElementById(id);
+    if (!target) return;
+    // The window does not scroll here -- a panel does. Rather than name one and
+    // be wrong if the shell changes, walk up for whichever ancestor actually
+    // has somewhere to scroll to.
+    let box = target.parentElement;
+    while (box && box !== document.body) {
+      const oy = getComputedStyle(box).overflowY;
+      if (/(auto|scroll)/.test(oy) && box.scrollHeight > box.clientHeight + 4) break;
+      box = box.parentElement;
+    }
+    if (!box || box === document.body) box = document.scrollingElement;
+    const top = target.getBoundingClientRect().top - box.getBoundingClientRect().top
+              + box.scrollTop - 56;              // clear the sticky jump bar
+    box.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    document.querySelectorAll(".settings-jump a").forEach(a => a.classList.remove("active"));
+    e.currentTarget.classList.add("active");
+  }
+
   async function loadEbaySyncStatus() {
     try {
       const st = await api.get("/api/ebay/sync-status");
@@ -5697,7 +5718,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     openInventoryModal, deleteInventoryItem, switchInvSubtab, _pickSuggestion, _toggleOutOfStock,
     openDuplicatesModal, _scanDuplicates, mergeDuplicate, rejectDuplicate, swapDuplicate,
     openSaleModal, deleteSale, fulfillPresale, _doFulfill,
-    loadEbaySyncStatus, saveEbaySyncSettings,
+    loadEbaySyncStatus, saveEbaySyncSettings, jumpToSetting,
     loadPreorders, openPreorderModal, duplicatePreorder, deletePreorder, markPreorderArrived,
     openPasteEmailModal, _extractPastedEmail,
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,

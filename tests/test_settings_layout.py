@@ -1,0 +1,86 @@
+"""The Settings page is long by nature; its structure is what makes it usable.
+
+14 cards of one-time setup is ~6,000px. The cure is not fewer settings, it is
+knowing which of four questions a card answers -- what is it connected to, what
+affects the numbers, what happens by itself, how does the app behave -- plus a
+way to jump straight there.
+"""
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+CSS = (ROOT / "static" / "css" / "style.css").read_text(encoding="utf-8")
+JS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
+
+
+def _settings_pane():
+    start = HTML.index('id="tab-settings"')
+    end = HTML.index('class="tab-pane"', start + 20)
+    return HTML[start:end]
+
+
+SECTIONS = ["Connections", "Money", "Automation", "This app", "Advanced"]
+
+
+def test_every_section_is_present_and_in_order():
+    pane = _settings_pane()
+    found = re.findall(r'class="settings-section"[^>]*>([^<]+)<', pane)
+    assert found == SECTIONS, f"sections are {found}"
+
+
+def test_the_headings_span_the_whole_grid():
+    """.settings-grid is two columns -- without this the heading becomes a cell
+    beside a card rather than a rule across the section."""
+    # There are two .settings-section rules; the layout one is the one that
+    # declares grid-column, so find that rather than the first match.
+    block = CSS[CSS.index(".settings-section {" + chr(10)):]
+    assert "grid-column: 1 / -1;" in block[:400]
+    blurb = CSS[CSS.index(".settings-section-blurb {"):]
+    assert "grid-column: 1 / -1;" in blurb[:200]
+
+
+def test_connections_come_first():
+    """The accounts are what people open Settings to fix."""
+    pane = _settings_pane()
+    assert pane.index("Connections") < pane.index("Money") < pane.index("Advanced")
+
+
+def test_the_ebay_card_is_split_from_its_fee_settings():
+    """One card mixing OAuth credentials with fee rates was 1,208px and asked
+    two unrelated questions."""
+    pane = _settings_pane()
+    assert "eBay Connection" in pane
+    assert 'card-title">eBay Selling Plan' in pane
+    assert "eBay Integration" not in pane, "the old combined card is still there"
+
+
+def test_the_fee_settings_sit_under_money_not_connections():
+    """Anchor on the section ids -- the jump bar repeats every section name, so
+    matching on text finds the link, not the heading."""
+    pane = _settings_pane()
+    money = pane.index('id="set-money"')
+    automation = pane.index('id="set-automation"')
+    plan = pane.index("eBay Selling Plan")
+    assert money < plan < automation, "the fee card is not inside the Money section"
+
+
+def test_a_jump_bar_links_every_section():
+    pane = _settings_pane()
+    for slug in ("connections", "money", "automation", "this-app", "advanced"):
+        assert f'href="#set-{slug}"' in pane, f"no jump link for {slug}"
+        assert f'id="set-{slug}"' in pane, f"no anchor for {slug}"
+
+
+def test_the_jump_bar_sticks():
+    block = CSS[CSS.index(".settings-jump {"):]
+    assert "position: sticky" in block[:300]
+
+
+def test_the_jump_finds_the_scrolling_panel_itself():
+    """The window does not scroll in this shell, and naming one panel breaks
+    the moment the shell changes."""
+    fn = JS[JS.index("function jumpToSetting"):]
+    fn = fn[:fn.index("\n  }") + 4]
+    assert "scrollHeight > box.clientHeight" in fn, "does not look for a real scroller"
+    assert "scrollTo" in fn

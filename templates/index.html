@@ -417,218 +417,21 @@
       <div class="page-head">
         <h1 class="page-title">Settings</h1>
       </div>
+      <nav class="settings-jump">
+        <a href="#set-connections" onclick="App.jumpToSetting(event,'set-connections')">Connections</a>
+        <a href="#set-money" onclick="App.jumpToSetting(event,'set-money')">Money</a>
+        <a href="#set-automation" onclick="App.jumpToSetting(event,'set-automation')">Automation</a>
+        <a href="#set-this-app" onclick="App.jumpToSetting(event,'set-this-app')">This app</a>
+        <a href="#set-advanced" onclick="App.jumpToSetting(event,'set-advanced')">Advanced</a>
+      </nav>
+
       <div class="settings-grid">
 
-        <div class="card">
-          <h3 class="card-title">Sync between machines</h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
-            One ledger, two computers. Pull when you sit down, push when you finish —
-            the app pulls automatically on launch. Only one machine should have it
-            open at a time; if both have edited, you'll be warned rather than
-            silently overwritten.
-          </p>
-          <div id="sync-status" style="font-size:13px;margin-bottom:12px"></div>
-          <div class="form-actions" style="margin-top:4px">
-            <button class="btn btn-ghost" onclick="App.syncPull()">↓ Pull</button>
-            <button class="btn btn-primary" onclick="App.syncPush()">↑ Push</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Appearance</h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Pick a theme. Your choice is saved on this device.</p>
-          <div class="theme-swatches">
-            <button class="theme-swatch" data-theme="money-ink" onclick="App.setTheme('money-ink')">
-              <span class="theme-swatch-pv" style="background:#f6f2e8">
-                <span class="tsd" style="background:#14301f"></span>
-                <span class="tsd" style="background:#1f7a4d"></span>
-                <span class="tsd" style="background:#e7b53c"></span>
-              </span>
-              <span class="theme-swatch-name">Money &amp; Ink</span>
-              <span class="theme-swatch-tag">Default</span>
-            </button>
-            <button class="theme-swatch" data-theme="daylight" onclick="App.setTheme('daylight')">
-              <span class="theme-swatch-pv" style="background:#f5f6f9">
-                <span class="tsd" style="background:#ffffff;border:1px solid #e3e6ec"></span>
-                <span class="tsd" style="background:#0e9f6e"></span>
-                <span class="tsd" style="background:#11151c"></span>
-              </span>
-              <span class="theme-swatch-name">Daylight</span>
-            </button>
-            <button class="theme-swatch" data-theme="midnight" onclick="App.setTheme('midnight')">
-              <span class="theme-swatch-pv" style="background:#0a0d14">
-                <span class="tsd" style="background:#070a10"></span>
-                <span class="tsd" style="background:#34e39a"></span>
-                <span class="tsd" style="background:#e7ecf5"></span>
-              </span>
-              <span class="theme-swatch-name">Midnight</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Currency &amp; Region</h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">How amounts and dates are shown across the app. Saved on this device.</p>
-          <label for="cfg-currency" style="display:block;font-size:12px;font-weight:600;color:var(--t2);margin-bottom:6px">Currency</label>
-          <select id="cfg-currency" class="input input-full" onchange="App.saveMoneyPrefs()">
-            <option value="AUD">AUD — Australian Dollar</option>
-            <option value="USD">USD — US Dollar</option>
-            <option value="GBP">GBP — British Pound</option>
-            <option value="EUR">EUR — Euro</option>
-            <option value="CAD">CAD — Canadian Dollar</option>
-            <option value="NZD">NZD — New Zealand Dollar</option>
-            <option value="JPY">JPY — Japanese Yen</option>
-            <option value="SGD">SGD — Singapore Dollar</option>
-          </select>
-          <label for="cfg-locale" style="display:block;font-size:12px;font-weight:600;color:var(--t2);margin:14px 0 6px">Number &amp; date format</label>
-          <select id="cfg-locale" class="input input-full" onchange="App.saveMoneyPrefs()">
-            <option value="en-AU">English (Australia)</option>
-            <option value="en-US">English (United States)</option>
-            <option value="en-GB">English (United Kingdom)</option>
-            <option value="en-CA">English (Canada)</option>
-            <option value="en-NZ">English (New Zealand)</option>
-            <option value="de-DE">Deutsch (Germany)</option>
-            <option value="fr-FR">Français (France)</option>
-            <option value="ja-JP">日本語 (Japan)</option>
-          </select>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Foreign Currency</h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
-            Orders in another currency (JB Hi-Fi NZ, overseas sellers) are converted using the
-            exchange rate <strong>on the order date</strong>. Banks and PayPal add a margin on top of the
-            mid-market rate, so set yours here — compare a statement to the invoice to find it.
-            Typically 3&ndash;4%.
-          </p>
-          <label class="label" for="cfg-fx-margin">Card / PayPal FX margin (%)</label>
-          <input id="cfg-fx-margin" class="input input-full" type="number" step="0.01" min="0" max="15"
-                 onchange="App.saveMoneyPrefs()" />
-          <p id="fx-margin-hint" style="font-size:11px;color:var(--t4);margin:8px 0 0"></p>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Setup &amp; Sample Data</h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Re-run the first-run setup, or load/remove demo data for screenshots and trials.</p>
-          <button class="btn btn-secondary" onclick="App.openOnboarding()">Re-run setup wizard</button>
-          <div id="demo-data-control" style="margin-top:14px"></div>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">AI Descriptions <span class="ai-spark">✦</span></h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Powers “Generate with AI” on eBay listings. Your Claude API key is stored locally in config.json and never leaves this machine except to call Claude.</p>
-          <label class="label" for="anth-api-key">Claude API key</label>
-          <input id="anth-api-key" class="input input-full" type="password" placeholder="sk-ant-…" autocomplete="off" />
-          <label class="label" for="anth-model" style="margin-top:12px;display:block">Model</label>
-          <input id="anth-model" class="input input-full" placeholder="claude-opus-4-8" />
-          <button class="btn btn-primary" onclick="App.saveAnthropicSettings()" style="margin-top:14px">Save AI Settings</button>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Discord Reminders</h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
-            Daily sweep that pings a Discord webhook: <strong>40 business days</strong> before a
-            pre-order release (time to start preselling), and <strong>7 and 3 days</strong> before a
-            subscription charges. Each alert fires once. Set <code>MM_DISCORD_WEBHOOK_URL</code> in
-            the environment to override what&rsquo;s stored here.
-          </p>
-          <div id="discord-status" style="font-size:12px;color:var(--t3);margin-bottom:12px">Checking…</div>
-          <label class="label" for="dc-webhook">Webhook URL</label>
-          <input id="dc-webhook" class="input input-full" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="new-password" />
-          <label class="label" for="dc-webhook-exp" style="margin-top:12px;display:block">Expenses webhook (optional — defaults to the one above)</label>
-          <input id="dc-webhook-exp" class="input input-full" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="new-password" />
-          <div class="form-row" style="margin-top:12px">
-            <div class="form-group">
-              <label class="label" for="dc-hour">Daily check hour (0–23)</label>
-              <input id="dc-hour" class="input input-full" type="number" min="0" max="23" value="9" />
-            </div>
-            <div class="form-group">
-              <label class="label" for="dc-enabled">Enabled</label>
-              <select id="dc-enabled" class="select input-full">
-                <option value="1">On</option>
-                <option value="0">Off</option>
-              </select>
-            </div>
-          </div>
-          <button class="btn btn-primary" onclick="App.saveDiscordSettings()" style="margin-top:14px">Save</button>
-          <button class="btn btn-ghost" onclick="App.testDiscord()" style="margin-top:14px;margin-left:8px">Send test</button>
-          <button class="btn btn-ghost" onclick="App.runRemindersNow()" style="margin-top:14px;margin-left:8px">Run check now</button>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">EB Games Account</h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Syncs your open EB Games pre-orders into the Pre-orders tab. ebgames.com.au sits behind Cloudflare, so this drives a dedicated Chrome window instead of a plain connection. <strong>Your password is never stored</strong> — you sign in once in that window and the session stays in its own browser profile. Sync only adds and updates pre-orders: it never marks anything arrived and never changes inventory.</p>
-          <div id="ebg-status" style="font-size:12px;color:var(--t3);margin-bottom:12px">Checking…</div>
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px">
-            <input type="checkbox" id="ebg-background" onchange="App.saveEbGamesBackground()" />
-            Run in the background (window stays off-screen)
-          </label>
-          <p style="font-size:11px;color:var(--t3);margin:-6px 0 14px">Fully headless isn&rsquo;t possible — Cloudflare detects and blocks headless Chrome, so the window has to exist. Background mode parks it off-screen instead, so it never steals focus.</p>
-          <button class="btn btn-primary" onclick="App.connectEbGames()">Connect EB Games</button>
-          <button class="btn btn-ghost" onclick="App.syncEbGames()" style="margin-left:8px">Sync now</button>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">Email Accounts</h3>
-          <div id="imap-accounts-list"></div>
-          <button class="btn btn-ghost btn-sm" onclick="App.addImapAccount()" style="margin-top:12px">+ Add Account</button>
-          <hr />
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-            <div>
-              <div class="label" style="margin-bottom:2px">Auto-check emails</div>
-              <div style="font-size:12px;color:var(--t3)">Check inbox on a schedule</div>
-            </div>
-            <label class="toggle">
-              <input type="checkbox" id="cfg-auto-check" />
-              <span class="toggle-track"></span>
-            </label>
-          </div>
-          <div id="cfg-interval-wrap" class="form-row">
-            <div class="form-group">
-              <label class="label">Check Interval (s)</label>
-              <input id="cfg-interval" class="input input-full" type="number" placeholder="300" />
-            </div>
-            <div class="form-group">
-              <label class="label">Scan back (days)</label>
-              <input id="cfg-days" class="input input-full" type="number" placeholder="30" />
-            </div>
-          </div>
-          <div class="form-actions">
-            <button class="btn btn-primary" onclick="App.saveConfig()">Save Configuration</button>
-          </div>
-        </div>
-
-        <div>
-          <div class="card" style="margin-bottom:16px">
-            <h3 class="card-title">Email Check</h3>
-            <div id="email-check-info"></div>
-            <label class="label" for="email-since" style="margin-top:14px;display:block">Scan from a specific date</label>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <input id="email-since" class="input" type="date" style="width:180px" />
-              <button class="btn btn-primary btn-sm" onclick="App.checkEmailsSince()">⟳ Scan from date</button>
-            </div>
-            <p style="font-size:11px;color:var(--t3);margin:8px 0 0">
-              Scans that date through to today. Leave blank and use Check Now to
-              scan the default window from Settings. Already-imported orders are
-              skipped, so re-scanning is safe.
-            </p>
-            <div class="form-actions" style="margin-top:16px">
-              <button class="btn btn-ghost" onclick="App.checkEmailsToday()">⟳ Today only</button>
-              <button class="btn btn-ghost" onclick="App.checkEmails()">⟳ Check Now</button>
-            </div>
-          </div>
-          <div class="card">
-            <h3 class="card-title">Merchants</h3>
-            <div id="merchant-toggles"></div>
-            <div class="form-actions">
-              <button class="btn btn-ghost" onclick="App.saveMerchants()">Save Merchants</button>
-            </div>
-          </div>
-        </div>
-
+        <h2 class="settings-section" id="set-connections">Connections</h2>
+        <p class="settings-section-blurb">Accounts Margin Mate reads from. Nothing here is shared anywhere else.</p>
         <div class="card" style="grid-column:1/-1">
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
-            <h3 class="card-title" style="margin:0">eBay Integration</h3>
+            <h3 class="card-title" style="margin:0">eBay Connection</h3>
             <span id="ebay-status-badge" class="badge"></span>
           </div>
           <div class="form-row" style="margin-bottom:12px">
@@ -715,7 +518,146 @@
           <p id="ebay-review-note" style="font-size:12px;color:var(--t3);margin-top:4px"></p>
 
           <hr />
-          <h4 class="settings-subhead">eBay Selling Plan</h4>
+          <div style="font-size:12px;color:var(--t3);line-height:1.8">
+            <strong style="color:var(--t2)">Setup steps:</strong><br>
+            1. Go to <strong>developer.ebay.com</strong> → <em>My Account → Application Access Keys</em><br>
+            2. Copy <strong>App ID</strong> and <strong>Cert ID</strong><br>
+            3. Under <em>User Tokens</em> add a Redirect URL matching the one shown above<br>
+            4. Paste the generated <strong>RuName</strong> above, click Save, then Connect
+          </div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">EB Games Account</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Syncs your open EB Games pre-orders into the Pre-orders tab. ebgames.com.au sits behind Cloudflare, so this drives a dedicated Chrome window instead of a plain connection. <strong>Your password is never stored</strong> — you sign in once in that window and the session stays in its own browser profile. Sync only adds and updates pre-orders: it never marks anything arrived and never changes inventory.</p>
+          <div id="ebg-status" style="font-size:12px;color:var(--t3);margin-bottom:12px">Checking…</div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px">
+            <input type="checkbox" id="ebg-background" onchange="App.saveEbGamesBackground()" />
+            Run in the background (window stays off-screen)
+          </label>
+          <p style="font-size:11px;color:var(--t3);margin:-6px 0 14px">Fully headless isn&rsquo;t possible — Cloudflare detects and blocks headless Chrome, so the window has to exist. Background mode parks it off-screen instead, so it never steals focus.</p>
+          <button class="btn btn-primary" onclick="App.connectEbGames()">Connect EB Games</button>
+          <button class="btn btn-ghost" onclick="App.syncEbGames()" style="margin-left:8px">Sync now</button>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Email Accounts</h3>
+          <div id="imap-accounts-list"></div>
+          <button class="btn btn-ghost btn-sm" onclick="App.addImapAccount()" style="margin-top:12px">+ Add Account</button>
+          <hr />
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+            <div>
+              <div class="label" style="margin-bottom:2px">Auto-check emails</div>
+              <div style="font-size:12px;color:var(--t3)">Check inbox on a schedule</div>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="cfg-auto-check" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+          <div id="cfg-interval-wrap" class="form-row">
+            <div class="form-group">
+              <label class="label">Check Interval (s)</label>
+              <input id="cfg-interval" class="input input-full" type="number" placeholder="300" />
+            </div>
+            <div class="form-group">
+              <label class="label">Scan back (days)</label>
+              <input id="cfg-days" class="input input-full" type="number" placeholder="30" />
+            </div>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" onclick="App.saveConfig()">Save Configuration</button>
+          </div>
+        </div>
+          <div class="card" style="margin-bottom:16px">
+            <h3 class="card-title">Email Check</h3>
+            <div id="email-check-info"></div>
+            <label class="label" for="email-since" style="margin-top:14px;display:block">Scan from a specific date</label>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="email-since" class="input" type="date" style="width:180px" />
+              <button class="btn btn-primary btn-sm" onclick="App.checkEmailsSince()">⟳ Scan from date</button>
+            </div>
+            <p style="font-size:11px;color:var(--t3);margin:8px 0 0">
+              Scans that date through to today. Leave blank and use Check Now to
+              scan the default window from Settings. Already-imported orders are
+              skipped, so re-scanning is safe.
+            </p>
+            <div class="form-actions" style="margin-top:16px">
+              <button class="btn btn-ghost" onclick="App.checkEmailsToday()">⟳ Today only</button>
+              <button class="btn btn-ghost" onclick="App.checkEmails()">⟳ Check Now</button>
+            </div>
+          </div>
+        <div class="card">
+          <h3 class="card-title">Discord Reminders</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
+            Daily sweep that pings a Discord webhook: <strong>40 business days</strong> before a
+            pre-order release (time to start preselling), and <strong>7 and 3 days</strong> before a
+            subscription charges. Each alert fires once. Set <code>MM_DISCORD_WEBHOOK_URL</code> in
+            the environment to override what&rsquo;s stored here.
+          </p>
+          <div id="discord-status" style="font-size:12px;color:var(--t3);margin-bottom:12px">Checking…</div>
+          <label class="label" for="dc-webhook">Webhook URL</label>
+          <input id="dc-webhook" class="input input-full" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="new-password" />
+          <label class="label" for="dc-webhook-exp" style="margin-top:12px;display:block">Expenses webhook (optional — defaults to the one above)</label>
+          <input id="dc-webhook-exp" class="input input-full" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="new-password" />
+          <div class="form-row" style="margin-top:12px">
+            <div class="form-group">
+              <label class="label" for="dc-hour">Daily check hour (0–23)</label>
+              <input id="dc-hour" class="input input-full" type="number" min="0" max="23" value="9" />
+            </div>
+            <div class="form-group">
+              <label class="label" for="dc-enabled">Enabled</label>
+              <select id="dc-enabled" class="select input-full">
+                <option value="1">On</option>
+                <option value="0">Off</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-primary" onclick="App.saveDiscordSettings()" style="margin-top:14px">Save</button>
+          <button class="btn btn-ghost" onclick="App.testDiscord()" style="margin-top:14px;margin-left:8px">Send test</button>
+          <button class="btn btn-ghost" onclick="App.runRemindersNow()" style="margin-top:14px;margin-left:8px">Run check now</button>
+        </div>
+        <h2 class="settings-section" id="set-money">Money</h2>
+        <p class="settings-section-blurb">Rates and fees that decide what every sale is worth.</p>
+        <div class="card">
+          <h3 class="card-title">Currency &amp; Region</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">How amounts and dates are shown across the app. Saved on this device.</p>
+          <label for="cfg-currency" style="display:block;font-size:12px;font-weight:600;color:var(--t2);margin-bottom:6px">Currency</label>
+          <select id="cfg-currency" class="input input-full" onchange="App.saveMoneyPrefs()">
+            <option value="AUD">AUD — Australian Dollar</option>
+            <option value="USD">USD — US Dollar</option>
+            <option value="GBP">GBP — British Pound</option>
+            <option value="EUR">EUR — Euro</option>
+            <option value="CAD">CAD — Canadian Dollar</option>
+            <option value="NZD">NZD — New Zealand Dollar</option>
+            <option value="JPY">JPY — Japanese Yen</option>
+            <option value="SGD">SGD — Singapore Dollar</option>
+          </select>
+          <label for="cfg-locale" style="display:block;font-size:12px;font-weight:600;color:var(--t2);margin:14px 0 6px">Number &amp; date format</label>
+          <select id="cfg-locale" class="input input-full" onchange="App.saveMoneyPrefs()">
+            <option value="en-AU">English (Australia)</option>
+            <option value="en-US">English (United States)</option>
+            <option value="en-GB">English (United Kingdom)</option>
+            <option value="en-CA">English (Canada)</option>
+            <option value="en-NZ">English (New Zealand)</option>
+            <option value="de-DE">Deutsch (Germany)</option>
+            <option value="fr-FR">Français (France)</option>
+            <option value="ja-JP">日本語 (Japan)</option>
+          </select>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Foreign Currency</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
+            Orders in another currency (JB Hi-Fi NZ, overseas sellers) are converted using the
+            exchange rate <strong>on the order date</strong>. Banks and PayPal add a margin on top of the
+            mid-market rate, so set yours here — compare a statement to the invoice to find it.
+            Typically 3&ndash;4%.
+          </p>
+          <label class="label" for="cfg-fx-margin">Card / PayPal FX margin (%)</label>
+          <input id="cfg-fx-margin" class="input input-full" type="number" step="0.01" min="0" max="15"
+                 onchange="App.saveMoneyPrefs()" />
+          <p id="fx-margin-hint" style="font-size:11px;color:var(--t4);margin:8px 0 0"></p>
+        </div>
+        <div class="card">
+          <h3 class="card-title">eBay Selling Plan</h3>
           <p style="font-size:12px;color:var(--t3);margin-bottom:12px">Used for fee calculations across the app. Rates are the May 2026 structure and are GST-inclusive.</p>
           <div id="ebay-tier-status" style="font-size:12px;margin-bottom:12px"></div>
           <div class="form-group" style="margin-bottom:14px">
@@ -754,16 +696,80 @@
             <button class="btn btn-primary" onclick="App.saveEbaySettings()">Save Selling Plan</button>
           </div>
 
-          <hr />
-          <div style="font-size:12px;color:var(--t3);line-height:1.8">
-            <strong style="color:var(--t2)">Setup steps:</strong><br>
-            1. Go to <strong>developer.ebay.com</strong> → <em>My Account → Application Access Keys</em><br>
-            2. Copy <strong>App ID</strong> and <strong>Cert ID</strong><br>
-            3. Under <em>User Tokens</em> add a Redirect URL matching the one shown above<br>
-            4. Paste the generated <strong>RuName</strong> above, click Save, then Connect
+        </div>
+        <h2 class="settings-section" id="set-automation">Automation</h2>
+        <p class="settings-section-blurb">What gets picked up without you asking.</p>
+          <div class="card">
+            <h3 class="card-title">Merchants</h3>
+            <div id="merchant-toggles"></div>
+            <div class="form-actions">
+              <button class="btn btn-ghost" onclick="App.saveMerchants()">Save Merchants</button>
+            </div>
+          </div>
+        <div class="card">
+          <h3 class="card-title">AI Descriptions <span class="ai-spark">✦</span></h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Powers “Generate with AI” on eBay listings. Your Claude API key is stored locally in config.json and never leaves this machine except to call Claude.</p>
+          <label class="label" for="anth-api-key">Claude API key</label>
+          <input id="anth-api-key" class="input input-full" type="password" placeholder="sk-ant-…" autocomplete="off" />
+          <label class="label" for="anth-model" style="margin-top:12px;display:block">Model</label>
+          <input id="anth-model" class="input input-full" placeholder="claude-opus-4-8" />
+          <button class="btn btn-primary" onclick="App.saveAnthropicSettings()" style="margin-top:14px">Save AI Settings</button>
+        </div>
+        <h2 class="settings-section" id="set-this-app">This app</h2>
+        <p class="settings-section-blurb">How it looks, and where your data lives.</p>
+        <div class="card">
+          <h3 class="card-title">Appearance</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Pick a theme. Your choice is saved on this device.</p>
+          <div class="theme-swatches">
+            <button class="theme-swatch" data-theme="money-ink" onclick="App.setTheme('money-ink')">
+              <span class="theme-swatch-pv" style="background:#f6f2e8">
+                <span class="tsd" style="background:#14301f"></span>
+                <span class="tsd" style="background:#1f7a4d"></span>
+                <span class="tsd" style="background:#e7b53c"></span>
+              </span>
+              <span class="theme-swatch-name">Money &amp; Ink</span>
+              <span class="theme-swatch-tag">Default</span>
+            </button>
+            <button class="theme-swatch" data-theme="daylight" onclick="App.setTheme('daylight')">
+              <span class="theme-swatch-pv" style="background:#f5f6f9">
+                <span class="tsd" style="background:#ffffff;border:1px solid #e3e6ec"></span>
+                <span class="tsd" style="background:#0e9f6e"></span>
+                <span class="tsd" style="background:#11151c"></span>
+              </span>
+              <span class="theme-swatch-name">Daylight</span>
+            </button>
+            <button class="theme-swatch" data-theme="midnight" onclick="App.setTheme('midnight')">
+              <span class="theme-swatch-pv" style="background:#0a0d14">
+                <span class="tsd" style="background:#070a10"></span>
+                <span class="tsd" style="background:#34e39a"></span>
+                <span class="tsd" style="background:#e7ecf5"></span>
+              </span>
+              <span class="theme-swatch-name">Midnight</span>
+            </button>
           </div>
         </div>
-
+        <div class="card">
+          <h3 class="card-title">Sync between machines</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
+            One ledger, two computers. Pull when you sit down, push when you finish —
+            the app pulls automatically on launch. Only one machine should have it
+            open at a time; if both have edited, you'll be warned rather than
+            silently overwritten.
+          </p>
+          <div id="sync-status" style="font-size:13px;margin-bottom:12px"></div>
+          <div class="form-actions" style="margin-top:4px">
+            <button class="btn btn-ghost" onclick="App.syncPull()">↓ Pull</button>
+            <button class="btn btn-primary" onclick="App.syncPush()">↑ Push</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Setup &amp; Sample Data</h3>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Re-run the first-run setup, or load/remove demo data for screenshots and trials.</p>
+          <button class="btn btn-secondary" onclick="App.openOnboarding()">Re-run setup wizard</button>
+          <div id="demo-data-control" style="margin-top:14px"></div>
+        </div>
+        <h2 class="settings-section" id="set-advanced">Advanced</h2>
+        <p class="settings-section-blurb">Rarely needed. Safe to ignore.</p>
         <div class="card">
           <h3 class="card-title">Developer — SKU cache</h3>
           <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Manage the SKU → product-name cache and run a targeted Kmart catalog sync (reseller niches only).</p>
