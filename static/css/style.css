@@ -2333,19 +2333,16 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
    number of cards -- or one tall card beside a short one -- left half-width
    holes all down the page. Columns flow the cards instead and the holes go. */
 .settings-cards {
-  /* A column WIDTH, not a count: the window decides how many fit, so a wide
-     screen fills up instead of leaving a margin the size of a third column. */
-  columns: 430px;
-  column-gap: 16px;
+  /* Horizontal rows that grow with the window. auto-fill + minmax means the
+     monitor decides the column count: two on a laptop, four or five on a
+     1440p screen, instead of a fixed count that leaves half the width empty
+     on anything large. */
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+  gap: 16px;
+  align-items: start;
 }
-.settings-cards > .card {
-  break-inside: avoid;
-  -webkit-column-break-inside: avoid;
-  margin: 0 0 16px;
-  display: inline-block;   /* keeps a card from splitting across the columns */
-  width: 100%;
-}
-@media (max-width: 760px) { .settings-cards { columns: 1; } }
+.settings-cards > .card { margin: 0; }
 
 /* Settings is long by nature -- 14 cards of one-time setup. The section
    headers are what stop it reading as one undifferentiated scroll: they say

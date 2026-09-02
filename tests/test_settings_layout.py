@@ -122,11 +122,14 @@ def test_each_section_flows_its_cards():
     assert pane.count('class="settings-cards"') == len(SECTIONS)
 
 
-def test_the_cards_flow_in_columns_rather_than_grid_rows():
-    """A column WIDTH, not a count: a fixed count leaves a wide window with a
-    margin the size of another column."""
+def test_the_cards_lay_out_horizontally_and_grow_with_the_window():
+    """auto-fill + minmax: the MONITOR picks the column count. A fixed count
+    looked fine at 1080p and left a third of a 1440p screen empty."""
     block = CSS[CSS.index(".settings-cards {"):]
-    assert "columns: 430px" in block[:260]
+    block = block[:block.index("}") + 1]
+    assert "display: grid" in block
+    assert "repeat(auto-fill, minmax(" in block
+    assert "1fr))" in block, "columns must stretch to fill, not sit at a fixed width"
 
 
 def test_the_outer_container_is_not_itself_a_grid():
@@ -138,13 +141,18 @@ def test_the_outer_container_is_not_itself_a_grid():
     assert "grid-template-columns" not in block
 
 
-def test_a_card_cannot_be_split_across_a_column_break():
-    block = CSS[CSS.index(".settings-cards > .card {"):]
-    assert "break-inside: avoid" in block[:220]
-
-
 def test_it_collapses_to_one_column_when_narrow():
-    assert "@media (max-width: 760px) { .settings-cards { columns: 1; } }" in CSS
+    """minmax handles this on its own -- below 400px+gap only one column fits.
+
+    400px is chosen so a 1080p screen keeps the 3 columns that already looked
+    right, while 1440p gets 5 instead of leaving a third of the width empty."""
+    block = CSS[CSS.index(".settings-cards {"):]
+    assert "minmax(400px" in block[:400]
+
+
+def test_no_card_still_carries_the_old_full_width_span():
+    """A leftover inline grid-column:1/-1 makes one card swallow the row."""
+    assert "grid-column:1/-1" not in _settings_pane()
 
 
 def test_the_review_queue_is_reached_by_a_button_not_a_link():
