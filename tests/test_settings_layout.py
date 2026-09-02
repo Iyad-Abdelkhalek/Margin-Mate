@@ -142,12 +142,12 @@ def test_the_outer_container_is_not_itself_a_grid():
 
 
 def test_it_collapses_to_one_column_when_narrow():
-    """minmax handles this on its own -- below 400px+gap only one column fits.
+    """minmax handles this on its own -- below 440px+gap only one column fits.
 
-    400px is chosen so a 1080p screen keeps the 3 columns that already looked
-    right, while 1440p gets 5 instead of leaving a third of the width empty."""
+    440px keeps 3 columns at 1080p and gives 1440p four roomy ones rather
+    than five cramped: these cards are forms, not dashboard tiles."""
     block = CSS[CSS.index(".settings-cards {"):]
-    assert "minmax(400px" in block[:400]
+    assert "minmax(440px" in block[:400]
 
 
 def test_no_card_still_carries_the_old_full_width_span():
@@ -193,3 +193,43 @@ def test_the_page_renders_the_stamped_urls():
     html = mm.app.test_client().get("/").get_data(as_text=True)
     assert "/static/css/style.css?v=" in html
     assert "/static/js/app.js?v=" in html
+
+
+# ── Status rows ───────────────────────────────────────────────────────────────
+# .check-row / .check-key / .check-val had NO css at all, so the spans rendered
+# inline and collided: the Email Check card read "Statusidle", "Last checkNever",
+# "MessageNot checked yet". The labels were invisible as labels.
+
+def test_status_rows_separate_the_key_from_the_value():
+    block = CSS[CSS.index(".check-row {"):]
+    block = block[:block.index("}") + 1]
+    assert "display: flex" in block
+    assert "justify-content: space-between" in block
+
+
+def test_the_status_key_reads_as_a_label():
+    block = CSS[CSS.index(".check-key {"):]
+    block = block[:block.index("}") + 1]
+    assert "text-transform: uppercase" in block
+
+
+def test_the_status_value_uses_the_mono_face():
+    """It is data -- dates, states, counts -- so it lines up like the rest."""
+    block = CSS[CSS.index(".check-val {"):]
+    block = block[:block.index("}") + 1]
+    assert "font-mono" in block
+
+
+def test_the_markup_that_needs_those_classes_still_uses_them():
+    assert 'class="check-row"' in JS and 'class="check-key"' in JS
+
+
+# ── Reading as sections ───────────────────────────────────────────────────────
+
+def test_a_section_heading_carries_an_accent_mark():
+    assert ".settings-section::before" in CSS
+
+
+def test_settings_cards_get_room_to_breathe():
+    """They are forms, not dashboard tiles."""
+    assert ".settings-cards > .card { padding:" in CSS
