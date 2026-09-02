@@ -319,9 +319,12 @@ const App = (() => {
   }
 
   // ── Modal ──────────────────────────────────────────────────────
-  function showModal(title, html) {
+  function showModal(title, html, opts = {}) {
     document.getElementById("modal-title").textContent = title;
     document.getElementById("modal-body").innerHTML = html;
+    // Toggled rather than added: the class would otherwise stick and every
+    // later modal would open at queue width.
+    document.querySelector(".modal")?.classList.toggle("modal--wide", !!opts.wide);
     document.getElementById("modal-overlay").classList.remove("hidden");
   }
   function closeModal(e) {
@@ -3801,7 +3804,7 @@ const App = (() => {
     try {
       _reviewItems = await api.get("/api/review-items");
     } catch (e) { toast(e.message, "error"); return; }
-    showModal("Unmatched eBay sales", _reviewQueueHtml());
+    showModal("Unmatched eBay sales", _reviewQueueHtml(), { wide: true });
   }
 
   function _reviewQueueHtml() {
@@ -3817,7 +3820,7 @@ const App = (() => {
         <button class="btn btn-ghost btn-sm" style="margin-left:8px"
                 onclick="App.dismissShippedReviews()">Dismiss all ${shipped} shipped</button>
       </div>` : ""}
-      <div style="max-height:60vh;overflow-y:auto">${rows}</div>`;
+      <div class="review-list">${rows}</div>`;
   }
 
   function _reviewRowHtml(r) {

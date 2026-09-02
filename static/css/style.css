@@ -1231,6 +1231,13 @@ textarea.input {
   box-shadow: var(--shadow-lg);
   animation: modalIn .18s ease both;
 }
+/* 520px suits a form; a queue of long eBay titles with a suggestion dropdown
+   each needs the room. Opt-in so every other modal keeps its comfortable
+   reading width. */
+.modal--wide { max-width: min(1100px, 94vw); }
+.modal--wide .review-list { max-height: 72vh; overflow-y: auto; padding-right: 4px; }
+.modal--wide .review-list .ic { margin-bottom: 10px; }
+
 @keyframes modalIn {
   from { opacity: 0; transform: scale(.96) translateY(4px); }
   to   { opacity: 1; transform: scale(1) translateY(0); }
