@@ -30,8 +30,8 @@ def test_every_section_is_present_and_in_order():
 
 
 def test_the_headings_span_the_whole_grid():
-    """.settings-grid is two columns -- without this the heading becomes a cell
-    beside a card rather than a rule across the section."""
+    """Kept from when .settings-grid was a grid. Harmless now it is a block,
+    and still correct if columns ever return."""
     # There are two .settings-section rules; the layout one is the one that
     # declares grid-column, so find that rather than the first match.
     block = CSS[CSS.index(".settings-section {" + chr(10)):]
@@ -123,8 +123,19 @@ def test_each_section_flows_its_cards():
 
 
 def test_the_cards_flow_in_columns_rather_than_grid_rows():
+    """A column WIDTH, not a count: a fixed count leaves a wide window with a
+    margin the size of another column."""
     block = CSS[CSS.index(".settings-cards {"):]
-    assert "columns: 2" in block[:120]
+    assert "columns: 430px" in block[:260]
+
+
+def test_the_outer_container_is_not_itself_a_grid():
+    """It was, and every flow container became a half-width grid item with the
+    entire right-hand column empty."""
+    block = CSS[CSS.index(".settings-grid {"):]
+    block = block[:block.index("}") + 1]
+    assert "display: block" in block
+    assert "grid-template-columns" not in block
 
 
 def test_a_card_cannot_be_split_across_a_column_break():
@@ -133,7 +144,7 @@ def test_a_card_cannot_be_split_across_a_column_break():
 
 
 def test_it_collapses_to_one_column_when_narrow():
-    assert "@media (max-width: 900px) { .settings-cards { columns: 1; } }" in CSS
+    assert "@media (max-width: 760px) { .settings-cards { columns: 1; } }" in CSS
 
 
 def test_the_review_queue_is_reached_by_a_button_not_a_link():

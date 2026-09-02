@@ -1282,13 +1282,10 @@ textarea.input {
   margin-bottom: 16px;
   letter-spacing: .01em;
 }
-.settings-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  align-items: start;
-}
-@media (max-width: 700px) { .settings-grid { grid-template-columns: 1fr; } }
+/* No longer a grid. Each section flows its own cards (.settings-cards), and
+   leaving this as two columns made every one of those a HALF-WIDTH grid item
+   with the entire right column empty. */
+.settings-grid { display: block; }
 
 /* IMAP account row */
 .imap-account-row {
@@ -2336,7 +2333,9 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
    number of cards -- or one tall card beside a short one -- left half-width
    holes all down the page. Columns flow the cards instead and the holes go. */
 .settings-cards {
-  columns: 2;
+  /* A column WIDTH, not a count: the window decides how many fit, so a wide
+     screen fills up instead of leaving a margin the size of a third column. */
+  columns: 430px;
   column-gap: 16px;
 }
 .settings-cards > .card {
@@ -2346,7 +2345,7 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
   display: inline-block;   /* keeps a card from splitting across the columns */
   width: 100%;
 }
-@media (max-width: 900px) { .settings-cards { columns: 1; } }
+@media (max-width: 760px) { .settings-cards { columns: 1; } }
 
 /* Settings is long by nature -- 14 cards of one-time setup. The section
    headers are what stop it reading as one undifferentiated scroll: they say
