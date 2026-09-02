@@ -2561,6 +2561,14 @@ const App = (() => {
     }).join("")}</div>`;
   }
 
+  async function setExpectedArrival(orderId, value) {
+    try {
+      await api.put(`/api/orders/${orderId}/expected-arrival`, { expected_arrival: value || null });
+      toast(value ? "Arrival date saved" : "Arrival date cleared", "success");
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
   function _renderPresaleList() {
     const el = document.getElementById("presale-list");
     if (!el) return;
