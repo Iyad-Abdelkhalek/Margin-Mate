@@ -1697,9 +1697,94 @@ def api_ebay_sync_settings():
     return jsonify({"success": True})
 
 
+def _incoming_for_review():
+    """Orders whose goods have not landed yet -- what a presale is sold against."""
+    return [o for o in database.get_orders()
+            if (o.get("status") or "") in ("preorder", "confirmed", "shipped")]
+
+
 @app.route("/api/review-items", methods=["GET"])
 def api_review_items():
-    return jsonify(database.get_review_items())
+    """Queued lines, each with inventory suggestions ranked by title similarity.
+
+    Suggestions only -- nothing is applied without the user choosing. A wrong
+    match consumes the wrong FIFO lot, which is not something a confidence
+    score should be allowed to decide.
+    """
+    import difflib
+    import json as _json
+
+    inventory = database.get_inventory()
+    names = [(i["id"], i.get("product_name") or "", i.get("quantity") or 0)
+             for i in inventory]
+
+    out = []
+    for r in database.get_review_items():
+        title = (r.get("title") or "").lower()
+        scored = []
+        for inv_id, name, qty in names:
+            ratio = difflib.SequenceMatcher(None, title, name.lower()).ratio()
+            # Containment matters more than raw similarity here: eBay titles are
+            # the inventory name plus a paragraph of keywords.
+            short, long_ = sorted((title, name.lower()), key=len)
+            if short and short in long_:
+                ratio = max(ratio, 0.9)
+            scored.append({"id": inv_id, "name": name, "quantity": qty,
+                           "score": round(ratio, 3)})
+        scored.sort(key=lambda x: -x["score"])
+
+        # Most of these are presales for goods still on their way, so an
+        # inventory-only list suggests confident nonsense ("Xbox Series X" ->
+        # "Mega Evolutions", 0.28). Offer what is actually arriving too.
+        incoming = []
+        for o in _incoming_for_review():
+            name = (o.get("item_description") or "").lower()
+            ratio = difflib.SequenceMatcher(None, title, name).ratio()
+            short, long_ = sorted((title, name), key=len)
+            if short and short in long_:
+                ratio = max(ratio, 0.9)
+            incoming.append({"id": o["id"], "name": o.get("item_description") or "",
+                             "merchant": o.get("merchant"), "status": o.get("status"),
+                             "score": round(ratio, 3)})
+        incoming.sort(key=lambda x: -x["score"])
+        payload = {}
+        try:
+            payload = _json.loads(r.get("payload") or "{}")
+        except ValueError:
+            pass
+        r["shipped"] = payload.get("lineItemFulfillmentStatus") == "FULFILLED"
+        r["suggestions"] = scored[:5]
+        r["incoming"] = incoming[:5]
+        out.append(r)
+    return jsonify(out)
+
+
+@app.route("/api/review-items/<int:item_id>", methods=["POST"])
+def api_resolve_review_item(item_id):
+    import ebay_sync
+    data = request.json or {}
+    cfg = load_config()
+    if data.get("ignore") or not data.get("inventory_id"):
+        return jsonify(ebay_sync.apply_review_item(database, cfg, item_id, ignore=True))
+    cfg["ebay"] = _ensure_ebay_token(cfg.get("ebay", {}))
+    if cfg["ebay"].get("needs_reconnect"):
+        return jsonify({"error": "eBay needs reconnecting"}), 401
+    result = ebay_sync.apply_review_item(
+        database, cfg, item_id, inventory_id=int(data["inventory_id"]))
+    return (jsonify(result), 502) if result.get("error") else jsonify(result)
+
+
+@app.route("/api/review-items/dismiss-shipped", methods=["POST"])
+def api_dismiss_shipped_review_items():
+    """Clear the backlog eBay had already shipped.
+
+    Those were entered by hand long before sync existed; importing them would
+    double the ledger. Judged per line, so a part-shipped order keeps the line
+    still sitting on the shelf.
+    """
+    n = database.dismiss_review_items(shipped_only=True,
+                                      remember=bool((request.json or {}).get("remember")))
+    return jsonify({"dismissed": n})
 
 
 @app.route("/api/ebay/disconnect", methods=["POST"])

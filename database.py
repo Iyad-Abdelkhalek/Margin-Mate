@@ -435,6 +435,19 @@ def init_db():
 
     # A line we will not guess at. Keeping the payload means it can be actioned
     # later without re-fetching the order.
+    # A decision the user made about an eBay listing, so the next sync matches it
+    # without asking again. Keyed on the listing id where eBay gives one and the
+    # title otherwise -- titles are what these listings actually have.
+    conn.execute("""CREATE TABLE IF NOT EXISTS ebay_match_map (
+        id INTEGER PRIMARY KEY,
+        match_key TEXT NOT NULL UNIQUE,
+        inventory_id INTEGER,
+        order_id INTEGER,
+        ignored INTEGER DEFAULT 0,
+        note TEXT,
+        created_at TEXT
+    )""")
+
     conn.execute("""CREATE TABLE IF NOT EXISTS review_items (
         id INTEGER PRIMARY KEY,
         source TEXT NOT NULL, ref TEXT NOT NULL,
@@ -3019,6 +3032,76 @@ def resolve_review_item(item_id, status="resolved"):
     return True
 
 
+def ebay_match_key(sku=None, listing_id=None, title=None):
+    """How a remembered decision is looked up.
+
+    Listing id when eBay gives one, else the title -- which is all most of
+    these listings actually have. Lower-cased and squashed so trivial
+    whitespace edits on eBay do not lose the mapping.
+    """
+    import re as _re
+    if listing_id:
+        return f"listing:{listing_id}"
+    if sku:
+        return f"sku:{str(sku).strip().lower()}"
+    return "title:" + _re.sub(r"\s+", " ", (title or "").strip().lower())
+
+
+def remember_ebay_match(match_key, inventory_id=None, order_id=None, ignored=0, note=None):
+    """Record a decision so the next sync applies it without asking."""
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO ebay_match_map (match_key, inventory_id, order_id, ignored, note, created_at) "
+        "VALUES (?,?,?,?,?,?) "
+        "ON CONFLICT(match_key) DO UPDATE SET inventory_id=excluded.inventory_id, "
+        "order_id=excluded.order_id, ignored=excluded.ignored, note=excluded.note",
+        (match_key, inventory_id, order_id, 1 if ignored else 0, note, _now()))
+    conn.commit()
+    conn.close()
+    return True
+
+
+def get_ebay_match(match_key):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM ebay_match_map WHERE match_key = ?",
+                       (match_key,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def dismiss_review_items(ids=None, shipped_only=False, remember=False):
+    """Close review items without recording a sale.
+
+    `shipped_only` is the backlog case: everything eBay had already shipped was
+    entered by hand long before sync existed, so importing it would double the
+    ledger. Judged per LINE from the stored payload, because a part-shipped
+    order has one line out and one still on the shelf.
+    """
+    import json as _json
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM review_items WHERE status = 'open'").fetchall()
+    hit = []
+    for r in rows:
+        if ids is not None and r["id"] not in ids:
+            continue
+        if shipped_only:
+            payload = _json.loads(r["payload"] or "{}")
+            if payload.get("lineItemFulfillmentStatus") != "FULFILLED":
+                continue
+        hit.append(dict(r))
+    for r in hit:
+        conn.execute("UPDATE review_items SET status = 'dismissed' WHERE id = ?", (r["id"],))
+        if remember:
+            conn.execute(
+                "INSERT INTO ebay_match_map (match_key, ignored, note, created_at) "
+                "VALUES (?,1,?,?) ON CONFLICT(match_key) DO UPDATE SET ignored=1",
+                (ebay_match_key(r.get("sku"), r.get("listing_id"), r.get("title")),
+                 "dismissed from review", _now()))
+    conn.commit()
+    conn.close()
+    return len(hit)
+
+
 def find_inventory_for_ebay(sku=None, listing_id=None, title=None):
     """The inventory item a sold eBay line refers to, or None.
 
@@ -3029,6 +3112,15 @@ def find_inventory_for_ebay(sku=None, listing_id=None, title=None):
     which corrupts this sale's profit and the remaining stock's cost basis at
     once -- far worse than asking, so anything less certain goes to review.
     """
+    # A decision the user already made beats every heuristic below -- that is
+    # the whole point of asking them once.
+    remembered = get_ebay_match(ebay_match_key(sku, listing_id, title))
+    if remembered:
+        if remembered.get("ignored"):
+            return None
+        if remembered.get("inventory_id"):
+            return remembered["inventory_id"]
+
     conn = get_conn()
     try:
         if sku:

@@ -3790,6 +3790,98 @@ const App = (() => {
     e.currentTarget.classList.add("active");
   }
 
+  // ── eBay review queue ──────────────────────────────────────────────────
+  // Sync refuses to guess which product a sold listing was, because a wrong
+  // match consumes the wrong FIFO lot and corrupts the sale's profit and the
+  // remaining stock's cost basis at once. So it queues them here, ranked, and
+  // the answer is remembered — you map a listing once, not every sync.
+  let _reviewItems = [];
+
+  async function openReviewQueue() {
+    try {
+      _reviewItems = await api.get("/api/review-items");
+    } catch (e) { toast(e.message, "error"); return; }
+    showModal("Unmatched eBay sales", _reviewQueueHtml());
+  }
+
+  function _reviewQueueHtml() {
+    if (!_reviewItems.length) {
+      return `<p style="color:var(--t3)">Nothing waiting — every synced sale matched.</p>`;
+    }
+    const shipped = _reviewItems.filter(r => r.shipped).length;
+    const rows = _reviewItems.map(_reviewRowHtml).join("");
+    return `
+      ${shipped ? `<div class="banner" style="margin-bottom:12px">
+        <strong>${shipped}</strong> of these eBay had already shipped. If you
+        recorded those by hand, importing them would double your ledger.
+        <button class="btn btn-ghost btn-sm" style="margin-left:8px"
+                onclick="App.dismissShippedReviews()">Dismiss all ${shipped} shipped</button>
+      </div>` : ""}
+      <div style="max-height:60vh;overflow-y:auto">${rows}</div>`;
+  }
+
+  function _reviewRowHtml(r) {
+    const opts = [
+      ...(r.incoming || []).map(s =>
+        `<option value="order:${s.id}">Arriving — ${esc(s.name)} (${esc(s.merchant || "")}) · ${s.score}</option>`),
+      ...(r.suggestions || []).map(s =>
+        `<option value="inv:${s.id}">In stock — ${esc(s.name)} · ${s.quantity} on hand · ${s.score}</option>`),
+    ].join("");
+    return `<div class="ic" style="margin-bottom:10px">
+      <div class="ic-head">
+        <div class="ic-head-left">
+          ${r.shipped ? `<span class="badge badge-delivered"><span class="badge-dot"></span>Shipped</span>`
+                      : `<span class="badge badge-provisional"><span class="badge-dot"></span>Not shipped</span>`}
+        </div>
+        <span class="ic-date">${fmtMoney(r.sale_price || 0)} · qty ${r.quantity || 1}</span>
+      </div>
+      <p class="ic-title">${esc(r.title || "(no title)")}</p>
+      <div class="form-row" style="margin-top:8px">
+        <div class="form-group" style="flex:1">
+          <select id="rv-pick-${r.id}" class="select input-full">
+            <option value="">Choose what this was…</option>
+            ${opts}
+          </select>
+        </div>
+      </div>
+      <div class="form-actions" style="justify-content:flex-start;gap:8px">
+        <button class="btn btn-success btn-sm" onclick="App.resolveReview(${r.id})">Match</button>
+        <button class="btn btn-ghost btn-sm" onclick="App.resolveReview(${r.id}, true)"
+                title="Not something you track — never ask again">Not mine</button>
+      </div>
+    </div>`;
+  }
+
+  async function resolveReview(id, ignore) {
+    const pick = document.getElementById(`rv-pick-${id}`)?.value || "";
+    if (!ignore && !pick) { toast("Pick what this was, or press Not mine", "error"); return; }
+    // Only an inventory match can take a cost basis. An order match means the
+    // goods are still coming, so it is dismissed here rather than invented —
+    // it becomes a sale when that order is delivered.
+    const body = ignore || pick.startsWith("order:")
+      ? { ignore: true }
+      : { inventory_id: parseInt(pick.split(":")[1]) };
+    try {
+      const r = await api.post(`/api/review-items/${id}`, body);
+      if (r.error) throw new Error(r.error);
+      toast(r.dismissed ? "Dismissed — won't be asked again" : "Matched and recorded", "success");
+      _reviewItems = _reviewItems.filter(x => x.id !== id);
+      document.getElementById("modal-body").innerHTML = _reviewQueueHtml();
+      loadSalesTab(); loadInventory(); loadStats(); loadEbaySyncStatus();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function dismissShippedReviews() {
+    if (!confirm("Dismiss every eBay line that has already shipped? " + "Use this when you already recorded those sales by hand.")) return;
+    try {
+      const r = await api.post("/api/review-items/dismiss-shipped", { remember: true });
+      toast(`Dismissed ${r.dismissed} already-shipped lines`, "success");
+      _reviewItems = await api.get("/api/review-items");
+      document.getElementById("modal-body").innerHTML = _reviewQueueHtml();
+      loadEbaySyncStatus();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
   async function loadEbaySyncStatus() {
     try {
       const st = await api.get("/api/ebay/sync-status");
@@ -3800,8 +3892,9 @@ const App = (() => {
       set("ebay-last-sync",     el => el.textContent = st.last_success_at
             ? new Date(st.last_success_at).toLocaleString() : "Never");
       set("ebay-sync-error",    el => el.textContent = st.last_error || "");
-      set("ebay-review-note",   el => el.textContent = st.review_open
-            ? `${st.review_open} sold item${st.review_open > 1 ? "s" : ""} couldn't be matched to inventory — check the review queue.`
+      set("ebay-review-note", el => el.innerHTML = st.review_open
+            ? `${st.review_open} sold item${st.review_open > 1 ? "s" : ""} couldn't be matched. `
+              + `<a href="#" onclick="event.preventDefault();App.openReviewQueue()">Review them</a>`
             : "");
       // A dead refresh token is the one failure the user has to act on.
       set("ebay-reconnect-banner", el => el.style.display = st.needs_reconnect ? "" : "none");
@@ -5719,6 +5812,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     openDuplicatesModal, _scanDuplicates, mergeDuplicate, rejectDuplicate, swapDuplicate,
     openSaleModal, deleteSale, fulfillPresale, _doFulfill,
     loadEbaySyncStatus, saveEbaySyncSettings, jumpToSetting,
+    openReviewQueue, resolveReview, dismissShippedReviews,
     loadPreorders, openPreorderModal, duplicatePreorder, deletePreorder, markPreorderArrived,
     openPasteEmailModal, _extractPastedEmail,
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,
