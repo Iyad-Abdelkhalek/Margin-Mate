@@ -1,0 +1,33 @@
+{
+  "_comment": [
+    "Kmart SKU -> full product name, supplied by hand because Kmart does not have them.",
+    "",
+    "Kmart cuts product names at 50 characters in its OWN order record, not just in",
+    "the email: getOrderByHash returns the identical 49-character string behind the",
+    "login, and getProductsDetails returns [] for a delisted pre-order even from",
+    "inside an authenticated browser. So no Kmart surface holds the full name and no",
+    "scraping will recover it (verified live 2026-09-02).",
+    "",
+    "Every name here was checked against the slug in its own kmart.com.au product URL",
+    "rather than typed from sight, so a transcription slip could not pass silently.",
+    "",
+    "Re-apply after a database rebuild with:",
+    "    python -c \"import json,database; print(database.apply_product_names(",
+    "        {k:v for k,v in json.load(open('data/kmart_product_names.json')).items()",
+    "         if not k.startswith('_')}))\"",
+    "",
+    "It writes each name onto every matching line item AND into product_cache, which",
+    "kmart_lookup consults before any live lookup, so future orders of these SKUs are",
+    "named correctly at ingestion with no network call."
+  ],
+  "43818549": "Pokemon Trading Card Game: 30th Celebration Pokemon ex Box - Assorted",
+  "43818556": "Pokemon Trading Card Game: 30th Celebration Knock Out Collection",
+  "43818563": "Pokemon Trading Card Game: 30th Celebration Poster Collection",
+  "43818570": "Pokemon Trading Card Game: 30th Celebration Tech Sticker Collection - Assorted",
+  "43818587": "Pokemon TCG: 30th Celebration Elite Trainer Box",
+  "43818594": "Pokemon TCG: 30th Celebration Binder Collection",
+  "43818600": "Pokemon Trading Card Game: 30th Celebration Mini Tin - Assorted",
+  "43818617": "Pokemon TCG: 30th Celebration Booster Bundle",
+  "43818624": "Pokemon Trading Card Game: 30th Celebration Battle Deck - Assorted",
+  "43818631": "Pokemon Trading Card Game: 30th Celebration Ditto Premium Collection"
+}
