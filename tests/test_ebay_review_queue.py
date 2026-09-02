@@ -268,3 +268,21 @@ def test_an_ordinary_listing_is_unaffected(db):
         fetch_order=lambda e, oid: _order_payload(oid, "LI-8", title, qty=2,
                                                   price=100.0, listing_id="L8"))
     assert db.get_sales()[0]["quantity_sold"] == 2
+
+
+def test_decoration_before_the_count_does_not_hide_it():
+    """Real titles open with a fire emoji, a tick, an asterisk. The count is
+    rarely at position 0, and anchoring there missed a 3X bundle outright."""
+    import ebay_sync
+    assert ebay_sync.pack_size_hint("\U0001f525 3X CONFIRMED PRESALE POKEMON") == 3
+    assert ebay_sync.pack_size_hint("✅ 2x Booster Box") == 2
+    assert ebay_sync.pack_size_hint("*** 4X Elite Trainer Box") == 4
+
+
+def test_stripping_decoration_does_not_invent_a_count():
+    """Only a count at the START counts -- a number later in the title is
+    describing the product, not how many are in the box."""
+    import ebay_sync
+    assert ebay_sync.pack_size_hint("\U0001f525 Pokemon TCG 30th Anniversary") is None
+    assert ebay_sync.pack_size_hint("Hot Wheels 2026 RLC Ferrari F40") is None
+    assert ebay_sync.pack_size_hint("✅PRESALE✅Pokemon 30th") is None

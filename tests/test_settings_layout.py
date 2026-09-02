@@ -182,8 +182,10 @@ def test_the_version_changes_when_a_file_changes(tmp_path, monkeypatch):
     css = ROOT / "static" / "css" / "style.css"
     stat = css.stat()
     try:
-        os.utime(css, (stat.st_atime, stat.st_mtime + 60))
-        assert mm._asset_version() != before, "editing an asset did not change the stamp"
+        # Well past every other asset: the stamp is a MAX over the files, so a
+        # small nudge is invisible whenever another file happens to be newer.
+        os.utime(css, (stat.st_atime, stat.st_mtime + 100_000))
+        assert mm._asset_version() > before, "editing an asset did not change the stamp"
     finally:
         os.utime(css, (stat.st_atime, stat.st_mtime))
 

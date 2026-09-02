@@ -87,7 +87,10 @@ def is_reversed(order):
     return (order.get("orderPaymentStatus") or "") in _REFUNDED
 
 
-_PACK_RE = re.compile(r"^\s*(\d{1,3})\s*[xX]", re.IGNORECASE)
+# Titles routinely open with decoration -- a fire emoji, a tick, an asterisk
+# -- so the count is not at position 0. Strip that first, then look.
+_LEAD_JUNK_RE = re.compile(r"^[^0-9A-Za-z]+")
+_PACK_RE = re.compile(r"^(\d{1,3})\s*[xX]", re.IGNORECASE)
 
 
 def pack_size_hint(title):
@@ -97,7 +100,7 @@ def pack_size_hint(title):
     listing as quantity 1, and guessing the real figure from marketing text
     would consume the wrong number of FIFO units without anyone noticing.
     """
-    m = _PACK_RE.match(title or "")
+    m = _PACK_RE.match(_LEAD_JUNK_RE.sub("", title or ""))
     if not m:
         return None
     n = int(m.group(1))

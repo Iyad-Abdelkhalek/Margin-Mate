@@ -3846,13 +3846,16 @@ const App = (() => {
             ${opts}
           </select>
         </div>
-        <div class="form-group" style="max-width:150px">
-          <label class="label" style="font-size:11px">Units per sale</label>
+        <div class="form-group" style="max-width:170px">
+          <label class="label" style="font-size:11px">Units per listing</label>
           <input id="rv-units-${r.id}" class="input input-full" type="number" min="1" step="1"
-                 value="${r.pack_hint || 1}"
-                 title="How many of YOUR units one sold listing is. eBay reports a 5-pack as quantity 1." />
+                 value="${r.pack_hint || 1}" oninput="App._reviewUnitsChanged(${r.id}, ${r.quantity || 1})"
+                 title="How many of YOUR units ONE listing contains. A 5-pack is 1 here on eBay but 5 of yours." />
         </div>
       </div>
+      <p id="rv-total-${r.id}" style="font-size:12px;color:var(--t3);margin:-4px 0 8px">
+        ${_reviewTotalText(r.quantity || 1, r.pack_hint || 1)}
+      </p>
       ${r.pack_hint ? `<p style="font-size:11px;color:var(--yellow);margin:-4px 0 8px">
         Looks like a bundle of ${r.pack_hint} — check before matching, or it
         consumes the wrong number of units.</p>` : ""}
@@ -3862,6 +3865,22 @@ const App = (() => {
                 title="Not something you track — never ask again">Not mine</button>
       </div>
     </div>`;
+  }
+
+  // eBay's quantity is how many LISTINGS sold; units-per-listing is how many of
+  // your things are inside one. The stock movement is the product of the two,
+  // and showing only the inputs left people asking why a qty-2 order still
+  // said 1 -- so state the answer.
+  function _reviewTotalText(qty, units) {
+    const total = (qty || 1) * (units || 1);
+    const parts = `eBay sold ${qty}${units > 1 ? ` × ${units} per listing` : ""}`;
+    return `${parts} — records ${total} unit${total === 1 ? "" : "s"} of stock`;
+  }
+
+  function _reviewUnitsChanged(id, qty) {
+    const units = parseInt(document.getElementById(`rv-units-${id}`)?.value) || 1;
+    const el = document.getElementById(`rv-total-${id}`);
+    if (el) el.textContent = _reviewTotalText(qty, units);
   }
 
   async function resolveReview(id, ignore) {
@@ -5831,7 +5850,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     openDuplicatesModal, _scanDuplicates, mergeDuplicate, rejectDuplicate, swapDuplicate,
     openSaleModal, deleteSale, fulfillPresale, _doFulfill,
     loadEbaySyncStatus, saveEbaySyncSettings, jumpToSetting,
-    openReviewQueue, resolveReview, dismissShippedReviews,
+    openReviewQueue, resolveReview, dismissShippedReviews, _reviewUnitsChanged,
     loadPreorders, openPreorderModal, duplicatePreorder, deletePreorder, markPreorderArrived,
     openPasteEmailModal, _extractPastedEmail,
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,
