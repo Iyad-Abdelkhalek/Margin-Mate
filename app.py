@@ -1753,6 +1753,10 @@ def api_review_items():
         except ValueError:
             pass
         r["shipped"] = payload.get("lineItemFulfillmentStatus") == "FULFILLED"
+        # A "5x ..." bundle sells as eBay quantity 1. Offered as a default the
+        # user can correct, never applied on its own.
+        import ebay_sync as _es
+        r["pack_hint"] = _es.pack_size_hint(r.get("title"))
         r["suggestions"] = scored[:5]
         r["incoming"] = incoming[:5]
         out.append(r)
@@ -1770,7 +1774,8 @@ def api_resolve_review_item(item_id):
     if cfg["ebay"].get("needs_reconnect"):
         return jsonify({"error": "eBay needs reconnecting"}), 401
     result = ebay_sync.apply_review_item(
-        database, cfg, item_id, inventory_id=int(data["inventory_id"]))
+        database, cfg, item_id, inventory_id=int(data["inventory_id"]),
+        units_per_sale=int(data.get("units_per_sale") or 1))
     return (jsonify(result), 502) if result.get("error") else jsonify(result)
 
 

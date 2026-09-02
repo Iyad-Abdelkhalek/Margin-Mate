@@ -3846,7 +3846,16 @@ const App = (() => {
             ${opts}
           </select>
         </div>
+        <div class="form-group" style="max-width:150px">
+          <label class="label" style="font-size:11px">Units per sale</label>
+          <input id="rv-units-${r.id}" class="input input-full" type="number" min="1" step="1"
+                 value="${r.pack_hint || 1}"
+                 title="How many of YOUR units one sold listing is. eBay reports a 5-pack as quantity 1." />
+        </div>
       </div>
+      ${r.pack_hint ? `<p style="font-size:11px;color:var(--yellow);margin:-4px 0 8px">
+        Looks like a bundle of ${r.pack_hint} — check before matching, or it
+        consumes the wrong number of units.</p>` : ""}
       <div class="form-actions" style="justify-content:flex-start;gap:8px">
         <button class="btn btn-success btn-sm" onclick="App.resolveReview(${r.id})">Match</button>
         <button class="btn btn-ghost btn-sm" onclick="App.resolveReview(${r.id}, true)"
@@ -3861,9 +3870,10 @@ const App = (() => {
     // Only an inventory match can take a cost basis. An order match means the
     // goods are still coming, so it is dismissed here rather than invented —
     // it becomes a sale when that order is delivered.
+    const units = parseInt(document.getElementById(`rv-units-${id}`)?.value) || 1;
     const body = ignore || pick.startsWith("order:")
       ? { ignore: true }
-      : { inventory_id: parseInt(pick.split(":")[1]) };
+      : { inventory_id: parseInt(pick.split(":")[1]), units_per_sale: units };
     try {
       const r = await api.post(`/api/review-items/${id}`, body);
       if (r.error) throw new Error(r.error);

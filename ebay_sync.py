@@ -9,6 +9,7 @@ FIFO lot, which corrupts the sale's profit and the remaining stock's cost basis
 at the same time. Asking is cheap; unpicking that is not.
 """
 import json
+import re
 import logging
 
 import ebay_fees
@@ -86,6 +87,23 @@ def is_reversed(order):
     return (order.get("orderPaymentStatus") or "") in _REFUNDED
 
 
+_PACK_RE = re.compile(r"^\s*(\d{1,3})\s*[xX]", re.IGNORECASE)
+
+
+def pack_size_hint(title):
+    """A "5x ..." style bundle count from the title, or None.
+
+    Only ever a SUGGESTION for the review screen. eBay reports a bundle
+    listing as quantity 1, and guessing the real figure from marketing text
+    would consume the wrong number of FIFO units without anyone noticing.
+    """
+    m = _PACK_RE.match(title or "")
+    if not m:
+        return None
+    n = int(m.group(1))
+    return n if 1 < n <= 100 else None
+
+
 def apply_order(db, order):
     """Record or update every line of one eBay order.
 
@@ -102,6 +120,14 @@ def apply_order(db, order):
         ref = f"{order_id}:{line_id}"
         qty = int(line.get("quantity") or 1)
         gross = _money(line, "lineItemCost") or 0.0
+
+        # A bundle listing sells one eBay unit that is several of ours. The
+        # multiplier is only ever what the user confirmed in review -- never
+        # inferred here.
+        remembered = db.get_ebay_match(
+            db.ebay_match_key(line.get("sku"), line.get("legacyItemId"), line.get("title")))
+        per_unit = int((remembered or {}).get("units_per_sale") or 1)
+        qty *= max(1, per_unit)
 
         if is_reversed(order):
             if db.reverse_ebay_sale(order_id, line_id):
@@ -154,7 +180,7 @@ def apply_order(db, order):
 
 
 def apply_review_item(db, cfg, item_id, inventory_id=None, ignore=False,
-                      fetch_order=None):
+                      fetch_order=None, units_per_sale=1):
     """Act on one queued line: map it to inventory, or drop it for good.
 
     Mapping re-fetches the order so the sale gets its real date, buyer and
@@ -176,7 +202,8 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, ignore=False,
         db.resolve_review_item(item_id, "dismissed")
         return {"dismissed": 1}
 
-    db.remember_ebay_match(key, inventory_id=inventory_id, note="matched from review")
+    db.remember_ebay_match(key, inventory_id=inventory_id, note="matched from review",
+                           units_per_sale=units_per_sale)
 
     order_id = (item.get("ref") or "").split(":")[0]
     try:

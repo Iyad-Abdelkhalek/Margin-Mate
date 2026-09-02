@@ -187,3 +187,84 @@ def test_a_failed_refetch_leaves_the_item_queued(db):
 
     assert "error" in out
     assert len(db.get_review_items()) == 1, "the item was closed despite failing"
+
+
+# ── Bundle listings ───────────────────────────────────────────────────────────
+# "5x *PREORDER* ..." sells as eBay quantity 1. Recording that as one unit
+# consumes one FIFO lot unit for five goods -- understating cost of goods and
+# leaving four phantom units in stock.
+
+def test_a_pack_size_is_suggested_from_the_title():
+    import ebay_sync
+    assert ebay_sync.pack_size_hint("5x *PREORDER* Pokemon TCG 30th") == 5
+    assert ebay_sync.pack_size_hint("3X CONFIRMED PRESALE POKEMON") == 3
+
+
+def test_an_implausible_or_absent_pack_size_is_not_guessed():
+    import ebay_sync
+    assert ebay_sync.pack_size_hint("1xPokemon TCG") is None      # not a bundle
+    assert ebay_sync.pack_size_hint("200x Cards Bulk") is None    # not believable
+    assert ebay_sync.pack_size_hint("XBOX Series X 25th") is None  # no leading count
+    assert ebay_sync.pack_size_hint("Pokemon First Partner") is None
+
+
+def test_a_bundle_consumes_every_unit_it_contains(db):
+    import ebay_sync
+    inv_id = _inv(db, "Knock Out Collection")
+    title = "5x *PREORDER* Pokemon TCG: 30th Anniversary Knock Out Collections"
+    item = _queued(db, title, listing_id="L5", qty=1, price=225.0)
+
+    ebay_sync.apply_review_item(
+        db, {"ebay": {}}, item["id"], inventory_id=inv_id, units_per_sale=5,
+        # shipped: an unshipped sale is a provisional presale and deliberately
+        # does not touch FIFO, so it could not show the multiplier's effect.
+        fetch_order=lambda e, oid: _order_payload(oid, "LI-5", title, qty=1,
+                                                  price=225.0, listing_id="L5",
+                                                  shipped=True))
+
+    sale = db.get_sales()[0]
+    assert sale["quantity_sold"] == 5, "a 5-pack was recorded as one unit"
+    conn = db.get_conn()
+    remaining = conn.execute("SELECT SUM(quantity_remaining) FROM inventory_batches "
+                             "WHERE inventory_id = ?", (inv_id,)).fetchone()[0]
+    conn.close()
+    assert remaining == 5, f"{10 - remaining} units left the lot, expected 5"
+
+
+def test_a_bundle_splits_its_price_across_the_units(db):
+    """$225 for five is $45 each, not $225 each."""
+    import ebay_sync
+    inv_id = _inv(db, "Knock Out Collection")
+    title = "5x Knock Out Collections"
+    item = _queued(db, title, listing_id="L6", qty=1, price=225.0)
+    ebay_sync.apply_review_item(
+        db, {"ebay": {}}, item["id"], inventory_id=inv_id, units_per_sale=5,
+        fetch_order=lambda e, oid: _order_payload(oid, "LI-6", title, qty=1,
+                                                  price=225.0, listing_id="L6"))
+    sale = db.get_sales()[0]
+    assert sale["sale_price"] == 45.0
+    assert sale["sale_price"] * sale["quantity_sold"] == 225.0
+
+
+def test_the_multiplier_is_remembered_for_later_syncs(db):
+    import ebay_sync
+    inv_id = _inv(db, "Knock Out Collection")
+    title = "5x Knock Out Collections"
+    item = _queued(db, title, listing_id="L7", qty=1, price=225.0)
+    ebay_sync.apply_review_item(
+        db, {"ebay": {}}, item["id"], inventory_id=inv_id, units_per_sale=5,
+        fetch_order=lambda e, oid: _order_payload(oid, "LI-7", title, qty=1,
+                                                  price=225.0, listing_id="L7"))
+    assert db.get_ebay_match(db.ebay_match_key(listing_id="L7"))["units_per_sale"] == 5
+
+
+def test_an_ordinary_listing_is_unaffected(db):
+    import ebay_sync
+    inv_id = _inv(db, "Single Box")
+    title = "Single Box Sealed"
+    item = _queued(db, title, listing_id="L8", qty=2, price=100.0)
+    ebay_sync.apply_review_item(
+        db, {"ebay": {}}, item["id"], inventory_id=inv_id,
+        fetch_order=lambda e, oid: _order_payload(oid, "LI-8", title, qty=2,
+                                                  price=100.0, listing_id="L8"))
+    assert db.get_sales()[0]["quantity_sold"] == 2
