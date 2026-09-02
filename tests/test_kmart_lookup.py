@@ -91,3 +91,32 @@ def test_kmart_enrichment_keeps_truncated_name_when_lookup_fails(db, monkeypatch
     item = conn.execute("SELECT * FROM order_items ORDER BY id LIMIT 1").fetchone()
     conn.close()
     assert item["name"].startswith("Pokemon Trading Card Game")   # email's truncated name
+
+
+# ── _name_from_slug ───────────────────────────────────────────────────────────
+# Every test above injects a fake `fetcher`, which is the right seam for the
+# cache logic but means _name_from_slug — the last step of the real fetch — had
+# no coverage at all. It referenced `re` while the module only imported
+# `logging`, so it raised NameError on every call. resolve_product_name catches
+# broadly and returns None, so the failure surfaced as "lookup failed" and got
+# read as Kmart having no data. The network round-trip was succeeding the whole
+# time; the name was thrown away one line before it was returned.
+
+def test_a_product_url_yields_the_name():
+    assert kl._name_from_slug(
+        "https://www.kmart.com.au/product/pokemon-tcg-30th-celebration-poster-collection/43818563/"
+    ) == "Pokemon Tcg 30Th Celebration Poster Collection"
+
+
+def test_a_url_with_no_product_path_yields_nothing():
+    assert kl._name_from_slug("https://www.kmart.com.au/") is None
+    assert kl._name_from_slug("") is None
+    assert kl._name_from_slug(None) is None
+
+
+def test_the_module_imports_what_the_slug_parser_uses():
+    """The regression itself: a missing import that only fires at runtime."""
+    assert hasattr(kl, "re"), (
+        "kmart_lookup uses re.search in _name_from_slug; without the import "
+        "every live lookup dies with NameError and is silently swallowed."
+    )

@@ -13,6 +13,7 @@ PROVISIONAL until verified against Kmart (same curl_cffi Chrome-impersonation
 session the stock checker already uses).
 """
 import logging
+import re
 
 logger = logging.getLogger("margin_mate.kmart_lookup")
 
