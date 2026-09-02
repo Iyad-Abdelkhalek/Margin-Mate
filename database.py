@@ -444,9 +444,17 @@ def init_db():
         inventory_id INTEGER,
         order_id INTEGER,
         ignored INTEGER DEFAULT 0,
+        -- One sold eBay unit can be several of yours: a "5x ..." bundle
+        -- listing reports quantity 1. Consuming 1 lot unit for 5 goods
+        -- understates cost and leaves phantom stock behind.
+        units_per_sale INTEGER DEFAULT 1,
         note TEXT,
         created_at TEXT
     )""")
+    try:
+        conn.execute("ALTER TABLE ebay_match_map ADD COLUMN units_per_sale INTEGER DEFAULT 1")
+    except sqlite3.OperationalError:
+        pass  # already migrated
 
     conn.execute("""CREATE TABLE IF NOT EXISTS review_items (
         id INTEGER PRIMARY KEY,
@@ -3047,15 +3055,22 @@ def ebay_match_key(sku=None, listing_id=None, title=None):
     return "title:" + _re.sub(r"\s+", " ", (title or "").strip().lower())
 
 
-def remember_ebay_match(match_key, inventory_id=None, order_id=None, ignored=0, note=None):
-    """Record a decision so the next sync applies it without asking."""
+def remember_ebay_match(match_key, inventory_id=None, order_id=None, ignored=0, note=None,
+                        units_per_sale=1):
+    """Record a decision so the next sync applies it without asking.
+
+    `units_per_sale` is how many of YOUR units one sold eBay unit represents --
+    5 for a "5x ..." bundle listing, which eBay reports as quantity 1.
+    """
     conn = get_conn()
     conn.execute(
-        "INSERT INTO ebay_match_map (match_key, inventory_id, order_id, ignored, note, created_at) "
-        "VALUES (?,?,?,?,?,?) "
+        "INSERT INTO ebay_match_map (match_key, inventory_id, order_id, ignored, "
+        "units_per_sale, note, created_at) VALUES (?,?,?,?,?,?,?) "
         "ON CONFLICT(match_key) DO UPDATE SET inventory_id=excluded.inventory_id, "
-        "order_id=excluded.order_id, ignored=excluded.ignored, note=excluded.note",
-        (match_key, inventory_id, order_id, 1 if ignored else 0, note, _now()))
+        "order_id=excluded.order_id, ignored=excluded.ignored, "
+        "units_per_sale=excluded.units_per_sale, note=excluded.note",
+        (match_key, inventory_id, order_id, 1 if ignored else 0,
+         max(1, int(units_per_sale or 1)), note, _now()))
     conn.commit()
     conn.close()
     return True
