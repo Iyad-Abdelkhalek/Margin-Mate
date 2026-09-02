@@ -84,3 +84,29 @@ def test_the_jump_finds_the_scrolling_panel_itself():
     fn = fn[:fn.index("\n  }") + 4]
     assert "scrollHeight > box.clientHeight" in fn, "does not look for a real scroller"
     assert "scrollTo" in fn
+
+
+# ── Modal width ───────────────────────────────────────────────────────────────
+# 520px suits a form. The review queue is dozens of long eBay titles each with
+# a suggestion dropdown, and it was unusable at that width.
+
+def test_the_review_queue_opens_wide():
+    assert 'showModal("Unmatched eBay sales", _reviewQueueHtml(), { wide: true })' in JS
+
+
+def test_the_wide_class_is_toggled_not_added():
+    """Added, it would stick, and every later modal would open at queue width."""
+    fn = JS[JS.index("function showModal("):]
+    fn = fn[:fn.index("\n  }") + 4]
+    assert 'classList.toggle("modal--wide", !!opts.wide)' in fn
+
+
+def test_the_wide_variant_is_capped_to_the_viewport():
+    """min() so a narrow window does not get a modal wider than the screen."""
+    block = CSS[CSS.index(".modal--wide {"):]
+    assert "min(" in block[:120] and "vw" in block[:120]
+
+
+def test_the_queue_scrolls_inside_the_modal():
+    block = CSS[CSS.index(".modal--wide .review-list {"):]
+    assert "overflow-y: auto" in block[:160]

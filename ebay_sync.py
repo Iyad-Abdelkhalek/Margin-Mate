@@ -153,6 +153,52 @@ def apply_order(db, order):
     return report
 
 
+def apply_review_item(db, cfg, item_id, inventory_id=None, ignore=False,
+                      fetch_order=None):
+    """Act on one queued line: map it to inventory, or drop it for good.
+
+    Mapping re-fetches the order so the sale gets its real date, buyer and
+    fulfilment state -- review_items only kept the line. The decision is
+    remembered either way, so the next sync never asks again.
+
+    Anything neither matched to inventory nor arriving later is simply not
+    added. A sale with no cost basis is worse than a missing sale: it shows as
+    pure profit and quietly inflates every total above it.
+    """
+    item = next((r for r in db.get_review_items() if r["id"] == item_id), None)
+    if item is None:
+        return {"error": "review item not found"}
+
+    key = db.ebay_match_key(item.get("sku"), item.get("listing_id"), item.get("title"))
+
+    if ignore or not inventory_id:
+        db.remember_ebay_match(key, ignored=1, note="dismissed from review")
+        db.resolve_review_item(item_id, "dismissed")
+        return {"dismissed": 1}
+
+    db.remember_ebay_match(key, inventory_id=inventory_id, note="matched from review")
+
+    order_id = (item.get("ref") or "").split(":")[0]
+    try:
+        order = (fetch_order or _default_fetch_order)(cfg.get("ebay", {}), order_id)
+    except Exception as e:                # noqa: BLE001 - reported to the caller
+        logger.warning("could not re-fetch eBay order %s: %s", order_id, e)
+        return {"error": f"could not fetch order {order_id}: {e}"}
+    if not order:
+        return {"error": f"eBay returned nothing for order {order_id}"}
+
+    report = apply_order(db, order)
+    db.resolve_review_item(item_id, "resolved")
+    return report
+
+
+def _default_fetch_order(ebay, order_id):
+    import ebay_api
+    return ebay_api.get_order(ebay["access_token"],
+                              ebay.get("environment", "sandbox"),
+                              order_id=order_id)
+
+
 def run_sync(db, cfg, fetch=None):
     """One sync pass. `fetch` is injectable so tests never touch the network.
 

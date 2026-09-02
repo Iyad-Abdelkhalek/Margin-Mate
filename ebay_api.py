@@ -127,6 +127,25 @@ def refresh_access_token(client_id, client_secret, refresh_tok, env="sandbox"):
 
 # ── Order fetching ────────────────────────────────────────────────────────────
 
+def get_order(access_token, env="sandbox", order_id=None):
+    """One order by id, for re-applying a line the user has just mapped.
+
+    review_items keeps only the line payload; the sale also needs the order's
+    date, buyer and fulfilment state, so fetch the order rather than guess at
+    them from what was stored.
+    """
+    urls = _urls(env)
+    headers = {"Authorization": f"Bearer {access_token}",
+               "Content-Type": "application/json"}
+    for attempt in range(_MAX_ATTEMPTS):
+        try:
+            return _get(f"{urls['orders']}/{order_id}", headers)
+        except EbayRateLimited:
+            if attempt == _MAX_ATTEMPTS - 1:
+                raise
+            time.sleep(2 ** attempt)
+
+
 _MAX_ATTEMPTS = 5
 
 
