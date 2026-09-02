@@ -182,7 +182,7 @@ def apply_order(db, order):
     return report
 
 
-def apply_review_item(db, cfg, item_id, inventory_id=None, ignore=False,
+def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore=False,
                       fetch_order=None, units_per_sale=1):
     """Act on one queued line: map it to inventory, or drop it for good.
 
@@ -200,10 +200,35 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, ignore=False,
 
     key = db.ebay_match_key(item.get("sku"), item.get("listing_id"), item.get("title"))
 
-    if ignore or not inventory_id:
+    if ignore or not (inventory_id or order_id):
         db.remember_ebay_match(key, ignored=1, note="dismissed from review")
         db.resolve_review_item(item_id, "dismissed")
         return {"dismissed": 1}
+
+    if order_id:
+        # Sold, but the goods are still on their way -- that is a presale, and
+        # the presales machinery already handles the rest: it shows the committed
+        # quantity against the order and turns into a real sale, with cost basis,
+        # when the order is marked delivered.
+        qty = int(item.get("quantity") or 1) * max(1, int(units_per_sale or 1))
+        try:
+            db.add_presale({
+                "order_id": int(order_id),
+                "product_name": item.get("title"),
+                "customer": "eBay buyer",
+                "quantity": qty,
+                "sale_price": float(item.get("sale_price") or 0),
+                "platform": "eBay",
+                "status": "presold",
+                "notes": f"eBay {(item.get('ref') or '').split(':')[0]}",
+            })
+        except Exception as e:                # noqa: BLE001 - reported, not raised
+            logger.warning("could not create presale for %s: %s", item.get("ref"), e)
+            return {"error": f"could not record the presale: {e}"}
+        db.remember_ebay_match(key, order_id=int(order_id), units_per_sale=units_per_sale,
+                               note="sold against an incoming order")
+        db.resolve_review_item(item_id, "resolved")
+        return {"presold": qty}
 
     db.remember_ebay_match(key, inventory_id=inventory_id, note="matched from review",
                            units_per_sale=units_per_sale)

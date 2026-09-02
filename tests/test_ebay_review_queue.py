@@ -286,3 +286,61 @@ def test_stripping_decoration_does_not_invent_a_count():
     assert ebay_sync.pack_size_hint("\U0001f525 Pokemon TCG 30th Anniversary") is None
     assert ebay_sync.pack_size_hint("Hot Wheels 2026 RLC Ferrari F40") is None
     assert ebay_sync.pack_size_hint("✅PRESALE✅Pokemon 30th") is None
+
+
+# ── Sold, but still arriving ──────────────────────────────────────────────────
+# Picking an incoming order used to send ignore:true, which marked the listing
+# permanently ignored -- the sale was silently thrown away and could never
+# appear anywhere. Selling goods that have not landed is a PRESALE, and the
+# presales machinery already turns one into a real sale on arrival.
+
+def _incoming_order(db, name="Booster Case", qty=10, amount=100.0):
+    conn = db.get_conn()
+    conn.execute("INSERT INTO orders (merchant, order_number, status, item_description, "
+                 "amount, quantity) VALUES ('Kmart','K-1','confirmed',?,?,?)", (name, amount, qty))
+    oid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    conn.commit(); conn.close()
+    return oid
+
+
+def test_matching_an_incoming_order_records_a_presale(db):
+    import ebay_sync
+    oid = _incoming_order(db)
+    item = _queued(db, "Booster Case PRESALE", listing_id="L9", qty=2, price=200.0)
+
+    out = ebay_sync.apply_review_item(db, {"ebay": {}}, item["id"], order_id=oid)
+
+    assert out.get("presold") == 2, out
+    rows = [p for p in db.get_presales() if p["order_id"] == oid]
+    assert len(rows) == 1
+    assert rows[0]["quantity"] == 2
+    assert rows[0]["platform"] == "eBay"
+
+
+def test_a_presale_records_no_sale_and_moves_no_stock(db):
+    """The goods are not yours yet -- that is the user's rule."""
+    import ebay_sync
+    oid = _incoming_order(db)
+    item = _queued(db, "Booster Case PRESALE", listing_id="L10", qty=1, price=100.0)
+    ebay_sync.apply_review_item(db, {"ebay": {}}, item["id"], order_id=oid)
+    assert db.get_sales() == []
+
+
+def test_a_bundle_presale_commits_every_unit(db):
+    import ebay_sync
+    oid = _incoming_order(db)
+    item = _queued(db, "3x Booster Case", listing_id="L11", qty=1, price=300.0)
+    out = ebay_sync.apply_review_item(db, {"ebay": {}}, item["id"], order_id=oid,
+                                      units_per_sale=3)
+    assert out["presold"] == 3
+
+
+def test_an_order_match_is_not_marked_ignored(db):
+    """Ignoring it is what made the sale vanish for good."""
+    import ebay_sync
+    oid = _incoming_order(db)
+    item = _queued(db, "Booster Case PRESALE", listing_id="L12")
+    ebay_sync.apply_review_item(db, {"ebay": {}}, item["id"], order_id=oid)
+    m = db.get_ebay_match(db.ebay_match_key(listing_id="L12"))
+    assert not m["ignored"]
+    assert m["order_id"] == oid

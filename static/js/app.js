@@ -3824,12 +3824,16 @@ const App = (() => {
   }
 
   function _reviewRowHtml(r) {
-    const opts = [
-      ...(r.incoming || []).map(s =>
-        `<option value="order:${s.id}">Arriving — ${esc(s.name)} (${esc(s.merchant || "")}) · ${s.score}</option>`),
-      ...(r.suggestions || []).map(s =>
-        `<option value="inv:${s.id}">In stock — ${esc(s.name)} · ${s.quantity} on hand · ${s.score}</option>`),
-    ].join("");
+    // Grouped, so a long list stays readable and it is obvious which choice
+    // records a sale now (stock) and which only remembers the mapping
+    // (arriving). Ranked best-first inside each group.
+    const inc = (r.incoming || []).map(s =>
+      `<option value="order:${s.id}">${esc(s.name)} — ${esc(s.merchant || "")} · ${s.score}</option>`).join("");
+    const inv = (r.suggestions || []).map(s =>
+      `<option value="inv:${s.id}">${esc(s.name)} · ${s.quantity} on hand · ${s.score}</option>`).join("");
+    const opts =
+      (inc ? `<optgroup label="Arriving later (${r.incoming.length}) — records nothing yet">${inc}</optgroup>` : "")
+    + (inv ? `<optgroup label="In stock (${r.suggestions.length}) — records the sale now">${inv}</optgroup>` : "");
     return `<div class="ic" style="margin-bottom:10px">
       <div class="ic-head">
         <div class="ic-head-left">
@@ -3887,19 +3891,24 @@ const App = (() => {
     const pick = document.getElementById(`rv-pick-${id}`)?.value || "";
     if (!ignore && !pick) { toast("Pick what this was, or press Not mine", "error"); return; }
     // Only an inventory match can take a cost basis. An order match means the
-    // goods are still coming, so it is dismissed here rather than invented —
-    // it becomes a sale when that order is delivered.
-    const units = parseInt(document.getElementById(`rv-units-${id}`)?.value) || 1;
-    const body = ignore || pick.startsWith("order:")
-      ? { ignore: true }
-      : { inventory_id: parseInt(pick.split(":")[1]), units_per_sale: units };
+    // An order match is a PRESALE: sold, goods still arriving. It lands in the
+    // Presales tab against that order and becomes a real sale, with cost basis,
+    // when the order is delivered. Marking it ignored -- which is what this did
+    // at first -- silently threw the sale away for good.
+    const body = ignore ? { ignore: true }
+      : pick.startsWith("order:")
+        ? { order_id: parseInt(pick.split(":")[1]), units_per_sale: units }
+        : { inventory_id: parseInt(pick.split(":")[1]), units_per_sale: units };
     try {
       const r = await api.post(`/api/review-items/${id}`, body);
       if (r.error) throw new Error(r.error);
-      toast(r.dismissed ? "Dismissed — won't be asked again" : "Matched and recorded", "success");
+      toast(r.dismissed ? "Dismissed - won't be asked again"
+            : r.presold ? `Presold ${r.presold} - shows in Presales until the order lands`
+            : "Matched and recorded", "success");
       _reviewItems = _reviewItems.filter(x => x.id !== id);
       document.getElementById("modal-body").innerHTML = _reviewQueueHtml();
       loadSalesTab(); loadInventory(); loadStats(); loadEbaySyncStatus();
+      if (typeof loadPresales === 'function') loadPresales();
     } catch (e) { toast(e.message, "error"); }
   }
 

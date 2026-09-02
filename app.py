@@ -1775,8 +1775,11 @@ def api_review_items():
         # user can correct, never applied on its own.
         import ebay_sync as _es
         r["pack_hint"] = _es.pack_size_hint(r.get("title"))
-        r["suggestions"] = scored[:5]
-        r["incoming"] = incoming[:5]
+        # Everything, ranked -- not a top-5. Capping it hid 21 of 26 incoming
+        # orders, so the right answer was often simply absent from the list
+        # with no sign that anything had been left out.
+        r["suggestions"] = scored
+        r["incoming"] = incoming
         out.append(r)
     return jsonify(out)
 
@@ -1786,6 +1789,10 @@ def api_resolve_review_item(item_id):
     import ebay_sync
     data = request.json or {}
     cfg = load_config()
+    if data.get("order_id"):
+        return jsonify(ebay_sync.apply_review_item(
+            database, cfg, item_id, order_id=int(data["order_id"]),
+            units_per_sale=int(data.get("units_per_sale") or 1)))
     if data.get("ignore") or not data.get("inventory_id"):
         return jsonify(ebay_sync.apply_review_item(database, cfg, item_id, ignore=True))
     cfg["ebay"] = _ensure_ebay_token(cfg.get("ebay", {}))
