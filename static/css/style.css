@@ -2332,6 +2332,22 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 /* Anchors sit under the sticky bar without it covering the heading. */
 .settings-section { scroll-margin-top: 64px; }
 
+/* The grid laid each SECTION out as its own rows, so a section with an odd
+   number of cards -- or one tall card beside a short one -- left half-width
+   holes all down the page. Columns flow the cards instead and the holes go. */
+.settings-cards {
+  columns: 2;
+  column-gap: 16px;
+}
+.settings-cards > .card {
+  break-inside: avoid;
+  -webkit-column-break-inside: avoid;
+  margin: 0 0 16px;
+  display: inline-block;   /* keeps a card from splitting across the columns */
+  width: 100%;
+}
+@media (max-width: 900px) { .settings-cards { columns: 1; } }
+
 /* Settings is long by nature -- 14 cards of one-time setup. The section
    headers are what stop it reading as one undifferentiated scroll: they say
    which of the four questions ("what is it connected to", "what affects the

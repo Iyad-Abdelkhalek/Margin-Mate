@@ -429,6 +429,7 @@
 
         <h2 class="settings-section" id="set-connections">Connections</h2>
         <p class="settings-section-blurb">Accounts Margin Mate reads from. Nothing here is shared anywhere else.</p>
+        <div class="settings-cards">
         <div class="card" style="grid-column:1/-1">
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
             <h3 class="card-title" style="margin:0">eBay Connection</h3>
@@ -615,8 +616,10 @@
           <button class="btn btn-ghost" onclick="App.testDiscord()" style="margin-top:14px;margin-left:8px">Send test</button>
           <button class="btn btn-ghost" onclick="App.runRemindersNow()" style="margin-top:14px;margin-left:8px">Run check now</button>
         </div>
+        </div>
         <h2 class="settings-section" id="set-money">Money</h2>
         <p class="settings-section-blurb">Rates and fees that decide what every sale is worth.</p>
+        <div class="settings-cards">
         <div class="card">
           <h3 class="card-title">Currency &amp; Region</h3>
           <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">How amounts and dates are shown across the app. Saved on this device.</p>
@@ -697,8 +700,10 @@
           </div>
 
         </div>
+        </div>
         <h2 class="settings-section" id="set-automation">Automation</h2>
         <p class="settings-section-blurb">What gets picked up without you asking.</p>
+        <div class="settings-cards">
           <div class="card">
             <h3 class="card-title">Merchants</h3>
             <div id="merchant-toggles"></div>
@@ -715,8 +720,10 @@
           <input id="anth-model" class="input input-full" placeholder="claude-opus-4-8" />
           <button class="btn btn-primary" onclick="App.saveAnthropicSettings()" style="margin-top:14px">Save AI Settings</button>
         </div>
+        </div>
         <h2 class="settings-section" id="set-this-app">This app</h2>
         <p class="settings-section-blurb">How it looks, and where your data lives.</p>
+        <div class="settings-cards">
         <div class="card">
           <h3 class="card-title">Appearance</h3>
           <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Pick a theme. Your choice is saved on this device.</p>
@@ -768,8 +775,10 @@
           <button class="btn btn-secondary" onclick="App.openOnboarding()">Re-run setup wizard</button>
           <div id="demo-data-control" style="margin-top:14px"></div>
         </div>
+        </div>
         <h2 class="settings-section" id="set-advanced">Advanced</h2>
         <p class="settings-section-blurb">Rarely needed. Safe to ignore.</p>
+        <div class="settings-cards">
         <div class="card">
           <h3 class="card-title">Developer — SKU cache</h3>
           <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Manage the SKU → product-name cache and run a targeted Kmart catalog sync (reseller niches only).</p>
@@ -787,6 +796,7 @@
           <div id="dev-cache-list"></div>
         </div>
 
+        </div>
       </div>
     </div>
 
@@ -1050,6 +1060,7 @@
       <button class="btn btn-primary hidden" id="wiz-finish" onclick="App.onboardingFinish()">Finish</button>
     </div>
   </div>
+        </div>
 </div>
 
 <script src="/static/js/app.js"></script>

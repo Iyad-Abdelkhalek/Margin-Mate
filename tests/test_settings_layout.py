@@ -110,3 +110,36 @@ def test_the_wide_variant_is_capped_to_the_viewport():
 def test_the_queue_scrolls_inside_the_modal():
     block = CSS[CSS.index(".modal--wide .review-list {"):]
     assert "overflow-y: auto" in block[:160]
+
+
+# ── Wasted space ──────────────────────────────────────────────────────────────
+# The 2-column grid laid each SECTION out as its own rows, so a section with an
+# odd number of cards -- or one tall card beside a short one -- left half-width
+# holes all the way down. Columns flow the cards and the holes close up.
+
+def test_each_section_flows_its_cards():
+    pane = _settings_pane()
+    assert pane.count('class="settings-cards"') == len(SECTIONS)
+
+
+def test_the_cards_flow_in_columns_rather_than_grid_rows():
+    block = CSS[CSS.index(".settings-cards {"):]
+    assert "columns: 2" in block[:120]
+
+
+def test_a_card_cannot_be_split_across_a_column_break():
+    block = CSS[CSS.index(".settings-cards > .card {"):]
+    assert "break-inside: avoid" in block[:220]
+
+
+def test_it_collapses_to_one_column_when_narrow():
+    assert "@media (max-width: 900px) { .settings-cards { columns: 1; } }" in CSS
+
+
+def test_the_review_queue_is_reached_by_a_button_not_a_link():
+    """It is the one action on the page with money behind it."""
+    block = JS[JS.index('set("ebay-review-note"'):]
+    block = block[:block.index("Every synced sale matched")]
+    assert 'class="btn btn-primary"' in block
+    assert "Review ${st.review_open} unmatched sale" in block
+    assert "<a href" not in block, "still a link"

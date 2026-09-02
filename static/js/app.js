@@ -3905,10 +3905,16 @@ const App = (() => {
       set("ebay-last-sync",     el => el.textContent = st.last_success_at
             ? new Date(st.last_success_at).toLocaleString() : "Never");
       set("ebay-sync-error",    el => el.textContent = st.last_error || "");
+      // A real button: this is the one action on the page with money behind it,
+      // and it was a 12px link nobody would find twice.
       set("ebay-review-note", el => el.innerHTML = st.review_open
-            ? `${st.review_open} sold item${st.review_open > 1 ? "s" : ""} couldn't be matched. `
-              + `<a href="#" onclick="event.preventDefault();App.openReviewQueue()">Review them</a>`
-            : "");
+            ? `<button class="btn btn-primary" onclick="App.openReviewQueue()">`
+              + `Review ${st.review_open} unmatched sale${st.review_open > 1 ? "s" : ""}`
+              + `</button>`
+              + `<p style="font-size:12px;color:var(--t3);margin:6px 0 0">`
+              + `Sold on eBay but not matched to stock, so nothing has been recorded yet.</p>`
+            : `<p style="font-size:12px;color:var(--t3);margin:0">`
+              + `Every synced sale matched — nothing waiting.</p>`);
       // A dead refresh token is the one failure the user has to act on.
       set("ebay-reconnect-banner", el => el.style.display = st.needs_reconnect ? "" : "none");
       set("ebay-reconnect-reason", el => el.textContent = st.last_auth_error || "");
