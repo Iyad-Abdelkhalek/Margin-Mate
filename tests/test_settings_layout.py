@@ -154,3 +154,34 @@ def test_the_review_queue_is_reached_by_a_button_not_a_link():
     assert 'class="btn btn-primary"' in block
     assert "Review ${st.review_open} unmatched sale" in block
     assert "<a href" not in block, "still a link"
+
+
+# ── Cache busting ─────────────────────────────────────────────────────────────
+# The service worker caches CSS and JS, and a replacement worker only takes over
+# on a LATER load. So an edit could survive an app restart and still render the
+# old page -- which cost real confusion more than once while building this.
+
+def test_the_assets_are_versioned_in_the_template():
+    assert 'href="/static/css/style.css?v={{ asset_v }}"' in HTML
+    assert 'src="/static/js/app.js?v={{ asset_v }}"' in HTML
+
+
+def test_the_version_changes_when_a_file_changes(tmp_path, monkeypatch):
+    import os
+    import app as mm
+
+    before = mm._asset_version()
+    css = ROOT / "static" / "css" / "style.css"
+    stat = css.stat()
+    try:
+        os.utime(css, (stat.st_atime, stat.st_mtime + 60))
+        assert mm._asset_version() != before, "editing an asset did not change the stamp"
+    finally:
+        os.utime(css, (stat.st_atime, stat.st_mtime))
+
+
+def test_the_page_renders_the_stamped_urls():
+    import app as mm
+    html = mm.app.test_client().get("/").get_data(as_text=True)
+    assert "/static/css/style.css?v=" in html
+    assert "/static/js/app.js?v=" in html

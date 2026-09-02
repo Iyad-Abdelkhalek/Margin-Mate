@@ -339,7 +339,7 @@ def reschedule_kmart_catalog_sync(cfg):
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", asset_v=_asset_version())
 
 
 @app.route("/sw.js")
@@ -1505,6 +1505,24 @@ def _start_tls_callback_listener():
                                use_reloader=False, ssl_context=(cert, key)),
         daemon=True,
     ).start()
+
+
+def _asset_version():
+    """A cache-busting stamp taken from the asset files' own mtimes.
+
+    The service worker caches CSS and JS, and a replacement worker only takes
+    over on a LATER load -- so an edit could survive an app restart and still
+    render the old page. That cost real confusion more than once. A URL that
+    changes cannot be served from a cache keyed on the old one.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    stamp = 0
+    for rel in ("static/css/style.css", "static/js/app.js"):
+        try:
+            stamp = max(stamp, int(os.path.getmtime(os.path.join(here, rel))))
+        except OSError:
+            pass
+    return stamp or int(datetime.now(timezone.utc).timestamp())
 
 
 def _ebay_callback_url():
