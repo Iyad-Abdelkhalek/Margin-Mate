@@ -11,18 +11,26 @@ import socket
 import app as mm
 
 
-def test_the_default_port_is_stable():
+# These assert which port is CHOSEN, not whether this machine happens to have it
+# free -- a running instance of the app would otherwise fail the suite.
+
+def test_the_default_port_is_stable(monkeypatch):
+    monkeypatch.delenv("MARGIN_MATE_PORT", raising=False)
+    monkeypatch.setattr(mm, "load_config", lambda: {})
+    monkeypatch.setattr(mm, "_port_is_free", lambda p: True)
     assert mm._find_free_port() == mm.DEFAULT_PORT
 
 
 def test_an_env_var_overrides_it(monkeypatch):
     monkeypatch.setenv("MARGIN_MATE_PORT", "9123")
+    monkeypatch.setattr(mm, "_port_is_free", lambda p: True)
     assert mm._find_free_port() == 9123
 
 
 def test_config_can_set_it(monkeypatch):
     monkeypatch.delenv("MARGIN_MATE_PORT", raising=False)
     monkeypatch.setattr(mm, "load_config", lambda: {"port": 9124})
+    monkeypatch.setattr(mm, "_port_is_free", lambda p: True)
     assert mm._find_free_port() == 9124
 
 
@@ -41,4 +49,5 @@ def test_a_busy_port_falls_back_rather_than_failing_to_start(monkeypatch):
 
 def test_rubbish_in_the_setting_does_not_crash_startup(monkeypatch):
     monkeypatch.setenv("MARGIN_MATE_PORT", "not-a-port")
+    monkeypatch.setattr(mm, "_port_is_free", lambda p: True)
     assert mm._find_free_port() == mm.DEFAULT_PORT

@@ -1434,9 +1434,87 @@ def _ebay_cfg():
     return load_config().get("ebay", {})
 
 
+TLS_PORT = 8771
+
+
+def _self_signed_cert():
+    """A long-lived self-signed cert for localhost, generated once.
+
+    eBay redirects the browser to https:// even when the redirect is registered
+    as http, so the callback has to speak TLS or the handshake dies with
+    ERR_SSL_PROTOCOL_ERROR. A self-signed cert is enough: the only client is
+    this machine's browser, for one redirect, and the token exchange itself
+    goes out over eBay's own HTTPS.
+
+    Kept OFF the main port on purpose -- the desktop shell (pywebview) has no
+    way to click through a certificate warning, so the app itself stays plain
+    HTTP and only this callback listener is encrypted.
+    """
+    import datetime as _dt
+
+    import paths
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    d = paths.get_data_dir()
+    cert_path = os.path.join(d, "localhost-cert.pem")
+    key_path = os.path.join(d, "localhost-key.pem")
+    if os.path.exists(cert_path) and os.path.exists(key_path):
+        return cert_path, key_path
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = _dt.datetime.now(_dt.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name).issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - _dt.timedelta(days=1))
+        .not_valid_after(now + _dt.timedelta(days=3650))
+        .add_extension(x509.SubjectAlternativeName([
+            x509.DNSName("localhost"), x509.IPAddress(__import__("ipaddress").IPv4Address("127.0.0.1")),
+        ]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    with open(key_path, "wb") as f:
+        f.write(key.private_bytes(serialization.Encoding.PEM,
+                                  serialization.PrivateFormat.TraditionalOpenSSL,
+                                  serialization.NoEncryption()))
+    with open(cert_path, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+    logging.getLogger("margin_mate").info("generated a self-signed cert for the eBay callback")
+    return cert_path, key_path
+
+
+def _start_tls_callback_listener():
+    """Serve the same app over TLS, purely so the eBay redirect can land."""
+    if not _port_is_free(TLS_PORT):
+        logging.getLogger("margin_mate").warning(
+            "port %s busy — the eBay callback listener did not start", TLS_PORT)
+        return
+    try:
+        cert, key = _self_signed_cert()
+    except Exception as e:                # noqa: BLE001 - never block startup
+        logging.getLogger("margin_mate").warning("no TLS cert for the eBay callback: %s", e)
+        return
+    threading.Thread(
+        target=lambda: app.run(host="127.0.0.1", port=TLS_PORT, debug=False,
+                               use_reloader=False, ssl_context=(cert, key)),
+        daemon=True,
+    ).start()
+
+
 def _ebay_callback_url():
-    port = _app_port or request.host.split(":")[-1]
-    return f"http://localhost:{port}/api/ebay/callback"
+    """Always HTTPS on the TLS listener.
+
+    eBay sends the browser to https:// regardless of how the redirect was
+    registered, so handing out an http:// URL guarantees an SSL handshake
+    failure at the last hop of the connect flow.
+    """
+    return f"https://localhost:{TLS_PORT}/api/ebay/callback"
 
 
 def _ensure_ebay_token(ebay):
@@ -2092,6 +2170,9 @@ if __name__ == "__main__":
             print("Flask did not start in time", file=sys.stderr)
             sys.exit(1)
 
+        # TLS side-door for the eBay OAuth redirect only (see _ebay_callback_url).
+        _start_tls_callback_listener()
+
         url = f"http://localhost:{port}"
 
         # ── Attempt 1: pywebview native window ────────────────────────────────
@@ -2157,5 +2238,7 @@ if __name__ == "__main__":
     # ── Browser / dev mode (MARGIN_MATE_BROWSER=1 or --browser flag) ─────────
     else:
         port = _find_free_port()
+        _app_port = port
+        _start_tls_callback_listener()
         print(f"Order Tracker running at http://localhost:{port}")
         app.run(debug=False, port=port, use_reloader=False)

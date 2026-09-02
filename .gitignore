@@ -49,3 +49,7 @@ dist/
 # is machine-local and may hold paths or secrets.
 .claude/*
 !.claude/launch.json
+
+# Self-signed cert for the local eBay OAuth callback (regenerated on demand)
+localhost-cert.pem
+localhost-key.pem
