@@ -1,0 +1,197 @@
+"""eBay reports a line TOTAL, and the two write paths want different things.
+
+getOrder gives `lineItemCost` for the whole line — $279.98 with quantity 2 means
+two units at $139.99, as the payload's `total` confirms. Both sales.sale_price
+and presales.sale_price are stored PER UNIT: the profit SQL is
+`(sale_price - cost_price) * quantity_sold`, the Sales card computes
+`sale_price * quantity_sold`, and a presale renders `quantity × sale_price` and
+bases what the buyer still owes on it.
+
+But they are reached differently, and this is the trap:
+
+  - apply_order -> upsert_ebay_sale -> record_sale, and record_sale ALREADY
+    divides by quantity_sold. So that path must hand over the LINE TOTAL, and
+    dividing there too fifths a 5-pack.
+  - apply_review_item's presale branch -> add_presale, which stores sale_price
+    exactly as given. So that path MUST divide.
+
+The presale branch did not, so it passed a line total into a per-unit field:
+a real presale showed "2 × $279.98 · $559.96 owed" against a line the buyer had
+paid $279.98 for. It could only ever inflate, and it survived into the ledger,
+because mark_presale_arrived copies presales.sale_price into sales.sale_price
+when the goods land.
+"""
+import json
+
+import ebay_sync
+
+
+def _line(cost, qty, shipping="0.0"):
+    return {
+        "lineItemId": "L1", "legacyItemId": "198524995330", "title": "Ex Box Presale",
+        "lineItemCost": {"value": cost, "currency": "AUD"},
+        "total": {"value": cost, "currency": "AUD"},
+        "quantity": qty, "lineItemFulfillmentStatus": "NOT_STARTED",
+        "deliveryCost": {"shippingCost": {"value": shipping, "currency": "AUD"}},
+    }
+
+
+def _order(*lines):
+    return {"orderId": "03-15012-73229", "creationDate": "2026-09-01T00:00:00.000Z",
+            "lineItems": list(lines)}
+
+
+class _DB:
+    """Just enough of database.py to see what apply_order would write."""
+
+    def __init__(self, inv_id=7, units_per_sale=1):
+        self.saved = []
+        self.reviewed = []
+        self._inv_id = inv_id
+        self._ups = units_per_sale
+
+    def ebay_match_key(self, sku=None, listing_id=None, title=None):
+        return f"listing:{listing_id}"
+
+    def get_ebay_match(self, key):
+        return {"units_per_sale": self._ups}
+
+    def find_inventory_for_ebay(self, **kw):
+        return self._inv_id
+
+    def upsert_ebay_sale(self, data):
+        self.saved.append(data)
+        return True
+
+    def add_review_item(self, *a, **kw):
+        self.reviewed.append(kw)
+
+    def reverse_ebay_sale(self, *a):
+        return False
+
+
+# ── The sync path hands over the LINE TOTAL ───────────────────────────────────
+# record_sale divides by quantity_sold itself, so apply_order must NOT divide.
+# tests/test_ebay_review_queue.py proves the end-to-end result is per-unit
+# ($225 over five is $45 each); these pin the boundary that feeds it.
+
+def test_apply_order_passes_the_line_total_not_the_unit_price():
+    db = _DB()
+    ebay_sync.apply_order(db, _order(_line("279.98", 2)))
+    sale = db.saved[0]
+    assert sale["quantity_sold"] == 2
+    assert sale["sale_price"] == 279.98, (
+        "record_sale divides by quantity_sold; dividing here too halves the sale")
+
+
+def test_a_bundle_listing_multiplies_the_quantity_but_not_the_price():
+    """A 5-pack sold twice is 10 of our units, still for the one line total."""
+    db = _DB(units_per_sale=5)
+    ebay_sync.apply_order(db, _order(_line("500.00", 2)))
+    sale = db.saved[0]
+    assert sale["quantity_sold"] == 10
+    assert sale["sale_price"] == 500.00
+
+
+def test_the_fee_is_charged_on_the_whole_line():
+    import ebay_fees
+    db = _DB()
+    ebay_sync.apply_order(db, _order(_line("279.98", 2)))
+    assert db.saved[0]["fees"] == ebay_fees.calculate(279.98)
+
+
+# ── The review-queue presale path ─────────────────────────────────────────────
+
+class _PresaleDB(_DB):
+    def __init__(self, item):
+        super().__init__()
+        self._item = item
+        self.presales = []
+        self.resolved = []
+        self.remembered = []
+
+    def get_review_items(self, status="open"):
+        return [self._item]
+
+    def add_presale(self, data):
+        self.presales.append(data)
+        return 1
+
+    def remember_ebay_match(self, key, **kw):
+        self.remembered.append((key, kw))
+
+    def resolve_review_item(self, item_id, status="resolved"):
+        self.resolved.append((item_id, status))
+
+
+def _item(sale_price=279.98, quantity=2):
+    return {"id": 39, "ref": "03-15012-73229:10083834286103",
+            "title": "Ex Box Presale", "sku": None, "listing_id": "198524995330",
+            "quantity": quantity, "sale_price": sale_price,
+            "payload": json.dumps(_line(str(sale_price), quantity))}
+
+
+def test_a_presale_records_the_per_unit_price():
+    db = _PresaleDB(_item())
+    out = ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    assert out == {"presold": 2}
+    p = db.presales[0]
+    assert p["quantity"] == 2
+    assert p["sale_price"] == 139.99
+    assert round(p["sale_price"] * p["quantity"], 2) == 279.98
+
+
+def test_a_presale_from_a_bundle_listing_divides_by_the_pack_size():
+    db = _PresaleDB(_item(sale_price=225.0, quantity=1))
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320, units_per_sale=5)
+    p = db.presales[0]
+    assert p["quantity"] == 5
+    assert p["sale_price"] == 45.0
+    assert round(p["sale_price"] * p["quantity"], 2) == 225.0
+
+
+def test_an_ebay_buyer_has_already_paid_in_full():
+    """add_presale defaults to a deposit, which left the card showing the whole
+    sale still owed on money that was already in the account."""
+    db = _PresaleDB(_item())
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    p = db.presales[0]
+    assert p["payment_type"] == "full"
+    assert p["deposit_amount"] == 279.98
+    assert round(p["quantity"] * p["sale_price"] - p["deposit_amount"], 2) == 0.0
+
+
+def test_a_presale_carries_an_estimated_fee_rather_than_zero():
+    """presales.fees is copied into sales.fees on arrival, so a zero would
+    understate the cost of the sale permanently."""
+    import ebay_fees
+    db = _PresaleDB(_item())
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    assert db.presales[0]["fees"] == ebay_fees.calculate(279.98)
+
+
+def test_the_fee_base_includes_postage_the_buyer_paid():
+    """eBay charges its cut on the postage the buyer was charged."""
+    import ebay_fees
+    item = _item()
+    item["payload"] = json.dumps(_line("279.98", 2, shipping="12.50"))
+    db = _PresaleDB(item)
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    assert db.presales[0]["fees"] == ebay_fees.calculate(279.98, shipping=12.50)
+
+
+def test_a_missing_or_broken_payload_still_produces_a_fee():
+    """Never crash the match over the fee estimate."""
+    for payload in (None, "", "not json", "{}"):
+        item = _item()
+        item["payload"] = payload
+        db = _PresaleDB(item)
+        ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+        assert db.presales[0]["fees"] > 0
+
+
+def test_a_configured_ad_rate_is_applied_gst_inclusive():
+    import ebay_fees
+    db = _PresaleDB(_item())
+    ebay_sync.apply_review_item(db, {"ebay_selling": {"ad_rate_pct": 3}}, 39, order_id=320)
+    assert db.presales[0]["fees"] == ebay_fees.calculate(279.98, ad_rate=0.03)

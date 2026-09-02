@@ -31,6 +31,36 @@ def _money(node, *path):
         return None
 
 
+def _estimated_fees(item, cfg=None):
+    """eBay's selling fee for one queued line, from the AU fee model.
+
+    getOrder does not report fees per line — eBay bills them separately — so
+    there is nothing real to read here and the model is the fallback the design
+    already calls for elsewhere. Leaving it at zero was worse than an estimate:
+    presales carry `fees` straight into sales.fees when the goods land, so a
+    zero would have understated the cost of every one of these sales for good,
+    and fees are never negative, so it could only ever flatter the profit.
+
+    The base is what the BUYER paid — eBay charges its cut on the postage they
+    were charged too, which is why shipping is read off the line.
+    """
+    payload = item.get("payload")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            payload = {}
+    payload = payload or {}
+
+    line_total = float(item.get("sale_price") or 0)
+    shipping = _money(payload, "deliveryCost", "shippingCost") or 0.0
+    try:
+        ad_pct = float(((cfg or {}).get("ebay_selling") or {}).get("ad_rate_pct") or 0)
+    except (TypeError, ValueError):
+        ad_pct = 0.0
+    return ebay_fees.calculate(line_total, shipping=shipping, ad_rate=ad_pct / 100.0)
+
+
 def _shipping_step(order):
     for f in order.get("fulfillmentStartInstructions") or []:
         step = f.get("shippingStep") or {}
@@ -154,6 +184,8 @@ def apply_order(db, order):
         fees = reported_fees(line)
         estimated = 0
         if fees is None:
+            # The fee is charged on the whole line, so `gross` is right here --
+            # unlike sale_price below, which is per unit.
             fees = ebay_fees.calculate(gross)
             estimated = 1
 
@@ -165,6 +197,11 @@ def apply_order(db, order):
             "inventory_id": inv_id,
             "product_name": line.get("title"),
             "quantity_sold": qty,
+            # The LINE TOTAL, deliberately. record_sale divides by quantity_sold
+            # to get the per-unit figure it stores, so dividing here as well
+            # would halve a two-unit sale and fifth a 5-pack. The presale branch
+            # of apply_review_item is the opposite: add_presale takes the price
+            # per unit already, so that one has to divide.
             "sale_price": gross,
             "sale_date": sale_date,
             "source": "ebay",
@@ -211,16 +248,32 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
         # quantity against the order and turns into a real sale, with cost basis,
         # when the order is marked delivered.
         qty = int(item.get("quantity") or 1) * max(1, int(units_per_sale or 1))
+        # eBay's lineItemCost is the total for the whole line, but presales
+        # store sale_price PER UNIT and multiply by quantity everywhere -- the
+        # card, the amount owed, and sales.sale_price once the goods land.
+        # Passing the line total through therefore multiplied the revenue by the
+        # quantity: two units of a $279.98 line read as $559.96.
+        line_total = float(item.get("sale_price") or 0)
+        unit_price = round(line_total / qty, 2) if qty else line_total
+
+        # An eBay buyer has already paid, in full, at the moment of purchase.
+        # add_presale defaults to a deposit, which left the card showing the
+        # whole sale still owed on money that was already in the account.
+        ref = (item.get("ref") or "").split(":")[0]
+        note = f"eBay {ref}"
         try:
             db.add_presale({
                 "order_id": int(order_id),
                 "product_name": item.get("title"),
                 "customer": "eBay buyer",
                 "quantity": qty,
-                "sale_price": float(item.get("sale_price") or 0),
+                "sale_price": unit_price,
+                "payment_type": "full",
+                "deposit_amount": round(line_total, 2),
+                "fees": _estimated_fees(item, cfg),
                 "platform": "eBay",
                 "status": "presold",
-                "notes": f"eBay {(item.get('ref') or '').split(':')[0]}",
+                "notes": note,
             })
         except Exception as e:                # noqa: BLE001 - reported, not raised
             logger.warning("could not create presale for %s: %s", item.get("ref"), e)
