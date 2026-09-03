@@ -491,6 +491,7 @@ const App = (() => {
       ${[
         { label:"Order #",    value: o.order_number || "—", mono:true },
         { label:"Order Date", value: fmtDate(o.order_date), mono:true },
+        ...(o.release_date ? [{ label:"Release Date", value: fmtDate(o.release_date), mono:true }] : []),
         { label:"Merchant",   value: o.merchant || "—" },
         { label:"Quantity",   value: o.quantity ?? 1 },
         { label:"Amount",     value: fmtMoney(o.amount) },
@@ -505,6 +506,36 @@ const App = (() => {
   }
 
   const MERCHANT_TAG_CLS = { Amazon:"m-amz", eBay:"m-eby", Target:"m-tgt", Kmart:"m-kmt", Shopify:"m-shf", BigW:"m-bgw" };
+
+  // A pre-order's release date is the only date about it that matters — it was
+  // bought months ago and the order date says nothing about when stock lands.
+  // It lives on the linked preorder, not the order, and get_orders surfaces it
+  // as release_date. The countdown is what makes the queue readable at a glance.
+  function releaseChip(o) {
+    if (!o.release_date) return "";
+    const days = daysUntil(o.release_date);
+    // Months once it is far out: "5 Mar 2027 (6mo)" is easier to place than a
+    // bare 184, and every row keeps a countdown rather than only the near ones.
+    const when = days === null ? ""
+      : days < 0  ? "due"
+      : days === 0 ? "today"
+      : days === 1 ? "tomorrow"
+      : days <= 60 ? `${days}d`
+      : `${Math.round(days / 30)}mo`;
+    const soon = days !== null && days >= 0 && days <= 14 ? " order-release--soon" : "";
+    return `<span class="order-meta-sep">·</span><span class="order-release${soon}"
+      title="Releases ${fmtDate(o.release_date)}">lands ${fmtDate(o.release_date)}${when ? ` (${when})` : ""}</span>`;
+  }
+
+  function daysUntil(dateStr) {
+    const d = new Date(dateStr);
+    if (isNaN(d)) return null;
+    const today = new Date();
+    // Compare calendar days, so "tomorrow" does not depend on the time of day.
+    const a = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    const b = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    return Math.round((a - b) / 86400000);
+  }
 
   function renderOrder(o, i) {
     const title     = o.item_description || o.email_subject || "Untitled Order";
@@ -525,6 +556,7 @@ const App = (() => {
             ${o.order_number ? `<span class="order-num">${esc(o.order_number)}</span><span class="order-meta-sep">·</span>` : ""}
             ${o.order_date   ? `<span class="order-date-m">${fmtDate(o.order_date)}</span>` : ""}
             ${o.quantity > 1 ? `<span class="order-meta-sep">·</span><span class="order-date-m">×${o.quantity}</span>` : ""}
+            ${releaseChip(o)}
           </div>
         </div>
         <div class="order-right">

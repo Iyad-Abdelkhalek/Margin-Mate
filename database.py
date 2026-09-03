@@ -922,19 +922,35 @@ def _auto_add_inventory(conn, data: dict):
 def get_orders(status=None, merchant=None, search=None):
     conn = get_conn()
     c = conn.cursor()
-    sql = "SELECT * FROM orders WHERE 1=1"
+    # release_date comes from the linked preorder rather than the order itself,
+    # which carries no such date. A correlated subquery rather than a JOIN so an
+    # order with several preorder lines stays ONE row; MIN picks the soonest,
+    # which is the one that decides when the order starts landing.
+    sql = ("SELECT o.*, (SELECT MIN(p.expected_date) FROM preorders p "
+           "               WHERE p.order_id = o.id) AS release_date "
+           "FROM orders o WHERE 1=1")
     params = []
     if status and status != "all":
-        sql += " AND status = ?"
+        sql += " AND o.status = ?"
         params.append(status)
     if merchant and merchant != "all":
-        sql += " AND merchant = ?"
+        sql += " AND o.merchant = ?"
         params.append(merchant)
     if search:
-        sql += " AND (order_number LIKE ? OR item_description LIKE ? OR tracking_number LIKE ?)"
+        sql += (" AND (o.order_number LIKE ? OR o.item_description LIKE ? "
+                "OR o.tracking_number LIKE ?)")
         like = f"%{search}%"
         params.extend([like, like, like])
-    sql += " ORDER BY DATE(order_date) DESC, item_description COLLATE NOCASE ASC, created_at DESC"
+
+    if status == "preorder":
+        # Pre-orders are a queue of things still to come, so what matters is
+        # what lands next, not when it was bought. Undated ones sort last
+        # rather than jumping the queue on a NULL.
+        sql += (" ORDER BY release_date IS NULL, DATE(release_date) ASC,"
+                " DATE(o.order_date) DESC, o.item_description COLLATE NOCASE ASC")
+    else:
+        sql += (" ORDER BY DATE(o.order_date) DESC,"
+                " o.item_description COLLATE NOCASE ASC, o.created_at DESC")
     rows = c.execute(sql, params).fetchall()
     conn.close()
     return [dict(r) for r in rows]

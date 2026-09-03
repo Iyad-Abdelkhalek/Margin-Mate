@@ -951,6 +951,23 @@ textarea.input {
 .order-date-m   { font-size: 11px; color: var(--t4); }
 .order-meta-sep { color: var(--t5); font-size: 11px; }
 
+/* A pre-order's release date: the one date that matters for something bought
+   months ago. Tinted so it reads as a forward-looking date rather than another
+   grey metadata crumb, and warmed once it is close enough to plan around. */
+.order-release {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-dim);
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+.order-release--soon {
+  color: var(--yellow);
+  background: var(--yellow-dim);
+}
+
 .order-right {
   display: flex;
   align-items: center;
