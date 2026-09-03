@@ -124,6 +124,12 @@ def init_db():
         # Marketplace commission (eBay et al). Recorded per sale and deducted
         # from profit — without it an eBay sale overstates profit by ~13%.
         "fees REAL DEFAULT 0",
+        # Postage the BUYER paid, which is revenue — the opposite of
+        # shipping_cost above, which is what posting it cost us. eBay reports it
+        # per line and it is often the difference between a thin margin and a
+        # loss on a small item: a $1.50 card with $1.20 postage is nearly half
+        # its takings. Without it that money simply vanished from the ledger.
+        "shipping_charged REAL DEFAULT 0",
     ):
         try:
             conn.execute(f"ALTER TABLE sales ADD COLUMN {col_def}")
@@ -377,7 +383,9 @@ def init_db():
     # Where it sold and what that cost, so arrival can write a real sale rather
     # than a bare price; sale_id/arrived_at record what fulfilment produced.
     for col_def in ("platform TEXT", "fees REAL DEFAULT 0", "shipping_cost REAL DEFAULT 0",
-                    "sale_id INTEGER", "arrived_at TEXT", "bundle_id TEXT"):
+                    "sale_id INTEGER", "arrived_at TEXT", "bundle_id TEXT",
+                    # Postage the buyer paid: revenue, not the cost of posting.
+                    "shipping_charged REAL DEFAULT 0"):
         try:
             conn.execute(f"ALTER TABLE presales ADD COLUMN {col_def}")
             conn.commit()
@@ -1278,7 +1286,7 @@ def get_presale_candidates(cfg=None, today=None):
 _PRESALE_FIELDS = ("inventory_id", "order_id", "customer", "product_name", "quantity",
                    "release_date", "retailer", "payment_type", "deposit_amount",
                    "cost_price", "sale_price", "expected_dispatch", "status", "notes",
-                   "platform", "fees", "shipping_cost", "bundle_id")
+                   "platform", "fees", "shipping_cost", "shipping_charged", "bundle_id")
 
 
 def _prepare_presale_line(conn, payload: dict, claimed=None):
@@ -1435,7 +1443,8 @@ def add_presale(data: dict):
     payload["quantity"] = qty
     payload["status"] = data.get("status") or "presold"
     payload["payment_type"] = data.get("payment_type") or "deposit"
-    for money in ("deposit_amount", "cost_price", "sale_price", "fees", "shipping_cost"):
+    for money in ("deposit_amount", "cost_price", "sale_price", "fees",
+                  "shipping_cost", "shipping_charged"):
         try:
             payload[money] = round(float(data.get(money) or 0), 2)
         except (TypeError, ValueError):
@@ -1476,10 +1485,16 @@ def get_presales(status=None):
         qty = d.get("quantity") or 0
         d["total_sale"] = round(qty * (d.get("sale_price") or 0), 2)
         d["total_cost"] = round(qty * (d.get("cost_price") or 0), 2)
+        # Postage the buyer paid is money received, so it belongs on the revenue
+        # side — the opposite of shipping_cost, which is what posting it costs
+        # us. Keeping them as separate figures rather than netting them off
+        # keeps the unit price matching the listing.
+        charged = d.get("shipping_charged") or 0
+        d["total_received"] = round(d["total_sale"] + charged, 2)
         # Fees and postage are for the whole commitment, not per unit.
-        d["profit"] = round(d["total_sale"] - d["total_cost"]
+        d["profit"] = round(d["total_received"] - d["total_cost"]
                             - (d.get("fees") or 0) - (d.get("shipping_cost") or 0), 2)
-        d["owed"] = round(max(d["total_sale"] - (d.get("deposit_amount") or 0), 0), 2)
+        d["owed"] = round(max(d["total_received"] - (d.get("deposit_amount") or 0), 0), 2)
         out.append(d)
     return out
 
@@ -1563,15 +1578,19 @@ def mark_presale_arrived(presale_id, sale_date=None):
         c.execute(
             """INSERT INTO sales
                (inventory_id, product_name, quantity_sold, sale_price, cost_price,
-                sale_date, order_ref, notes, status, platform, shipping_cost, fees)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?)""",
+                sale_date, order_ref, notes, status, platform, shipping_cost, fees,
+                shipping_charged)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)""",
             (inventory_id, product_name, qty,
              round(float(presale.get("sale_price") or 0), 4), unit_cost,
              sale_date or _today(),
              presale.get("customer"), presale.get("notes"),
              presale.get("platform"),
              float(presale.get("shipping_cost") or 0),
-             float(presale.get("fees") or 0)),
+             float(presale.get("fees") or 0),
+             # Carried across, or the postage the buyer paid would be revenue
+             # the presale knew about and the sale silently dropped.
+             float(presale.get("shipping_charged") or 0)),
         )
         sale_id = c.lastrowid
 
@@ -3358,7 +3377,8 @@ def find_inventory_for_ebay(sku=None, listing_id=None, title=None):
 
 
 _EBAY_SALE_UPDATABLE = ("status", "provisional", "fees", "fees_estimated",
-                        "tracking_number", "carrier", "sale_price", "quantity_sold")
+                        "tracking_number", "carrier", "sale_price", "quantity_sold",
+                        "shipping_charged")
 
 
 def upsert_ebay_sale(data: dict):
@@ -3406,7 +3426,7 @@ def upsert_ebay_sale(data: dict):
     extra = {k: data.get(k) for k in
              ("source", "ebay_order_id", "ebay_line_item_id", "ebay_listing_id",
               "buyer_state", "buyer_postcode", "fees_estimated", "provisional",
-              "tracking_number", "carrier")}
+              "tracking_number", "carrier", "shipping_charged")}
     # record_sale coerces a missing shipping_cost to 0, which would read as free
     # postage. What the BUYER paid is not what posting it cost us, and eBay
     # cannot tell us that -- so it is unknown until the user says otherwise.
@@ -4280,9 +4300,10 @@ def get_profit_analytics(top_n=5, trend_months=6, today=None):
     rows = c.execute("""
         SELECT COALESCE(NULLIF(product_name, ''), '(unnamed)') name,
                SUM(quantity_sold) units,
-               SUM(sale_price  * quantity_sold) revenue,
+               SUM(sale_price  * quantity_sold + COALESCE(shipping_charged, 0)) revenue,
                SUM(cost_price  * quantity_sold) cogs,
-               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit
+               SUM((sale_price - cost_price) * quantity_sold + COALESCE(shipping_charged, 0)
+                   - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit
         FROM sales WHERE status = 'completed'
         GROUP BY name
     """).fetchall()
@@ -4318,8 +4339,9 @@ def get_profit_analytics(top_n=5, trend_months=6, today=None):
     # continuous monthly trend (fill gaps with 0 for a clean chart)
     raw = {r["m"]: r for r in c.execute("""
         SELECT strftime('%Y-%m', sale_date) m,
-               SUM((sale_price - cost_price) * quantity_sold - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit,
-               SUM(sale_price * quantity_sold) revenue
+               SUM((sale_price - cost_price) * quantity_sold + COALESCE(shipping_charged, 0)
+                   - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit,
+               SUM(sale_price * quantity_sold + COALESCE(shipping_charged, 0)) revenue
         FROM sales WHERE status = 'completed' AND sale_date IS NOT NULL
         GROUP BY m
     """).fetchall()}

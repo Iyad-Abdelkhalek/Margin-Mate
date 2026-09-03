@@ -39,10 +39,26 @@ def test_sales_card_profit_subtracts_shipping():
 def test_backend_profit_sql_nets_fees_everywhere():
     """The SQL rollups are the reference definition the UI has to match."""
     src = (pathlib.Path(__file__).resolve().parent.parent / "database.py").read_text(encoding="utf-8")
-    sums = re.findall(r"SUM\(\(sale_price - cost_price\) \* quantity_sold[^)]*\)[^\n]*", src)
+    # Match through to the `profit` alias rather than to end-of-line: the
+    # expression is wrapped across two lines now that it also adds back the
+    # postage the buyer paid, and a line-bounded pattern silently truncated it.
+    sums = re.findall(
+        r"SUM\(\(sale_price - cost_price\) \* quantity_sold.*?\)\s*profit", src, re.DOTALL)
     assert sums, "profit SQL not found"
     for s in sums:
         assert "fees" in s, f"profit SQL omits fees: {s}"
+        assert "shipping_cost" in s, f"profit SQL omits our postage cost: {s}"
+
+
+def test_backend_profit_sql_adds_back_postage_the_buyer_paid():
+    """Postage the buyer paid is revenue. Leaving it out of the rollups while
+    the presale card counts it would make the two disagree the moment a presale
+    arrives and becomes a sale."""
+    src = (pathlib.Path(__file__).resolve().parent.parent / "database.py").read_text(encoding="utf-8")
+    sums = re.findall(
+        r"SUM\(\(sale_price - cost_price\) \* quantity_sold.*?\)\s*profit", src, re.DOTALL)
+    for s in sums:
+        assert "shipping_charged" in s, f"profit SQL drops buyer-paid postage: {s}"
 
 
 # ── Provisional sales ─────────────────────────────────────────────────────────

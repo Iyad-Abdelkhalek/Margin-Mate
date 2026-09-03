@@ -1178,7 +1178,10 @@ const App = (() => {
       // is still unknown. Its margin is an estimate and must not read as
       // settled -- hence the tilde and the badge.
       const provisional = !!s.provisional;
-      const revenue    = s.sale_price * s.quantity_sold;
+      // Postage the buyer paid is money in, and is stored apart from
+      // shipping_cost (what posting it cost us) so neither cancels the other out.
+      const postage    = s.shipping_charged || 0;
+      const revenue    = s.sale_price * s.quantity_sold + postage;
       const cost       = s.cost_price * s.quantity_sold;
       // Fees belong here: every other profit figure in the app nets them off
       // (the sale modal's preview, get_stats, the analytics and tax SQL), so
@@ -2597,6 +2600,7 @@ const App = (() => {
       const meta = bundled
         ? g.map(x => `${x.quantity}× ${esc((x.product_name || "").slice(0, 34))}`).join(" · ")
         : `${p.quantity} × ${fmtMoney(p.sale_price)}${p.platform ? " · " + esc(p.platform) : ""}`;
+      const postage = sum("shipping_charged");
       return `
       <div class="fetch-row" style="cursor:default">
         <div class="fetch-row-info">
@@ -2604,6 +2608,7 @@ const App = (() => {
           <div class="fetch-row-meta">
             ${meta}
             ${bundled ? " · " + fmtMoney(total) + " total" : ""}
+            ${postage > 0 ? " · +" + fmtMoney(postage) + " postage" : ""}
             ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
             · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(sum("deposit_amount"))}
             ${sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : ""}

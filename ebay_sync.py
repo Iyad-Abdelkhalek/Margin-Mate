@@ -31,6 +31,23 @@ def _money(node, *path):
         return None
 
 
+def buyer_postage(item):
+    """Postage the BUYER paid on a queued line, from its stored payload.
+
+    Revenue, not the cost of posting. eBay reports it per line as
+    deliveryCost.shippingCost, and it is far from noise: 30 of the 49 lines in
+    the user's first sync carried one, and on a $1.50 card the $1.20 postage is
+    most of the takings.
+    """
+    payload = item.get("payload")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            payload = {}
+    return _money(payload or {}, "deliveryCost", "shippingCost") or 0.0
+
+
 def _estimated_fees(item, cfg=None):
     """eBay's selling fee for one queued line, from the AU fee model.
 
@@ -44,16 +61,8 @@ def _estimated_fees(item, cfg=None):
     The base is what the BUYER paid — eBay charges its cut on the postage they
     were charged too, which is why shipping is read off the line.
     """
-    payload = item.get("payload")
-    if isinstance(payload, str):
-        try:
-            payload = json.loads(payload)
-        except (TypeError, ValueError):
-            payload = {}
-    payload = payload or {}
-
     line_total = float(item.get("sale_price") or 0)
-    shipping = _money(payload, "deliveryCost", "shippingCost") or 0.0
+    shipping = buyer_postage(item)
     try:
         ad_pct = float(((cfg or {}).get("ebay_selling") or {}).get("ad_rate_pct") or 0)
     except (TypeError, ValueError):
@@ -203,6 +212,9 @@ def apply_order(db, order):
             # of apply_review_item is the opposite: add_presale takes the price
             # per unit already, so that one has to divide.
             "sale_price": gross,
+            # Postage the buyer paid: revenue, and stored apart from
+            # shipping_cost (what posting it costs us) so neither hides the other.
+            "shipping_charged": _money(line, "deliveryCost", "shippingCost") or 0.0,
             "sale_date": sale_date,
             "source": "ebay",
             "fees": fees,
@@ -255,6 +267,10 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
         # quantity: two units of a $279.98 line read as $559.96.
         line_total = float(item.get("sale_price") or 0)
         unit_price = round(line_total / qty, 2) if qty else line_total
+        # Postage the buyer paid is theirs to us, so it is part of what they
+        # settled and part of the revenue -- kept separate from the unit price
+        # so that still matches the listing.
+        postage = buyer_postage(item)
 
         # An eBay buyer has already paid, in full, at the moment of purchase.
         # add_presale defaults to a deposit, which left the card showing the
@@ -269,7 +285,8 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
                 "quantity": qty,
                 "sale_price": unit_price,
                 "payment_type": "full",
-                "deposit_amount": round(line_total, 2),
+                "deposit_amount": round(line_total + postage, 2),
+                "shipping_charged": postage,
                 "fees": _estimated_fees(item, cfg),
                 "platform": "eBay",
                 "status": "presold",

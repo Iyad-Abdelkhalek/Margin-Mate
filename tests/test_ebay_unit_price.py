@@ -195,3 +195,59 @@ def test_a_configured_ad_rate_is_applied_gst_inclusive():
     db = _PresaleDB(_item())
     ebay_sync.apply_review_item(db, {"ebay_selling": {"ad_rate_pct": 3}}, 39, order_id=320)
     assert db.presales[0]["fees"] == ebay_fees.calculate(279.98, ad_rate=0.03)
+
+
+# ── Postage the buyer paid ────────────────────────────────────────────────────
+# Revenue, and a separate figure from shipping_cost (what posting it costs us).
+# eBay reports it per line as deliveryCost.shippingCost and it was being dropped
+# entirely: 30 of the 49 lines in the first real sync carried one, and on a
+# $1.50 card the $1.20 postage is most of the takings.
+
+def test_the_presale_records_the_postage_the_buyer_paid():
+    item = _item()
+    item["payload"] = json.dumps(_line("99.99", 1, shipping="23.40"))
+    item["sale_price"], item["quantity"] = 99.99, 1
+    db = _PresaleDB(item)
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    p = db.presales[0]
+    assert p["shipping_charged"] == 23.40
+
+
+def test_what_the_buyer_settled_includes_their_postage():
+    """They paid for the goods AND the postage, so nothing is left owing."""
+    item = _item()
+    item["payload"] = json.dumps(_line("99.99", 1, shipping="23.40"))
+    item["sale_price"], item["quantity"] = 99.99, 1
+    db = _PresaleDB(item)
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    p = db.presales[0]
+    assert p["deposit_amount"] == 123.39
+    assert p["payment_type"] == "full"
+
+
+def test_postage_does_not_leak_into_the_unit_price():
+    """The unit price has to keep matching the listing, so postage is carried
+    as its own figure rather than folded in."""
+    item = _item()
+    item["payload"] = json.dumps(_line("99.99", 1, shipping="23.40"))
+    item["sale_price"], item["quantity"] = 99.99, 1
+    db = _PresaleDB(item)
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    assert db.presales[0]["sale_price"] == 99.99
+
+
+def test_free_postage_records_zero_rather_than_nothing():
+    db = _PresaleDB(_item())            # the fixture line has shippingCost 0.0
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    assert db.presales[0]["shipping_charged"] == 0.0
+
+
+def test_the_sync_path_records_it_too():
+    db = _DB()
+    ebay_sync.apply_order(db, _order(_line("115.00", 1, shipping="5.00")))
+    assert db.saved[0]["shipping_charged"] == 5.00
+
+
+def test_a_broken_payload_yields_no_postage_rather_than_an_error():
+    for payload in (None, "", "not json", "{}"):
+        assert ebay_sync.buyer_postage({"payload": payload}) == 0.0
