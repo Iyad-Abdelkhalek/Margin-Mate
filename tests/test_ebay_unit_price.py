@@ -191,10 +191,73 @@ def test_a_missing_or_broken_payload_still_produces_a_fee():
 
 
 def test_a_configured_ad_rate_is_applied_gst_inclusive():
+    """The rate lives at cfg["ebay"]["ad_rate_pct"] — where Settings writes it
+    and the JS fee engine reads it. This test originally used a made-up
+    "ebay_selling" key, which is exactly where the code was reading from too, so
+    it passed while every real sale silently lost its ad fee."""
     import ebay_fees
     db = _PresaleDB(_item())
-    ebay_sync.apply_review_item(db, {"ebay_selling": {"ad_rate_pct": 3}}, 39, order_id=320)
+    ebay_sync.apply_review_item(db, {"ebay": {"ad_rate_pct": 3}}, 39, order_id=320)
     assert db.presales[0]["fees"] == ebay_fees.calculate(279.98, ad_rate=0.03)
+
+
+def test_the_ad_rate_is_read_from_the_key_settings_actually_writes():
+    import json as _json
+    cfg = _json.loads('{"ebay": {"ad_rate_pct": 3}}')
+    assert ebay_sync.ad_rate(cfg) == 0.03
+    assert ebay_sync.ad_rate({"ebay_selling": {"ad_rate_pct": 3}}) == 0.0
+    assert ebay_sync.ad_rate({}) == 0.0
+    assert ebay_sync.ad_rate(None) == 0.0
+
+
+def test_a_nonsense_ad_rate_cannot_invert_or_exceed_the_sale():
+    assert ebay_sync.ad_rate({"ebay": {"ad_rate_pct": -5}}) == 0.0
+    assert ebay_sync.ad_rate({"ebay": {"ad_rate_pct": 900}}) == 1.0
+    assert ebay_sync.ad_rate({"ebay": {"ad_rate_pct": "abc"}}) == 0.0
+
+
+def test_a_sale_ebay_did_not_attribute_to_the_ad_pays_no_ad_fee():
+    """eBay reports it per line, so this is known rather than assumed — charging
+    an ad fee on an unpromoted sale understates its profit."""
+    import ebay_fees
+    item = _item()
+    line = _line("279.98", 2)
+    line["properties"] = {"soldViaAdCampaign": False}
+    item["payload"] = json.dumps(line)
+    db = _PresaleDB(item)
+    ebay_sync.apply_review_item(db, {"ebay": {"ad_rate_pct": 3}}, 39, order_id=320)
+    assert db.presales[0]["fees"] == ebay_fees.calculate(279.98)
+
+
+def test_a_promoted_sale_pays_the_ad_fee():
+    import ebay_fees
+    item = _item()
+    line = _line("279.98", 2)
+    line["properties"] = {"soldViaAdCampaign": True}
+    item["payload"] = json.dumps(line)
+    db = _PresaleDB(item)
+    ebay_sync.apply_review_item(db, {"ebay": {"ad_rate_pct": 3}}, 39, order_id=320)
+    assert db.presales[0]["fees"] == ebay_fees.calculate(279.98, ad_rate=0.03)
+
+
+def test_the_sync_path_applies_the_ad_rate_too():
+    """apply_order computed its fallback with no ad rate at all, so every synced
+    sale lost the same ~3.3%."""
+    import ebay_fees
+    line = _line("279.98", 2)
+    line["properties"] = {"soldViaAdCampaign": True}
+    db = _DB()
+    ebay_sync.apply_order(db, _order(line), {"ebay": {"ad_rate_pct": 3}})
+    assert db.saved[0]["fees"] == ebay_fees.calculate(279.98, ad_rate=0.03)
+
+
+def test_the_sync_path_fee_base_includes_the_buyers_postage():
+    import ebay_fees
+    line = _line("115.00", 1, shipping="5.00")
+    line["properties"] = {"soldViaAdCampaign": False}
+    db = _DB()
+    ebay_sync.apply_order(db, _order(line), {"ebay": {"ad_rate_pct": 3}})
+    assert db.saved[0]["fees"] == ebay_fees.calculate(115.00, shipping=5.00)
 
 
 # ── Postage the buyer paid ────────────────────────────────────────────────────

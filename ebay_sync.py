@@ -39,13 +39,45 @@ def buyer_postage(item):
     the user's first sync carried one, and on a $1.50 card the $1.20 postage is
     most of the takings.
     """
+    return _money(_payload_of(item), "deliveryCost", "shippingCost") or 0.0
+
+
+def _payload_of(item):
     payload = item.get("payload")
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
         except (TypeError, ValueError):
             payload = {}
-    return _money(payload or {}, "deliveryCost", "shippingCost") or 0.0
+    return payload or {}
+
+
+def ad_rate(cfg):
+    """The seller's Promoted Listings rate as a fraction, from settings.
+
+    Stored as a PERCENT under cfg["ebay"]["ad_rate_pct"] — the number eBay shows
+    and the user types — which is also where the Settings screen and the JS fee
+    engine read it from. Reading it from anywhere else silently yields zero and
+    understates every fee.
+    """
+    try:
+        pct = float(((cfg or {}).get("ebay") or {}).get("ad_rate_pct") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return min(1.0, max(0.0, pct / 100.0))
+
+
+def was_promoted(line):
+    """Did eBay attribute this sale to a Promoted Listings ad?
+
+    eBay says so per line as properties.soldViaAdCampaign, so this is known
+    rather than assumed: an unpromoted sale pays no ad fee, and charging one
+    would understate its profit just as surely as omitting it overstates a
+    promoted one. Absent the flag we assume promoted, because the ad rate is
+    set store-wide and the cost of guessing low is a profit that never arrives.
+    """
+    props = (line or {}).get("properties") or {}
+    return bool(props.get("soldViaAdCampaign", True))
 
 
 def _estimated_fees(item, cfg=None):
@@ -63,11 +95,8 @@ def _estimated_fees(item, cfg=None):
     """
     line_total = float(item.get("sale_price") or 0)
     shipping = buyer_postage(item)
-    try:
-        ad_pct = float(((cfg or {}).get("ebay_selling") or {}).get("ad_rate_pct") or 0)
-    except (TypeError, ValueError):
-        ad_pct = 0.0
-    return ebay_fees.calculate(line_total, shipping=shipping, ad_rate=ad_pct / 100.0)
+    rate = ad_rate(cfg) if was_promoted(_payload_of(item)) else 0.0
+    return ebay_fees.calculate(line_total, shipping=shipping, ad_rate=rate)
 
 
 def _shipping_step(order):
@@ -146,8 +175,12 @@ def pack_size_hint(title):
     return n if 1 < n <= 100 else None
 
 
-def apply_order(db, order):
+def apply_order(db, order, cfg=None):
     """Record or update every line of one eBay order.
+
+    `cfg` carries the seller's settings so the fee fallback can apply their
+    Promoted Listings rate. Without it the estimate silently omits the ad fee,
+    which on a 3% rate is ~3.3% of every promoted sale never charged to profit.
 
     Returns counts: recorded / updated / review / reversed.
     """
@@ -194,8 +227,12 @@ def apply_order(db, order):
         estimated = 0
         if fees is None:
             # The fee is charged on the whole line, so `gross` is right here --
-            # unlike sale_price below, which is per unit.
-            fees = ebay_fees.calculate(gross)
+            # unlike sale_price below, which is per unit. The buyer's postage is
+            # part of the base, and a promoted sale also pays the ad rate.
+            fees = ebay_fees.calculate(
+                gross,
+                shipping=_money(line, "deliveryCost", "shippingCost") or 0.0,
+                ad_rate=ad_rate(cfg) if was_promoted(line) else 0.0)
             estimated = 1
 
         shipped = is_shipped(order, line)
@@ -288,6 +325,10 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
                 "deposit_amount": round(line_total + postage, 2),
                 "shipping_charged": postage,
                 "fees": _estimated_fees(item, cfg),
+                # Not posted yet, so what it will cost to post is unknown. 0
+                # would read as free postage and overstate the profit by the
+                # whole amount -- the same care upsert_ebay_sale already takes.
+                "shipping_cost": None,
                 "platform": "eBay",
                 "status": "presold",
                 "notes": note,
@@ -312,7 +353,7 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
     if not order:
         return {"error": f"eBay returned nothing for order {order_id}"}
 
-    report = apply_order(db, order)
+    report = apply_order(db, order, cfg)
     db.resolve_review_item(item_id, "resolved")
     return report
 
@@ -347,7 +388,7 @@ def run_sync(db, cfg, fetch=None):
     totals = {"recorded": 0, "updated": 0, "review": 0, "reversed": 0}
     high = None
     for o in orders:
-        for k, v in apply_order(db, o).items():
+        for k, v in apply_order(db, o, cfg).items():
             totals[k] += v
         mod = o.get("lastModifiedDate")
         if mod and (high is None or mod > high):

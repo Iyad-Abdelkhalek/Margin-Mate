@@ -2640,13 +2640,17 @@ const App = (() => {
           <div class="fetch-row-meta">
             ${meta}
             ${bundled ? " · " + fmtMoney(total) + " total" : ""}
-            ${postage > 0 ? " · +" + fmtMoney(postage) + " postage" : ""}
+            ${postage > 0 ? " · +" + fmtMoney(postage) + " postage in" : ""}
+            ${g.some(x => x.shipping_unknown) ? ' · <span class="red">postage cost not set</span>' : ""}
             ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
             · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(sum("deposit_amount"))}
             ${sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : ""}
           </div>
         </div>
-        <div class="fetch-row-amt green">+${fmtMoney(sum("profit"))}</div>
+        <div class="fetch-row-amt green"
+             title="${g.some(x => x.shipping_unknown)
+               ? "Estimate — what it costs to post this is not recorded yet, so the real profit is lower"
+               : "Profit"}">${g.some(x => x.shipping_unknown) ? "~" : ""}+${fmtMoney(sum("profit"))}</div>
         <div class="row-actions">
           <button class="btn btn-success btn-sm" onclick="App.markPresaleArrived(${p.id})">Mark arrived</button>
           <button class="btn-icon" title="${bundled ? "Cancel the whole bundle" : "Cancel this presale"}"

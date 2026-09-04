@@ -1461,6 +1461,14 @@ def add_presale(data: dict):
     payload["payment_type"] = data.get("payment_type") or "deposit"
     for money in ("deposit_amount", "cost_price", "sale_price", "fees",
                   "shipping_cost", "shipping_charged"):
+        # An explicit None for shipping_cost means "not known yet", and is kept
+        # as NULL. What it costs to post something cannot be known before it is
+        # posted, and 0 does not mean that -- it means posting was free, which
+        # silently inflates the profit by the whole postage. upsert_ebay_sale
+        # already takes this care for sales; presales were coercing it to 0.
+        if money == "shipping_cost" and money in data and data[money] is None:
+            payload[money] = None
+            continue
         try:
             payload[money] = round(float(data.get(money) or 0), 2)
         except (TypeError, ValueError):
@@ -1507,9 +1515,15 @@ def get_presales(status=None):
         # keeps the unit price matching the listing.
         charged = d.get("shipping_charged") or 0
         d["total_received"] = round(d["total_sale"] + charged, 2)
+        # NULL postage cost means "not posted yet, so not known" -- distinct
+        # from a real 0. The profit is still shown, because a figure with one
+        # unknown beats no figure, but it is flagged so it never reads as
+        # settled: it can only ever come DOWN once postage is paid.
+        d["shipping_unknown"] = d.get("shipping_cost") is None
         # Fees and postage are for the whole commitment, not per unit.
         d["profit"] = round(d["total_received"] - d["total_cost"]
                             - (d.get("fees") or 0) - (d.get("shipping_cost") or 0), 2)
+        d["provisional"] = bool(d["shipping_unknown"])
         d["owed"] = round(max(d["total_received"] - (d.get("deposit_amount") or 0), 0), 2)
         out.append(d)
     return out
