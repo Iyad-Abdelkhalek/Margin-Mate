@@ -93,10 +93,20 @@ def _estimated_fees(item, cfg=None):
     The base is what the BUYER paid — eBay charges its cut on the postage they
     were charged too, which is why shipping is read off the line.
     """
+    line = _payload_of(item)
     line_total = float(item.get("sale_price") or 0)
     shipping = buyer_postage(item)
-    rate = ad_rate(cfg) if was_promoted(_payload_of(item)) else 0.0
-    return ebay_fees.calculate(line_total, shipping=shipping, ad_rate=rate)
+    basis = line_total + shipping
+
+    # What eBay actually charged, if the line was queued with its order's
+    # figures; otherwise our model. Either way Promoted Listings is added on
+    # top, because eBay bills it separately and reports it in neither.
+    fee = order_transaction_fee(line.get("_order") or {}, line_total=basis)
+    if fee is None:
+        fee = ebay_fees.calculate(line_total, shipping=shipping)
+    if was_promoted(line):
+        fee += basis * ad_rate(cfg) * (1 + ebay_fees.AD_GST)
+    return round(fee, 2)
 
 
 def _shipping_step(order):
@@ -118,10 +128,11 @@ def tracking(order):
 
 
 def reported_fees(line):
-    """eBay's own fee figures for a line, or None when it reports none.
+    """eBay's own per-line fee figures, or None when it reports none.
 
-    Preferred over our model whenever present: these are what eBay actually
-    billed, including promo rates and anything our model does not know about.
+    getOrder does not populate this in practice -- the real number lives at
+    order level as totalMarketplaceFee (see order_transaction_fee). Kept because
+    when eBay does report per line it is the most precise source there is.
     """
     fees = line.get("marketplaceFees")
     if not fees:
@@ -132,6 +143,37 @@ def reported_fees(line):
         if v:
             total += v
     return round(total, 2) if total else None
+
+
+def order_transaction_fee(order, line_total=None, order_basis=None):
+    """eBay's ACTUAL transaction fee for an order, or a line's share of it.
+
+    Present on 151 of the user's 152 orders as totalMarketplaceFee, and it is
+    what eBay really charged: order 03-15012-73229 reports 37.82 against a
+    279.98 basis, and 279.98 - 37.82 is exactly the 242.16 it paid out.
+
+    Worth preferring over the model because the model is not always right. On
+    order 03-14960-39307 eBay charged 49.01 on a 335.94 basis where the model
+    says 45.32 -- the rate differs by category, and no amount of tuning our
+    constants will track that.
+
+    NOTE this is the transaction fee only. Promoted Listings is billed
+    SEPARATELY and is absent from both totalMarketplaceFee and the payout: that
+    same order shows "Ad Fee General 11.09" on eBay's own summary while
+    reporting 49.01 here. The ad fee still has to be added on top.
+
+    A multi-line order gets its fee apportioned by each line's share of the fee
+    basis, since eBay reports one figure for the whole order.
+    """
+    fee = _money(order or {}, "totalMarketplaceFee")
+    if fee is None:
+        return None
+    if line_total is None:
+        return round(fee, 2)
+    basis = order_basis if order_basis is not None else _money(order, "totalFeeBasisAmount")
+    if not basis:
+        return round(fee, 2)
+    return round(fee * (float(line_total) / float(basis)), 2)
 
 
 def is_shipped(order, line):
@@ -219,21 +261,38 @@ def apply_order(db, order, cfg=None):
                 "ebay", ref, "no confident inventory match",
                 title=line.get("title"), sku=line.get("sku"),
                 listing_id=line.get("legacyItemId"), quantity=qty,
-                sale_price=gross, payload=json.dumps(line))
+                sale_price=gross,
+                # The real fee lives at ORDER level, but a review item only
+                # keeps the line -- so carry the order's figures with it. A
+                # match resolved days later then costs no extra eBay call and
+                # still uses what eBay actually charged.
+                payload=json.dumps({**line, "_order": {
+                    "totalMarketplaceFee": order.get("totalMarketplaceFee"),
+                    "totalFeeBasisAmount": order.get("totalFeeBasisAmount"),
+                }}))
             report["review"] += 1
             continue
 
+        # What the buyer paid for this line, postage included -- eBay's fee
+        # basis, and the base our own model would use.
+        line_postage = _money(line, "deliveryCost", "shippingCost") or 0.0
+        line_basis = gross + line_postage
+
+        # Prefer what eBay actually charged over what we would predict. Per line
+        # first, then the order's real total apportioned, and only then the model.
         fees = reported_fees(line)
         estimated = 0
         if fees is None:
-            # The fee is charged on the whole line, so `gross` is right here --
-            # unlike sale_price below, which is per unit. The buyer's postage is
-            # part of the base, and a promoted sale also pays the ad rate.
-            fees = ebay_fees.calculate(
-                gross,
-                shipping=_money(line, "deliveryCost", "shippingCost") or 0.0,
-                ad_rate=ad_rate(cfg) if was_promoted(line) else 0.0)
+            fees = order_transaction_fee(order, line_total=line_basis)
+        if fees is None:
+            fees = ebay_fees.calculate(gross, shipping=line_postage)
             estimated = 1
+
+        # Promoted Listings is billed separately and appears in neither the
+        # per-line fees nor totalMarketplaceFee, so it is always added on top and
+        # always from the configured rate.
+        if was_promoted(line):
+            fees = round(fees + line_basis * ad_rate(cfg) * (1 + ebay_fees.AD_GST), 2)
 
         shipped = is_shipped(order, line)
         created = db.upsert_ebay_sale({
