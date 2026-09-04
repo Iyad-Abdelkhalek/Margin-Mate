@@ -246,6 +246,15 @@ def apply_order(db, order, cfg=None):
         per_unit = int((remembered or {}).get("units_per_sale") or 1)
         qty *= max(1, per_unit)
 
+        # A line the user dismissed is settled: "not mine", or already entered
+        # by hand. Only the review queue honoured that; here the decision was
+        # read for units_per_sale and then ignored, so if inventory ever came to
+        # match the title the next sync would record the sale anyway -- silently
+        # doubling something already in the ledger. Renaming products is enough
+        # to bring that about, which is exactly what happened to the Kmart rows.
+        if (remembered or {}).get("ignored"):
+            continue
+
         if is_reversed(order):
             if db.reverse_ebay_sale(order_id, line_id):
                 report["reversed"] += 1

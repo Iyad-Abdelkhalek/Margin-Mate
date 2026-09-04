@@ -314,3 +314,31 @@ def test_the_sync_path_records_it_too():
 def test_a_broken_payload_yields_no_postage_rather_than_an_error():
     for payload in (None, "", "not json", "{}"):
         assert ebay_sync.buyer_postage({"payload": payload}) == 0.0
+
+
+# ── A dismissed line stays dismissed ──────────────────────────────────────────
+
+class _IgnoreDB(_DB):
+    """Inventory DOES match, and the line was previously dismissed."""
+
+    def __init__(self):
+        super().__init__(inv_id=7)
+        self.queued = []
+
+    def get_ebay_match(self, key):
+        return {"units_per_sale": 1, "ignored": 1}
+
+    def add_review_item(self, *a, **kw):
+        self.queued.append(kw)
+
+
+def test_a_dismissed_line_is_never_recorded_as_a_sale():
+    """"Not mine" or "already entered by hand" has to survive later syncs. The
+    decision was read for units_per_sale and then dropped, so once inventory
+    came to match the title — which renaming a product is enough to cause — the
+    sync would record a sale for something already in the ledger."""
+    db = _IgnoreDB()
+    report = ebay_sync.apply_order(db, _order(_line("279.98", 2)))
+    assert db.saved == [], "a dismissed line was recorded as a sale"
+    assert db.queued == [], "a dismissed line was put back in the review queue"
+    assert report["recorded"] == 0
