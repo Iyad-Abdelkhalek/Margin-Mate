@@ -70,10 +70,12 @@
         <span class="nav-label">Fetcher</span>
       </button>
 
+{% if tracking_enabled %}
       <button class="nav-item" data-tab="tracking" onclick="App.switchTab('tracking')">
         <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M1.5 4.5 7.5 1.5l6 3v6l-6 3-6-3v-6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M1.5 4.5 7.5 7.5m0 0 6-3m-6 3v6" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span>
         <span class="nav-label">Tracking</span>
       </button>
+      {% endif %}
 
       <button class="nav-item" data-tab="inventory" onclick="App.switchTab('inventory')">
         <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 15 15" fill="none"><rect x="1" y="1" width="5.5" height="5.5" rx="1.2" fill="currentColor" opacity=".6"/><rect x="8.5" y="1" width="5.5" height="5.5" rx="1.2" fill="currentColor"/><rect x="1" y="8.5" width="5.5" height="5.5" rx="1.2" fill="currentColor" opacity=".4"/><rect x="8.5" y="8.5" width="5.5" height="5.5" rx="1.2" fill="currentColor" opacity=".7"/></svg></span>
@@ -254,6 +256,7 @@
       <div id="fetcher-results"></div>
     </div>
 
+{% if tracking_enabled %}
     <!-- ── Tracking ─────────────────────────────────────────────── -->
     <div id="tab-tracking" class="tab-pane">
       <div class="page-head">
@@ -274,6 +277,7 @@
       <div id="tracking-list"></div>
     </div>
 
+{% endif %}
     <!-- ── Inventory ────────────────────────────────────────────── -->
     <div id="tab-inventory" class="tab-pane">
       <div class="page-head">

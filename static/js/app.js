@@ -357,7 +357,9 @@ const App = (() => {
     if (name === "expenses")  { loadExpenses(); loadSubscriptions(); }
     if (name === "reports")   { loadReports(); }
     if (name === "listings")  { loadListings(); }
-    if (name === "tracking")  { loadTracking(); }
+    // Tracking is shelved (app.TRACKING_ENABLED); its tab is not rendered, so
+    // this only fires if it is switched back on.
+    if (name === "tracking")  { if (document.getElementById("tracking-list")) loadTracking(); }
     if (name === "fetcher")   { _initFetcher(); }
     if (name === "presales")  { loadPresales(); }
     if (name === "botincome") { loadBotIncome(); }

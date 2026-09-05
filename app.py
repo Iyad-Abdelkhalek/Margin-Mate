@@ -58,6 +58,17 @@ app = Flask(
 CORS(app)
 
 scheduler = BackgroundScheduler(daemon=True)
+
+# Courier tracking is shelved: the statuses it produced were not reliable enough
+# to act on. One switch rather than deleted code, because the parsers and the
+# ledger columns are fine -- it is the courier lookups that are not -- and this
+# is meant to come back. Flipping it to True restores the sidebar tab, its page
+# and the background poll together.
+#
+# The poll matters as much as the tab: it defaulted to ON every 6 hours, so
+# hiding the page alone would have left a shelved feature quietly calling
+# couriers forever, with nobody looking at what came back.
+TRACKING_ENABLED = False
 email_status = {
     "last_check": None,
     "status": "idle",
@@ -231,7 +242,7 @@ def reschedule_courier_tracker(cfg):
     tracking = cfg.get("tracking", {})
     if scheduler.get_job("courier_check"):
         scheduler.remove_job("courier_check")
-    if tracking.get("auto_check", True):
+    if TRACKING_ENABLED and tracking.get("auto_check", True):
         hours = max(1, int(tracking.get("check_interval_hours", 6)))
         scheduler.add_job(
             run_courier_check, "interval", hours=hours,
@@ -339,7 +350,8 @@ def reschedule_kmart_catalog_sync(cfg):
 
 @app.route("/")
 def index():
-    return render_template("index.html", asset_v=_asset_version())
+    return render_template("index.html", asset_v=_asset_version(),
+                           tracking_enabled=TRACKING_ENABLED)
 
 
 @app.route("/sw.js")
