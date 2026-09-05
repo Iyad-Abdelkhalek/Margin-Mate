@@ -3,7 +3,7 @@
   "creationDate": "2026-08-20T04:11:02.000Z",
   "lastModifiedDate": "2026-08-26T08:00:00.000Z",
   "orderFulfillmentStatus": "FULFILLED",
-  "orderPaymentStatus": "REFUNDED",
+  "orderPaymentStatus": "FULLY_REFUNDED",
   "cancelStatus": {
     "cancelState": "NONE_REQUESTED"
   },

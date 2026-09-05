@@ -407,3 +407,69 @@ def test_a_queued_line_keeps_the_buyer_for_later():
     ebay_sync.apply_order(db, order)
     stored = json.loads(db.reviewed[0]["payload"])
     assert stored["_order"]["buyer"]["username"] == "buyer_55"
+
+
+# ── Cancelled and refunded orders are not sales ───────────────────────────────
+# Five fully-refunded orders were queued as live sales awaiting postage, because
+# is_reversed matched neither of the states eBay actually writes. The shapes
+# below are copied from a real reversed order, 15-14989-75318 — cancelled by the
+# buyer over a wrong payment method, then refunded in full.
+
+def _reversed_order(**over):
+    o = _order(_line("99.99", 1))
+    o.update(over)
+    return o
+
+
+def test_a_fully_refunded_order_is_reversed():
+    """eBay writes FULLY_REFUNDED; the list only had REFUNDED."""
+    assert ebay_sync.is_reversed(_reversed_order(orderPaymentStatus="FULLY_REFUNDED"))
+
+
+def test_a_cancelled_order_is_reversed():
+    """eBay writes CANCELED with one L; the list had neither spelling."""
+    assert ebay_sync.is_reversed(
+        _reversed_order(cancelStatus={"cancelState": "CANCELED"}))
+    assert ebay_sync.is_reversed(
+        _reversed_order(cancelStatus={"cancelState": "CANCELLED"}))
+
+
+def test_a_recorded_refund_is_enough_on_its_own():
+    """The most direct evidence there is, and it needs no vocabulary to match —
+    which is the point, since matching vocabulary is what failed."""
+    assert ebay_sync.is_reversed(_reversed_order(
+        paymentSummary={"refunds": [{"amount": {"value": "105.21"},
+                                     "refundStatus": "REFUNDED"}]}))
+
+
+def test_a_refund_recorded_only_on_the_line_still_counts():
+    o = _order(_line("99.99", 1))
+    o["lineItems"][0]["refunds"] = [{"amount": {"value": "123.39"}}]
+    assert ebay_sync.is_reversed(o)
+
+
+def test_the_real_reversed_order_is_caught():
+    """All four signals present at once, as eBay actually sent them."""
+    assert ebay_sync.is_reversed(_reversed_order(
+        orderPaymentStatus="FULLY_REFUNDED",
+        cancelStatus={"cancelState": "CANCELED",
+                      "cancelRequests": [{"cancelRequestState": "COMPLETED"}]},
+        paymentSummary={"totalDueSeller": {"value": "0.0"},
+                        "refunds": [{"refundStatus": "REFUNDED"}]}))
+
+
+def test_a_live_paid_order_is_not_reversed():
+    """The other half of the same day's pair: same buyer, same price, genuinely
+    still owed. Reversing this one would drop a real sale."""
+    assert not ebay_sync.is_reversed(_reversed_order(
+        orderPaymentStatus="PAID",
+        cancelStatus={"cancelState": "NONE_REQUESTED", "cancelRequests": []},
+        paymentSummary={"totalDueSeller": {"value": "105.21"}, "refunds": []}))
+
+
+def test_a_reversed_order_is_never_queued_for_matching():
+    """The symptom: it showed up as a sale awaiting postage."""
+    db = _DB(inv_id=None)
+    ebay_sync.apply_order(db, _reversed_order(orderPaymentStatus="FULLY_REFUNDED"))
+    assert db.reviewed == [], "a refunded order was queued to be matched"
+    assert db.saved == []

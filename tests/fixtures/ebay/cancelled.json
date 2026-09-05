@@ -5,9 +5,14 @@
   "orderFulfillmentStatus": "NOT_STARTED",
   "orderPaymentStatus": "PAID",
   "cancelStatus": {
-    "cancelState": "COMPLETED",
+    "cancelState": "CANCELED",
     "cancelledDate": "2026-08-25T11:00:00.000Z",
-    "cancelReason": "BUYER_ASKED_CANCEL"
+    "cancelRequests": [
+      {
+        "cancelReason": "BUYER_ASKED_CANCEL",
+        "cancelRequestState": "COMPLETED"
+      }
+    ]
   },
   "buyer": {
     "username": "sample_buyer"

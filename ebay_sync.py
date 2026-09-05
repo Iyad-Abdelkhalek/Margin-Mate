@@ -17,8 +17,14 @@ import ebay_fees
 logger = logging.getLogger("margin_mate.ebay_sync")
 
 # eBay reports several cancel states; any of these means the money is going back.
-_CANCELLED = ("CANCEL_REQUESTED", "CANCEL_CLOSED_FOR_COMMITMENT", "COMPLETED")
-_REFUNDED = ("REFUNDED", "PARTIALLY_REFUNDED")
+# Spellings verified against a real reversed order (15-14989-75318, cancelled by
+# the buyer then fully refunded): eBay writes cancelState "CANCELED" with one L,
+# and orderPaymentStatus "FULLY_REFUNDED". Neither was in these lists, so that
+# order read as a live sale awaiting postage and was queued to be matched.
+# "COMPLETED" used to sit in the cancel list, but that is a cancelRequestState
+# value and never appears as a cancelState -- it matched nothing.
+_CANCELLED = ("CANCEL_REQUESTED", "CANCEL_CLOSED_FOR_COMMITMENT", "CANCELED", "CANCELLED")
+_REFUNDED = ("REFUNDED", "FULLY_REFUNDED", "PARTIALLY_REFUNDED")
 
 
 def _money(node, *path):
@@ -219,10 +225,23 @@ def is_shipped(order, line):
 
 
 def is_reversed(order):
-    """Cancelled or refunded — either way the sale must be undone."""
+    """Cancelled or refunded — either way the sale must be undone.
+
+    Three independent signals, because relying on one status string is what let
+    a cancelled-and-refunded order through: eBay spelled both of its states
+    differently from the constants above. A recorded refund is the most direct
+    evidence of all and needs no vocabulary to match.
+    """
     if (order.get("cancelStatus") or {}).get("cancelState") in _CANCELLED:
         return True
-    return (order.get("orderPaymentStatus") or "") in _REFUNDED
+    if (order.get("orderPaymentStatus") or "") in _REFUNDED:
+        return True
+    # eBay lists what it actually paid back. Present on the order and again per
+    # line, and a partial refund shows here too -- treated the same as a full
+    # one, matching the long-standing choice to reverse on PARTIALLY_REFUNDED.
+    if (order.get("paymentSummary") or {}).get("refunds"):
+        return True
+    return any(li.get("refunds") for li in (order.get("lineItems") or []))
 
 
 # Titles routinely open with decoration -- a fire emoji, a tick, an asterisk
