@@ -2654,7 +2654,6 @@ const App = (() => {
             ${meta}
             ${bundled ? " · " + fmtMoney(total) + " total" : ""}
             ${postage > 0 ? " · +" + fmtMoney(postage) + " postage in" : ""}
-            ${g.some(x => x.shipping_unknown) ? ' · <span class="red">postage cost not set</span>' : ""}
             ${p.sold_date ? " · sold " + fmtDate(p.sold_date) : ""}
             ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
             ${g.some(x => x.owed_applies)
