@@ -2,9 +2,9 @@
 
 A personal profit and inventory tracker for reselling — *every sale, every cent, every margin.*
 
-Margin Mate reads the order confirmation emails already sitting in your inbox, turns them into a
-structured ledger, follows the parcels to your door, costs your stock FIFO, and tells you what you
-actually made after eBay's fees, postage and cost of goods.
+Margin Mate reads the order confirmation emails already sitting in your inbox, pulls your sold
+listings straight from eBay, turns both into a structured ledger, costs your stock FIFO, and tells
+you what you actually made after eBay's fees, postage and cost of goods.
 
 It is a **single-user application built for one person**. There is no sign-up, no billing, no
 multi-user mode. Your data lives in a SQLite file on your own machine.
@@ -19,21 +19,34 @@ Mattel Creations, and any store on Shopify. It reads confirmations, dispatches, 
 cancellations, pulling out order numbers, line items, quantities, unit prices, tracking numbers and
 carriers. Anything it can't parse confidently goes to a review queue rather than being guessed at.
 
-**Follows the parcels.** Tracking numbers are matched to a carrier by number format, then polled
-against free public endpoints. Live event history works for GoPeople, Couriers Please and Shippit.
-Australia Post is detected and labelled but not polled — their endpoints sit behind bot protection
-(see the note in `tracking_providers.py`). Orders advance from shipped to delivered on their own.
+**Syncs sold orders from eBay.** Polls the Sell Fulfillment API on a delta cursor and records each
+line item as a sale, idempotent on the order and line id. A sale that matches your inventory by SKU,
+listing id or exact title is recorded outright; anything less certain is queued for you to match by
+hand, because a wrong match consumes the wrong FIFO lot and corrupts two numbers at once. Sold but
+unshipped lines become presales, with postage cost left NULL rather than 0 — 0 would read as free
+postage and overstate the profit. Cancellations and refunds reverse the sale and return the stock.
+
+**Makes matching survivable.** The review queue offers rows or slabs. Rows clear a backlog fastest;
+slabs give each line the seller's own eBay listing photo, its full untruncated title, and the fee
+bite as a strip. That matters because a Pokémon set ships a dozen products whose titles differ by two
+words, and at row height they are indistinguishable. One listing can be split across several products
+— a bundle — with the takings divided by what each costs to supply.
+
+**Uses eBay's real fees, not a guess.** `order.totalMarketplaceFee` is what eBay actually charged and
+is preferred wherever it exists; the AU model (`$0.30` fixed, `13.4%` to $4,000, `2.5%` above) is
+only the fallback, because the real rate varies by category — one order charged 14.5% where the model
+said 13.4%. Promoted Listings is always added on top from your configured ad rate, since eBay bills
+it separately and reports it in neither the fee nor the payout. The ad rate is **GST-exclusive**, so
+it carries an extra 10% the final value fee does not.
 
 **Costs inventory FIFO.** Stock is held as dated cost batches, so selling three units drains the
-oldest lots first and the profit figure reflects what those specific units actually cost you.
-
-**Models eBay AU fees properly.** `$0.30` fixed plus `13.4%` to $4,000 and `2.5%` above it, with
-Promoted Listings on top — and the ad rate is **GST-exclusive**, so it carries an extra 10% that the
-final value fee does not. Getting this wrong understates every promoted sale.
+oldest lots first and the profit figure reflects what those specific units actually cost. Deleting a
+sale returns the exact lots it consumed.
 
 **Handles presales.** Anything shipped or due within 40 business days can be sold before it lands.
-Mark it arrived and it flows into inventory and settles against the sale automatically. Bundles are
-supported, with the sale price split across the items by cost.
+Mark it arrived and it flows into inventory and settles against the sale automatically. Presales
+carry the buyer's eBay username, the date the buyer bought, the postage they paid, and can be edited
+after the fact — which is what you need when a fee or a postage cost only becomes known later.
 
 **Lists on eBay.** Builds and publishes listings through the eBay Sell API — categories, item
 aspects, photos, business policies, and optional AI-written descriptions via your own Claude key.
@@ -41,12 +54,21 @@ Also pulls sold comps so you can price against what things are really going for.
 
 **Tracks everything else that moves the number.** Cook-group / bot income (including pasted reports,
 which it splits per checkout or spreads a lump sum across items), expenses, recurring subscriptions,
-and foreign-currency orders converted at the historical rate.
+and foreign-currency orders converted at the historical rate. The dashboard leads with net profit and
+breaks it into both income streams, because this is two businesses.
 
 **Nudges you.** Discord webhooks for presale lead times, preorder release dates and upcoming
 subscription charges.
 
 **Makes the graphic.** Renders a shareable drop recap PNG after a cook.
+
+### Currently switched off
+
+**Courier tracking.** The statuses it produced were not reliable enough to act on, so the tab and its
+six-hourly poll are both off behind `TRACKING_ENABLED` in `app.py`. The parsers, the routes and the
+ledger's tracking columns are all intact — flipping that one flag restores the sidebar entry, the
+page and the poll together. An order's own tracking number and carrier still show in the Orders
+detail panel; that is a different thing and stays on.
 
 ---
 
@@ -62,8 +84,9 @@ pip install -r requirements.txt
 python app.py
 ```
 
-That opens a native desktop window. It binds to a free port automatically, so there's no fixed URL
-to remember. To run it in your browser instead — useful for dev, or when the native window misbehaves:
+That opens a native desktop window. It prefers port 8770 and falls back to another free port, so the
+eBay OAuth redirect keeps working across restarts. To run it in your browser instead — useful for
+dev, or when the native window misbehaves:
 
 ```bash
 python app.py --browser
@@ -94,6 +117,9 @@ cd web && npm install && npm run dev
 > and the wrong shape for anything reachable from outside. Hosting it would mean adding real auth
 > first, and leaving `MM_REQUIRE_USER` unset is what keeps the local path working.
 
+> The cloud models have no `fees` column, so profit read from the web dashboard runs higher than the
+> desktop's. Treat the desktop as the source of truth until that is closed.
+
 ---
 
 ## Configuration
@@ -110,15 +136,25 @@ cp config.example.json config.json
 |---|---|
 | `imap` | Gmail host, address, [app password](https://myaccount.google.com/apppasswords), scan window, poll interval |
 | `merchants` | Per-retailer sender patterns and an on/off switch |
-| `ebay` | OAuth client id/secret, RuName, marketplace, selling plan, and the fee-affecting flags (`below_standard`, `abn_exempt`) |
+| `ebay` | OAuth client id/secret, RuName, marketplace, selling plan, sync interval, and the fee-affecting settings — `ad_rate_pct`, `below_standard`, `abn_exempt` |
 | `anthropic` | Claude API key + model, for AI listing descriptions, cook-report parsing and inventory dedupe |
-| `kmart` | Account login for order status, plus catalogue sync settings |
-| `tracking` | Courier polling on/off and interval |
+| `kmart` | Catalogue sync settings |
+| `tracking` | Courier polling interval — ignored while `TRACKING_ENABLED` is off |
 | `discord` | Webhook URLs and the hour reminders fire |
 | `recap` | Handle, tagline, footer and background for the drop recap card |
-| `preferences` | Currency, locale, tax rate |
+| `preferences` | Currency, locale, tax rate, theme |
 
 Gmail requires 2FA enabled before it will issue an app password.
+
+`ad_rate_pct` is worth setting correctly. It is the percentage on your Promoted Listings campaign,
+and because eBay bills the ad fee separately from the transaction fee, it is the one part of the
+total the API cannot tell us. At 3% it is roughly 3.3% of every promoted sale once GST is added.
+
+### eBay connection
+
+Sign in once through Settings → eBay. The callback runs over HTTPS on port 8771 with a self-signed
+certificate, because eBay redirects to `https://` whatever you register; the app itself stays on HTTP
+since the desktop window cannot click through a certificate warning.
 
 ### EB Games is different
 
@@ -128,22 +164,37 @@ only works on the desktop — it can't run from a server. It also cannot run hea
 detects `--headless=new` and parks on a challenge page forever. Use `background: true` instead,
 which launches a real window off-screen.
 
+### Kmart product names are truncated at source
+
+Kmart cuts product names at 50 characters, and not just in email — `getOrderByHash` returns the same
+49-character string behind the login, and the catalogue has no entry at all for a delisted pre-order.
+So for those items no Kmart surface holds the full name and no amount of scraping recovers it.
+`data/kmart_product_names.json` holds the names supplied by hand, re-appliable with
+`database.apply_product_names()`. They are written to `product_cache`, which `kmart_lookup` consults
+before any live lookup, so a future order of the same SKU arrives correctly named.
+
 ---
 
 ## Your data
 
 | File | Contents |
 |---|---|
-| `orders.db` | The whole ledger — orders, inventory, batches, sales, expenses, preorders |
+| `orders.db` | The whole ledger — orders, inventory, batches, sales, presales, expenses, preorders |
 | `config.json` | Credentials and settings |
 | `chrome_ebgames/` | The EB World browser session |
 | `product-images/` | Cached thumbnails, re-fetchable from source |
+| `data/kmart_product_names.json` | Hand-supplied names that cannot be re-derived — committed on purpose |
 
-All gitignored. Emails themselves are never stored — only the order data extracted from them.
+Everything except the last is gitignored. Emails themselves are never stored — only the order data
+extracted from them.
 
 **Moving between machines:** `db_sync.py` syncs the SQLite file through Supabase Storage (or a plain
 folder), with checksum verification, conflict detection and rolling backups. Pull before you work,
 push when you're done. See `SYNC.md`.
+
+**Before anything destructive,** take a copy of `orders.db`. The repo root accumulates
+`orders.db.bak-*` files from exactly that habit; they are gitignored and safe to delete once you are
+confident.
 
 ---
 
@@ -153,8 +204,14 @@ push when you're done. See `SYNC.md`.
 python -m pytest -q
 ```
 
-765 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
-`tests/fixtures/emails/`, scrubbed of personal details before being committed.
+1,088 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
+`tests/fixtures/emails/`, scrubbed of personal details before being committed, and the eBay order
+fixtures under `tests/fixtures/ebay/` are scrubbed API payloads.
+
+A note on those fixtures: they must match what the API actually sends, not what seems reasonable.
+`cancelled.json` once carried `cancelState: "COMPLETED"`, which eBay never sends — the real value is
+`CANCELED`, and `COMPLETED` is a `cancelRequestState` one level down. The fixture agreed with the bug,
+so the suite passed while five refunded orders were being queued as live sales.
 
 Adding a retailer means writing a parser class in `retailer_parsers.py`, registering it (order
 matters — the generic Shopify parser is deliberately last so store-specific parsers win), adding the
@@ -166,14 +223,30 @@ sender domain to `config.json`, and dropping a scrubbed fixture in with tests.
 
 | Path | |
 |---|---|
-| `app.py` | Flask server, routes, scheduler |
-| `database.py` | All SQLite access |
+| `app.py` | Flask server, routes, scheduler, `TRACKING_ENABLED` |
+| `database.py` | All SQLite access — ledger, FIFO lots, presales, review queue |
 | `retailer_parsers.py` | The parser registry |
 | `email_parser.py` | IMAP fetching and dispatch |
-| `tracking_providers.py`, `courier_tracker.py` | Courier polling |
-| `ebay_listing.py`, `ebay_api.py`, `listing_ai.py` | eBay integration |
+| `ebay_sync.py` | Sold-order sync, matching, bundles, reversals |
+| `ebay_fees.py` | The AU fee model — fallback when eBay reports no fee |
+| `ebay_api.py`, `ebay_listing.py`, `listing_ai.py` | eBay OAuth, Browse, listing and AI descriptions |
+| `kmart_order.py`, `kmart_lookup.py`, `kmart_catalog.py` | Kmart order status and product names |
+| `ebgames_account.py` | EB Games preorders over CDP |
+| `tracking_providers.py`, `courier_tracker.py` | Courier polling (shelved) |
+| `product_images.py`, `product_matcher.py`, `inventory_dedupe.py` | Thumbnails and product identity |
 | `bot_message.py` | Cook-report parsing |
 | `db_sync.py` | Cross-machine sync |
-| `templates/`, `static/` | Desktop UI (vanilla JS, three themes) |
+| `templates/`, `static/` | Desktop UI (vanilla JS, four themes) |
 | `cloud/` | FastAPI backend |
 | `web/` | Next.js dashboard |
+
+### Themes
+
+Four: **Money & Ink** (default), **Daylight**, **Midnight**, and **Holo**. A theme is declared in
+four places — the CSS block, the `THEMES` list in `app.js`, `_VALID_THEMES` in `app.py`, and a swatch
+in the settings picker. Miss one and the theme either cannot be chosen or cannot be saved; a test
+holds all four together.
+
+Holo spends its iridescence only on identity — the wordmark and one 3px rule under the hero figure —
+which is what leaves mint, amber and grey free to mean margin, fee and cost wherever they appear. An
+accent that also encodes data has no scarcity left to signal with.
