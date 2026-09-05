@@ -2494,7 +2494,12 @@ const App = (() => {
     const el = document.getElementById("presale-stats");
     if (!el) return;
     const open = _presales.filter(p => p.status === "presold");
-    const owed = open.reduce((n, p) => n + (p.owed || 0), 0);
+    // Only an EB Games pre-order is bought on a deposit, so it is the only kind
+    // that can leave a real balance to collect. Summing the rest surfaced a
+    // rounding crumb as a headline: three units of a $380.00 line at $126.67
+    // each came to $380.01 and the card announced one cent outstanding.
+    const owing = open.filter(p => p.owed_applies);
+    const owed = owing.reduce((n, p) => n + (p.owed || 0), 0);
     const profit = open.reduce((n, p) => n + (p.profit || 0), 0);
     const overdue = _presaleCandidates.filter(c => c.overdue).length;
     const undated = _presaleCandidates.filter(c => !c.expected_arrival).length;
@@ -2505,8 +2510,9 @@ const App = (() => {
           overdue ? overdue + " overdue" : undated ? undated + " need a date" : "in window"}</div></div>
       <div class="stat-card"><div class="stat-label">Presold (open)</div>
         <div class="stat-value">${open.length}</div><div class="stat-sub">awaiting arrival</div></div>
-      <div class="stat-card"><div class="stat-label">Owed by customers</div>
-        <div class="stat-value">${fmtMoney(owed)}</div><div class="stat-sub">balance to collect</div></div>
+      ${owing.length ? `<div class="stat-card"><div class="stat-label">Owed by customers</div>
+        <div class="stat-value">${fmtMoney(owed)}</div>
+        <div class="stat-sub">on ${owing.length} EB Games pre-order${owing.length === 1 ? "" : "s"}</div></div>` : ""}
       <div class="stat-card"><div class="stat-label">Projected profit</div>
         <div class="stat-value green">${fmtMoney(profit)}</div>
         <div class="stat-sub">on open presales</div></div>`;
@@ -2648,8 +2654,10 @@ const App = (() => {
             ${postage > 0 ? " · +" + fmtMoney(postage) + " postage in" : ""}
             ${g.some(x => x.shipping_unknown) ? ' · <span class="red">postage cost not set</span>' : ""}
             ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
-            · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(sum("deposit_amount"))}
-            ${sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : ""}
+            ${g.some(x => x.owed_applies)
+              ? ` · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(sum("deposit_amount"))}`
+              + (sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : "")
+              : ""}
           </div>
         </div>
         <div class="fetch-row-amt ${sum("profit") < 0 ? "red" : "green"}"
@@ -3057,9 +3065,15 @@ const App = (() => {
   // quantity. Which order it draws on is deliberately NOT editable — repointing
   // a presold row would oversell one order and free another with nothing said.
 
+  // Only an EB Games pre-order is bought on a deposit, so it is the only source
+  // where a presale can carry a balance worth naming. The backend decides
+  // (owed_applies); this just remembers it while the modal is open.
+  let _peOwedApplies = false;
+
   function openPresaleEditModal(id) {
     const p = (_presales || []).find(x => x.id === id);
     if (!p) { toast("Presale not found", "error"); return; }
+    _peOwedApplies = !!p.owed_applies;
     const money = (v) => (v == null ? "" : v);
     showModal(`Edit presale — ${esc(p.product_name || "")}`, `
       <div class="form-row">
@@ -3163,7 +3177,7 @@ const App = (() => {
       + (post === null ? ' · <span class="red">postage cost not set</span>'
                        : ` · postage ${fmtMoney(post)}`)
       + ` → profit <strong class="${profit < 0 ? "red" : "green"}">${_signedMoney(profit)}</strong>`
-      + (owed > 0 ? ` · <span class="red">${fmtMoney(owed)} still owed</span>` : "");
+      + (owed > 0 && _peOwedApplies ? ` · <span class="red">${fmtMoney(owed)} still owed</span>` : "");
   }
 
   async function _savePresaleEdit(id) {
@@ -4047,7 +4061,7 @@ const App = (() => {
     // records a sale now (stock) and which only remembers the mapping
     // (arriving). Ranked best-first inside each group.
     const inc = (r.incoming || []).map(s =>
-      `<option value="order:${s.id}">${esc(s.name)} — ${esc(s.merchant || "")} · ${s.score}</option>`).join("");
+      `<option value="order:${s.id}">${esc(s.name)} — ${esc(s.merchant || "")} · ${s.remaining} left · ${s.score}</option>`).join("");
     const inv = (r.suggestions || []).map(s =>
       `<option value="inv:${s.id}">${esc(s.name)} · ${s.quantity} on hand · ${s.score}</option>`).join("");
     const opts =

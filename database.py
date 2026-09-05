@@ -1499,6 +1499,32 @@ def add_presale(data: dict):
     return presale_id
 
 
+def presellable_remaining():
+    """{order_id: units still uncommitted} — what each order was bought for,
+    less what has already been presold against it.
+
+    The same arithmetic _prepare_presale_line rejects an oversell with, lifted
+    out so the match screen can stop OFFERING an order it would then refuse. An
+    order with nothing left is not a candidate; showing it invites a choice that
+    can only fail.
+    """
+    conn = get_conn()
+    rows = conn.execute("""
+        SELECT o.id,
+               COALESCE(NULLIF(o.quantity, 0), 1) AS ordered,
+               COALESCE((SELECT SUM(p.quantity) FROM presales p
+                         WHERE p.order_id = o.id AND p.status = 'presold'), 0) AS taken
+        FROM orders o
+    """).fetchall()
+    conn.close()
+    return {r["id"]: max(0, int(r["ordered"]) - int(r["taken"])) for r in rows}
+
+
+# The one supplier whose pre-orders are bought on a deposit, so the only one
+# where a presale can carry a real outstanding balance.
+_DEPOSIT_RETAILER = "EB Games"
+
+
 def get_presales(status=None):
     conn = get_conn()
     sql = ("SELECT p.*, o.merchant AS order_merchant, o.order_number AS order_ref, "
@@ -1528,6 +1554,14 @@ def get_presales(status=None):
         # unknown beats no figure, but it is flagged so it never reads as
         # settled: it can only ever come DOWN once postage is paid.
         d["shipping_unknown"] = d.get("shipping_cost") is None
+        # Only an EB Games pre-order is bought on a deposit with a balance to
+        # settle. Everything else — eBay, Kmart, Mattel, Topps — is paid for
+        # outright, so an "owed" figure there is either zero or a rounding
+        # crumb: three units of a $380.00 line at $126.67 each came to $380.01
+        # and reported a cent outstanding. The balance is still computed below,
+        # so nothing is lost; this only says whether it means anything.
+        d["owed_applies"] = _DEPOSIT_RETAILER in (
+            (d.get("retailer") or ""), (d.get("order_merchant") or ""))
         # Fees and postage are for the whole commitment, not per unit.
         d["profit"] = round(d["total_received"] - d["total_cost"]
                             - (d.get("fees") or 0) - (d.get("shipping_cost") or 0), 2)

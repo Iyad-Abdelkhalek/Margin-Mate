@@ -1745,9 +1745,14 @@ def api_review_items():
     import difflib
     import json as _json
 
+    # Only what can actually be sold. Offering something with nothing left is a
+    # choice that can only fail -- an inventory item at 0 has no FIFO lot to
+    # consume, and an order already fully presold is rejected by
+    # _prepare_presale_line the moment it is picked.
     inventory = database.get_inventory()
     names = [(i["id"], i.get("product_name") or "", i.get("quantity") or 0)
-             for i in inventory]
+             for i in inventory if (i.get("quantity") or 0) > 0]
+    remaining = database.presellable_remaining()
 
     out = []
     for r in database.get_review_items():
@@ -1769,6 +1774,9 @@ def api_review_items():
         # "Mega Evolutions", 0.28). Offer what is actually arriving too.
         incoming = []
         for o in _incoming_for_review():
+            left = remaining.get(o["id"], 0)
+            if left <= 0:
+                continue
             name = (o.get("item_description") or "").lower()
             ratio = difflib.SequenceMatcher(None, title, name).ratio()
             short, long_ = sorted((title, name), key=len)
@@ -1776,7 +1784,7 @@ def api_review_items():
                 ratio = max(ratio, 0.9)
             incoming.append({"id": o["id"], "name": o.get("item_description") or "",
                              "merchant": o.get("merchant"), "status": o.get("status"),
-                             "score": round(ratio, 3)})
+                             "remaining": left, "score": round(ratio, 3)})
         incoming.sort(key=lambda x: -x["score"])
         payload = {}
         try:
