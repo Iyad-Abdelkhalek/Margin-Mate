@@ -1414,7 +1414,15 @@ def add_presale_bundle(data: dict):
 
         # Weight by what each line actually costs to supply.
         weights = [(p["cost_price"] or 0) * p["quantity"] for p in prepared]
-        for key in ("sale_price", "fees", "shipping_cost", "deposit_amount"):
+        for key in ("sale_price", "fees", "shipping_cost", "deposit_amount",
+                    "shipping_charged"):
+            # An explicitly unknown postage COST stays unknown on every line
+            # rather than being split into zeroes, which would read as free
+            # postage and overstate each line's profit.
+            if key == "shipping_cost" and key in data and data[key] is None:
+                for p in prepared:
+                    p[key] = None
+                continue
             try:
                 total = round(float(data.get(key) or 0), 2)
             except (TypeError, ValueError):
@@ -1678,6 +1686,94 @@ def set_presale_status(presale_id, status):
     conn.commit()
     conn.close()
     return True
+
+
+# What a presale may be edited to. Deliberately excludes order_id and
+# inventory_id: moving a commitment to a different order changes which stock it
+# draws on and what it costs, and a presold row silently repointed would
+# oversell one order while freeing another. Cancel and re-add for that.
+_PRESALE_EDITABLE = ("customer", "product_name", "quantity", "release_date",
+                     "payment_type", "deposit_amount", "cost_price", "sale_price",
+                     "fees", "shipping_cost", "shipping_charged", "platform", "notes")
+
+_PRESALE_MONEY = ("deposit_amount", "cost_price", "sale_price", "fees",
+                  "shipping_cost", "shipping_charged")
+
+
+def update_presale(presale_id, data: dict):
+    """Edit a presale in place. Returns (row, error).
+
+    Only a presale that has not arrived can be edited: once it has, a sale
+    exists with its own cost basis and consumed FIFO lots, and editing the
+    commitment behind it would leave the two disagreeing with nothing to say so.
+
+    Raising the quantity is re-checked against the order the same way adding one
+    is, so an edit cannot oversell what was bought.
+    """
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM presales WHERE id = ?", (presale_id,)).fetchone()
+        if not row:
+            return None, "Presale not found"
+        current = dict(row)
+        if current.get("status") == "arrived" or current.get("sale_id"):
+            return None, "This presale has already arrived - edit the sale instead"
+
+        payload = {}
+        for key in _PRESALE_EDITABLE:
+            if key not in data:
+                continue
+            value = data[key]
+            if key in _PRESALE_MONEY:
+                # None stays None: an unknown postage cost is not the same as
+                # free postage, and coercing it to 0 inflates the profit.
+                if value is None:
+                    payload[key] = None
+                    continue
+                try:
+                    payload[key] = round(float(value), 2)
+                except (TypeError, ValueError):
+                    return None, f"{key.replace('_', ' ').title()} must be a number"
+            elif key == "quantity":
+                try:
+                    qty = int(value)
+                except (TypeError, ValueError):
+                    return None, "Quantity must be a whole number"
+                if qty < 1:
+                    return None, "Quantity must be at least 1"
+                payload["quantity"] = qty
+            else:
+                text = str(value).strip() if value is not None else None
+                payload[key] = text or None
+
+        if "customer" in payload and not payload["customer"]:
+            return None, "Customer is required"
+
+        new_qty = payload.get("quantity", current["quantity"])
+        order_id = current.get("order_id")
+        if order_id and new_qty > int(current["quantity"] or 0):
+            order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+            if order:
+                ordered = int(dict(order).get("quantity") or 1)
+                others = int(conn.execute(
+                    "SELECT IFNULL(SUM(quantity), 0) q FROM presales "
+                    "WHERE order_id = ? AND status = 'presold' AND id != ?",
+                    (order_id, presale_id)).fetchone()["q"])
+                if new_qty + others > ordered:
+                    return None, (f"Only {ordered - others} of {ordered} left to "
+                                  f"presell on this order")
+
+        if not payload:
+            return dict(row), None
+        payload["updated_at"] = _now()
+        conn.execute(
+            f"UPDATE presales SET {', '.join(f'{k} = ?' for k in payload)} WHERE id = ?",
+            list(payload.values()) + [presale_id])
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM presales WHERE id = ?",
+                                 (presale_id,)).fetchone()), None
+    finally:
+        conn.close()
 
 
 def delete_presale(presale_id):

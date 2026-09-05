@@ -644,6 +644,15 @@ def api_add_presale_bundle():
     return jsonify({"success": True, **result}), 201
 
 
+@app.route("/api/presales/<int:presale_id>", methods=["PUT"])
+def api_update_presale(presale_id):
+    """Edit a presale that has not arrived yet."""
+    row, err = database.update_presale(presale_id, request.json or {})
+    if err:
+        return jsonify({"error": err}), 400 if row is None else 200
+    return jsonify(row)
+
+
 @app.route("/api/presales/<int:presale_id>/arrived", methods=["POST"])
 def api_presale_arrived(presale_id):
     """The goods landed: stock comes in and the presold units become a sale."""
@@ -1793,6 +1802,13 @@ def api_resolve_review_item(item_id):
     import ebay_sync
     data = request.json or {}
     cfg = load_config()
+    # Several products sold under one listing: a bundle. Handled before the
+    # single-target branches, which cannot express more than one.
+    targets = [t for t in (data.get("targets") or [])
+               if t and (t.get("order_id") or t.get("inventory_id"))]
+    if len(targets) > 1:
+        result = ebay_sync.apply_review_item(database, cfg, item_id, targets=targets)
+        return (jsonify(result), 400) if result.get("error") else jsonify(result)
     if data.get("order_id"):
         return jsonify(ebay_sync.apply_review_item(
             database, cfg, item_id, order_id=int(data["order_id"]),

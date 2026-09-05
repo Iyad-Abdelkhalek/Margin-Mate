@@ -336,8 +336,58 @@ def apply_order(db, order, cfg=None):
     return report
 
 
+def _apply_bundle(db, cfg, item, key, targets):
+    """One eBay line sold several different products. Record it as a bundle.
+
+    The listing has ONE price for the lot, so it is split across the products by
+    what each costs to supply -- the same rule the manual bundle screen uses.
+    Splitting evenly would flatter the cheap half and punish the expensive one.
+    """
+    line_total = float(item.get("sale_price") or 0)
+    postage = buyer_postage(item)
+
+    # Two different counts multiply here, and conflating them is how a bundle
+    # consumes the wrong stock. eBay's quantity is how many times the LISTING
+    # sold; each target's units_per_sale is how many of THAT product sit inside
+    # one listing -- and they differ per product, because a bundle is routinely
+    # "two of this, one of that". A listing of 2xA + 1xB sold twice is 4 of A
+    # and 2 of B.
+    sold = max(1, int(item.get("quantity") or 1))
+    lines, units = [], 0
+    for t in targets:
+        per_listing = max(1, int(t.get("units_per_sale") or 1))
+        qty = int(t["quantity"]) if t.get("quantity") else sold * per_listing
+        qty = max(1, qty)
+        units += qty
+        lines.append({"order_id": t.get("order_id") or None,
+                      "inventory_id": t.get("inventory_id") or None,
+                      "quantity": qty})
+    try:
+        result = db.add_presale_bundle({
+            "customer": "eBay buyer",
+            "platform": "eBay",
+            "payment_type": "full",
+            "notes": f"eBay {(item.get('ref') or '').split(':')[0]}",
+            "lines": lines,
+            "sale_price": line_total,
+            "shipping_charged": postage,
+            "deposit_amount": round(line_total + postage, 2),
+            "fees": _estimated_fees(item, cfg),
+            # Not posted yet, so unknown -- never 0, which reads as free postage.
+            "shipping_cost": None,
+        })
+    except Exception as e:                    # noqa: BLE001 - reported, not raised
+        logger.warning("could not record bundle for %s: %s", item.get("ref"), e)
+        return {"error": f"could not record the bundle: {e}"}
+
+    db.remember_ebay_match(key, order_id=lines[0]["order_id"],
+                           units_per_sale=1, note="sold as a bundle")
+    db.resolve_review_item(item["id"], "resolved")
+    return {"presold": units, "bundle": len(lines), "bundle_id": result.get("bundle_id")}
+
+
 def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore=False,
-                      fetch_order=None, units_per_sale=1):
+                      fetch_order=None, units_per_sale=1, targets=None):
     """Act on one queued line: map it to inventory, or drop it for good.
 
     Mapping re-fetches the order so the sale gets its real date, buyer and
@@ -353,6 +403,20 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
         return {"error": "review item not found"}
 
     key = db.ebay_match_key(item.get("sku"), item.get("listing_id"), item.get("title"))
+
+    # One listing, several different products: a bundle. Recorded as one presale
+    # per product sharing a bundle_id, with the listing's takings, fees and
+    # postage split across them by cost -- so each product keeps a coherent
+    # cost basis and profit of its own, and arrival still works per product.
+    targets = [t for t in (targets or []) if t and (t.get("order_id") or t.get("inventory_id"))]
+    if len(targets) > 1:
+        return _apply_bundle(db, cfg, item, key, targets)
+
+    if len(targets) == 1 and not (inventory_id or order_id):
+        one = targets[0]
+        order_id = one.get("order_id") or None
+        inventory_id = one.get("inventory_id") or None
+        units_per_sale = one.get("units_per_sale") or units_per_sale
 
     if ignore or not (inventory_id or order_id):
         db.remember_ebay_match(key, ignored=1, note="dismissed from review")

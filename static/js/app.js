@@ -47,6 +47,11 @@ const App = (() => {
   const fmtMoney = v => v == null ? "—" :
     new Intl.NumberFormat(_money.locale, { style:"currency", currency:_money.currency }).format(v);
 
+  // A profit with its sign. Only a gain is prefixed "+": fmtMoney already puts
+  // the minus on a loss, so hardcoding the plus rendered "+-$5.00", and pairing
+  // it with a marker prefix read as "-+" at the size these sit at.
+  const _signedMoney = v => `${(v || 0) > 0 ? "+" : ""}${fmtMoney(v || 0)}`;
+
   const fmtDate = s => {
     if (!s) return "—";
     const d = new Date(s);
@@ -2647,12 +2652,13 @@ const App = (() => {
             ${sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : ""}
           </div>
         </div>
-        <div class="fetch-row-amt green"
+        <div class="fetch-row-amt ${sum("profit") < 0 ? "red" : "green"}"
              title="${g.some(x => x.shipping_unknown)
-               ? "Estimate — what it costs to post this is not recorded yet, so the real profit is lower"
-               : "Profit"}">${g.some(x => x.shipping_unknown) ? "~" : ""}+${fmtMoney(sum("profit"))}</div>
+               ? "What it costs to post this is not recorded yet, so the real profit is lower"
+               : "Profit"}">${_signedMoney(sum("profit"))}</div>
         <div class="row-actions">
           <button class="btn btn-success btn-sm" onclick="App.markPresaleArrived(${p.id})">Mark arrived</button>
+          <button class="btn-icon" title="Edit this presale" onclick="App.openPresaleEditModal(${p.id})">✏</button>
           <button class="btn-icon" title="${bundled ? "Cancel the whole bundle" : "Cancel this presale"}"
                   onclick="App.deletePresale(${p.id})">🗑</button>
         </div>
@@ -3041,6 +3047,146 @@ const App = (() => {
     try {
       await api.del(`/api/presales/${id}`);
       toast("Presale cancelled", "info");
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // ── Editing a presale ───────────────────────────────────────────
+  // Everything a synced eBay presale gets wrong is here: a fee the ad rate
+  // missed, postage that is not known until it is posted, a customer name, a
+  // quantity. Which order it draws on is deliberately NOT editable — repointing
+  // a presold row would oversell one order and free another with nothing said.
+
+  function openPresaleEditModal(id) {
+    const p = (_presales || []).find(x => x.id === id);
+    if (!p) { toast("Presale not found", "error"); return; }
+    const money = (v) => (v == null ? "" : v);
+    showModal(`Edit presale — ${esc(p.product_name || "")}`, `
+      <div class="form-row">
+        <div class="form-group" style="flex:1">
+          <label class="label">Customer</label>
+          <input id="pe-customer" class="input input-full" value="${esc(p.customer || "")}" />
+        </div>
+        <div class="form-group" style="max-width:120px">
+          <label class="label">Quantity</label>
+          <input id="pe-qty" class="input input-full" type="number" min="1" step="1"
+                 value="${p.quantity || 1}" oninput="App._presaleEditCalc()" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Product</label>
+        <input id="pe-name" class="input input-full" value="${esc(p.product_name || "")}" />
+      </div>
+      <div class="form-row">
+        <div class="form-group" style="flex:1">
+          <label class="label">Sale price <span style="color:var(--t4);font-weight:400">(per unit)</span></label>
+          <input id="pe-price" class="input input-full" type="number" step="0.01"
+                 value="${money(p.sale_price)}" oninput="App._presaleEditCalc()" />
+        </div>
+        <div class="form-group" style="flex:1">
+          <label class="label">Cost <span style="color:var(--t4);font-weight:400">(per unit)</span></label>
+          <input id="pe-cost" class="input input-full" type="number" step="0.01"
+                 value="${money(p.cost_price)}" oninput="App._presaleEditCalc()" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group" style="flex:1">
+          <label class="label">Postage the buyer paid</label>
+          <input id="pe-charged" class="input input-full" type="number" step="0.01"
+                 value="${money(p.shipping_charged)}" oninput="App._presaleEditCalc()" />
+        </div>
+        <div class="form-group" style="flex:1">
+          <label class="label">Postage it cost you
+            <span style="color:var(--t4);font-weight:400">(blank = not known)</span></label>
+          <input id="pe-shipping" class="input input-full" type="number" step="0.01"
+                 placeholder="not known yet" value="${money(p.shipping_cost)}"
+                 oninput="App._presaleEditCalc()" />
+        </div>
+        <div class="form-group" style="flex:1">
+          <label class="label">Selling fees</label>
+          <input id="pe-fees" class="input input-full" type="number" step="0.01"
+                 value="${money(p.fees)}" oninput="App._presaleEditCalc()" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group" style="flex:1">
+          <label class="label">Payment</label>
+          <select id="pe-payment" class="select input-full" onchange="App._presaleEditCalc()">
+            <option value="full" ${p.payment_type === "full" ? "selected" : ""}>Paid in full</option>
+            <option value="deposit" ${p.payment_type !== "full" ? "selected" : ""}>Deposit</option>
+          </select>
+        </div>
+        <div class="form-group" style="flex:1">
+          <label class="label">Amount received</label>
+          <input id="pe-deposit" class="input input-full" type="number" step="0.01"
+                 value="${money(p.deposit_amount)}" oninput="App._presaleEditCalc()" />
+        </div>
+        <div class="form-group" style="flex:1">
+          <label class="label">Release date</label>
+          <input id="pe-release" class="input input-full" type="date"
+                 value="${(p.release_date || "").slice(0, 10)}" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Notes</label>
+        <input id="pe-notes" class="input input-full" value="${esc(p.notes || "")}" />
+      </div>
+      <p id="pe-summary" style="font-size:13px;color:var(--t3);margin:4px 0 14px"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="App._savePresaleEdit(${id})">Save</button>
+      </div>`);
+    _presaleEditCalc();
+  }
+
+  function _peNum(id) {
+    const el = document.getElementById(id);
+    if (!el || el.value === "") return null;
+    const n = parseFloat(el.value);
+    return isNaN(n) ? null : n;
+  }
+
+  function _presaleEditCalc() {
+    const el = document.getElementById("pe-summary");
+    if (!el) return;
+    const qty = parseInt(document.getElementById("pe-qty")?.value) || 1;
+    const price = _peNum("pe-price") || 0;
+    const cost = _peNum("pe-cost") || 0;
+    const charged = _peNum("pe-charged") || 0;
+    const fees = _peNum("pe-fees") || 0;
+    const post = _peNum("pe-shipping");
+    const received = qty * price + charged;
+    const profit = received - qty * cost - fees - (post || 0);
+    const owed = Math.max(received - (_peNum("pe-deposit") || 0), 0);
+    el.innerHTML =
+      `Takings ${fmtMoney(received)} · cost ${fmtMoney(qty * cost)} · fees ${fmtMoney(fees)}`
+      + (post === null ? ' · <span class="red">postage cost not set</span>'
+                       : ` · postage ${fmtMoney(post)}`)
+      + ` → profit <strong class="${profit < 0 ? "red" : "green"}">${_signedMoney(profit)}</strong>`
+      + (owed > 0 ? ` · <span class="red">${fmtMoney(owed)} still owed</span>` : "");
+  }
+
+  async function _savePresaleEdit(id) {
+    const body = {
+      customer: document.getElementById("pe-customer").value.trim(),
+      product_name: document.getElementById("pe-name").value.trim(),
+      quantity: parseInt(document.getElementById("pe-qty").value) || 1,
+      sale_price: _peNum("pe-price") || 0,
+      cost_price: _peNum("pe-cost") || 0,
+      shipping_charged: _peNum("pe-charged") || 0,
+      // Left blank on purpose means "not known yet", which is not the same as
+      // free postage — so it is sent as null rather than 0.
+      shipping_cost: _peNum("pe-shipping"),
+      fees: _peNum("pe-fees") || 0,
+      payment_type: document.getElementById("pe-payment").value,
+      deposit_amount: _peNum("pe-deposit") || 0,
+      release_date: document.getElementById("pe-release").value || null,
+      notes: document.getElementById("pe-notes").value.trim(),
+    };
+    try {
+      await api.put(`/api/presales/${id}`, body);
+      toast("Presale updated", "success");
+      closeModal();
       loadPresales();
     } catch (e) { toast(e.message, "error"); }
   }
@@ -3867,6 +4013,11 @@ const App = (() => {
   // remaining stock's cost basis at once. So it queues them here, ranked, and
   // the answer is remembered — you map a listing once, not every sync.
   let _reviewItems = [];
+  // The <option> markup per queued line, kept so an extra bundle pick offers the
+  // same choices as the first without rebuilding the suggestion list.
+  const _reviewOpts = {};
+  // How many extra product rows each queued line has grown.
+  const _reviewExtra = {};
 
   async function openReviewQueue() {
     try {
@@ -3902,6 +4053,7 @@ const App = (() => {
     const opts =
       (inc ? `<optgroup label="Arriving later (${r.incoming.length}) — records nothing yet">${inc}</optgroup>` : "")
     + (inv ? `<optgroup label="In stock (${r.suggestions.length}) — records the sale now">${inv}</optgroup>` : "");
+    _reviewOpts[r.id] = opts;
     return `<div class="ic" style="margin-bottom:10px">
       <div class="ic-head">
         <div class="ic-head-left">
@@ -3913,7 +4065,8 @@ const App = (() => {
       <p class="ic-title">${esc(r.title || "(no title)")}</p>
       <div class="form-row" style="margin-top:8px">
         <div class="form-group" style="flex:1">
-          <select id="rv-pick-${r.id}" class="select input-full">
+          <select id="rv-pick-${r.id}" class="select input-full"
+                  onchange="App._reviewUnitsChanged(${r.id}, ${r.quantity || 1})">
             <option value="">Choose what this was…</option>
             ${opts}
           </select>
@@ -3924,6 +4077,12 @@ const App = (() => {
                  value="${r.pack_hint || 1}" oninput="App._reviewUnitsChanged(${r.id}, ${r.quantity || 1})"
                  title="How many of YOUR units ONE listing contains. A 5-pack is 1 here on eBay but 5 of yours." />
         </div>
+      </div>
+      <div id="rv-extra-${r.id}"></div>
+      <div style="margin:-2px 0 8px">
+        <button class="btn btn-ghost btn-sm" style="width:auto"
+                onclick="App.addReviewPick(${r.id})"
+                title="A bundle listing: several DIFFERENT products under one price">+ Add another product</button>
       </div>
       <p id="rv-total-${r.id}" style="font-size:12px;color:var(--t3);margin:-4px 0 8px">
         ${_reviewTotalText(r.quantity || 1, r.pack_hint || 1)}
@@ -3950,34 +4109,116 @@ const App = (() => {
   }
 
   function _reviewUnitsChanged(id, qty) {
-    const units = parseInt(document.getElementById(`rv-units-${id}`)?.value) || 1;
     const el = document.getElementById(`rv-total-${id}`);
-    if (el) el.textContent = _reviewTotalText(qty, units);
+    if (!el) return;
+    const picks = _reviewPicks(id);
+    // One product behaves as before. Several is a bundle, and then the useful
+    // thing is what each product actually consumes -- "2 x 3 = 6" is the number
+    // that has to be right, not the inputs it came from.
+    if (picks.length > 1) {
+      const parts = picks.map(p => {
+        const name = _reviewPickLabel(id, p);
+        return `${(qty || 1) * (p.units_per_sale || 1)} × ${name}`;
+      });
+      el.innerHTML = `eBay sold ${qty} — records ${esc(parts.join(", "))}`;
+      return;
+    }
+    const units = parseInt(document.getElementById(`rv-units-${id}`)?.value) || 1;
+    el.textContent = _reviewTotalText(qty, units);
+  }
+
+  // The chosen option's own wording, trimmed of the score and stock hints the
+  // dropdown adds, so the summary names products rather than ids.
+  function _reviewPickLabel(id, pick) {
+    const wanted = pick.order_id ? `order:${pick.order_id}` : `inv:${pick.inventory_id}`;
+    for (const sel of document.querySelectorAll(`[id^="rv-pick-${id}"]`)) {
+      if (sel.value !== wanted) continue;
+      return (sel.options[sel.selectedIndex]?.text || "").split(" — ")[0].split(" · ")[0];
+    }
+    return "item";
+  }
+
+  // A single eBay listing can be a bundle of DIFFERENT products -- not the same
+  // thing several times, which is what "units per listing" covers. Each product
+  // needs its own row so the sale can be split by cost and each keeps a real
+  // cost basis of its own.
+  function addReviewPick(id) {
+    const box = document.getElementById(`rv-extra-${id}`);
+    if (!box) return;
+    const qty = (_reviewItems.find(r => r.id === id) || {}).quantity || 1;
+    const n = (_reviewExtra[id] = (_reviewExtra[id] || 0) + 1);
+    const row = document.createElement("div");
+    row.className = "form-row";
+    row.style.marginTop = "6px";
+    row.innerHTML = `
+      <div class="form-group" style="flex:1">
+        <label class="label" style="font-size:11px">Also in this listing</label>
+        <select id="rv-pick-${id}-${n}" class="select input-full"
+                onchange="App._reviewUnitsChanged(${id}, ${qty})">
+          <option value="">Also included…</option>
+          ${_reviewOpts[id] || ""}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="label" style="font-size:11px">How many per listing</label>
+        <div style="display:flex;align-items:center;gap:8px">
+          <input id="rv-units-${id}-${n}" class="input" style="max-width:170px;flex:1"
+                 type="number" min="1" step="1" value="1"
+                 oninput="App._reviewUnitsChanged(${id}, ${qty})"
+                 title="How many of THIS product are in one listing. A bundle is often two of one thing and one of another." />
+          <button class="btn-icon" title="Remove this product"
+                  onclick="this.closest('.form-row').remove(); App._reviewUnitsChanged(${id}, ${qty})">✕</button>
+        </div>
+      </div>`;
+    box.appendChild(row);
+  }
+
+  // Every product chosen for this line, first row included, as the shape the
+  // API takes. A blank select is skipped rather than sent as a target, so an
+  // "Add another" the user thought better of cannot land a half-empty bundle.
+  function _reviewPicks(id) {
+    const picks = [];
+    const take = (sel, units) => {
+      const v = document.getElementById(sel)?.value || "";
+      if (!v) return;
+      const [kind, raw] = v.split(":");
+      const target = { units_per_sale: parseInt(document.getElementById(units)?.value) || 1 };
+      if (kind === "order") target.order_id = parseInt(raw);
+      else target.inventory_id = parseInt(raw);
+      if (target.order_id || target.inventory_id) picks.push(target);
+    };
+    take(`rv-pick-${id}`, `rv-units-${id}`);
+    for (let n = 1; n <= (_reviewExtra[id] || 0); n++) {
+      take(`rv-pick-${id}-${n}`, `rv-units-${id}-${n}`);
+    }
+    return picks;
   }
 
   async function resolveReview(id, ignore) {
-    const pick = document.getElementById(`rv-pick-${id}`)?.value || "";
-    if (!ignore && !pick) { toast("Pick what this was, or press Not mine", "error"); return; }
-    // Read the per-listing units the same way _reviewUnitsChanged does. This
-    // was missing: `units` was referenced below without ever being declared, so
-    // in strict mode building the body threw ReferenceError -- and because that
-    // happened OUTSIDE the try, it escaped as an unhandled rejection with no
-    // request, no toast and no error. Matching appeared to do nothing at all,
-    // while "Not mine" kept working because the ignore branch never reads it.
-    const units = parseInt(document.getElementById(`rv-units-${id}`)?.value) || 1;
-    // Only an inventory match can take a cost basis. An order match means the
-    // An order match is a PRESALE: sold, goods still arriving. It lands in the
+    const picks = ignore ? [] : _reviewPicks(id);
+    if (!ignore && !picks.length) {
+      toast("Pick what this was, or press Not mine", "error"); return;
+    }
+    // Reading the units the same way _reviewUnitsChanged does. This was once
+    // missing: `units` was referenced without ever being declared, so in strict
+    // mode building the body threw ReferenceError -- and because that happened
+    // OUTSIDE the try it escaped as an unhandled rejection with no request, no
+    // toast and no error. Matching appeared to do nothing at all, while "Not
+    // mine" kept working because the ignore branch never reads it.
+    // An order pick is a PRESALE: sold, goods still arriving. It lands in the
     // Presales tab against that order and becomes a real sale, with cost basis,
     // when the order is delivered. Marking it ignored -- which is what this did
     // at first -- silently threw the sale away for good.
     try {
+      const one = picks[0] || {};
       const body = ignore ? { ignore: true }
-        : pick.startsWith("order:")
-          ? { order_id: parseInt(pick.split(":")[1]), units_per_sale: units }
-          : { inventory_id: parseInt(pick.split(":")[1]), units_per_sale: units };
+        : picks.length > 1 ? { targets: picks }
+        : one.order_id ? { order_id: one.order_id, units_per_sale: one.units_per_sale }
+        : { inventory_id: one.inventory_id, units_per_sale: one.units_per_sale };
       const r = await api.post(`/api/review-items/${id}`, body);
       if (r.error) throw new Error(r.error);
       toast(r.dismissed ? "Dismissed - won't be asked again"
+            : r.bundle ? `Split across ${r.bundle} products — ${r.presold} units in Presales`
             : r.presold ? `Presold ${r.presold} - shows in Presales until the order lands`
             : "Matched and recorded", "success");
       _reviewItems = _reviewItems.filter(x => x.id !== id);
@@ -5951,6 +6192,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     runFetcher, commitFetched, _onFetchSelect, _fetchSelectAll, _fetchSelectNew, saveConfig, saveMerchants, saveMoneyPrefs,
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
+    openPresaleEditModal, _presaleEditCalc, _savePresaleEdit, addReviewPick, _reviewPickLabel,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,
