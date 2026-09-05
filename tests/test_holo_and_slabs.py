@@ -164,3 +164,69 @@ def test_a_remembered_miss_is_not_retried(db):
 def test_no_listing_id_is_a_quiet_404(db):
     import app as mm
     assert mm.app.test_client().get("/api/ebay/listing-image").status_code == 404
+
+
+# ── The money hero ────────────────────────────────────────────────────────────
+
+def test_the_dashboard_leads_with_the_net_figure():
+    assert 'id="money-hero"' in HTML
+    assert "_renderMoneyHero" in JS
+
+
+def test_the_hero_names_both_income_streams():
+    """The business is two businesses, and no screen previously put resale next
+    to the cook service."""
+    block = JS.split("function _renderMoneyHero")[1][:1200]
+    assert "product_profit" in block
+    assert "bot_income" in block
+    assert "expenses_total" in block
+
+
+def test_the_hero_is_filled_at_boot_not_only_on_a_click():
+    """Boot calls loadDashboard directly rather than going through switchTab, so
+    without loadStats here the largest figure in the app renders blank until you
+    navigate away and back."""
+    boot = JS.split("async function init()")[1].split("}")[0]
+    assert "loadStats()" in boot, "the hero would be empty on first load"
+
+
+def test_switching_to_the_dashboard_also_refreshes_it():
+    assert re.search(r'name === "dashboard"\)\s*\{\s*loadDashboard\(\);\s*loadStats\(\)', JS)
+
+
+# ── Navigation grouping ───────────────────────────────────────────────────────
+
+def test_the_sidebar_is_grouped_rather_than_one_long_list():
+    for label in ("Daily", "Stock", "Money"):
+        assert f'<p class="nav-section-label">{label}</p>' in HTML
+
+
+def test_every_tab_still_has_a_way_in():
+    """Regrouping must not drop a destination — the whole point was fewer hops,
+    not fewer screens."""
+    import app as mm
+    html = mm.app.test_client().get("/").get_data(as_text=True)
+    for tab in ("dashboard", "orders", "preorders", "fetcher", "inventory",
+                "presales", "listings", "sales", "botincome", "expenses",
+                "reports", "utilities", "feecalc", "settings"):
+        assert f'data-tab="{tab}"' in html, f"no way to reach {tab}"
+
+
+def test_a_group_with_nothing_in_it_is_not_shown():
+    """Parcels holds only the shelved tracking tab, so its heading has to be
+    behind the same switch or it sits alone over nothing."""
+    import app as mm
+    html = mm.app.test_client().get("/").get_data(as_text=True)
+    assert ("Parcels" in html) == ('data-tab="tracking"' in html)
+
+
+# ── The thumbnail fallback is not built by string interpolation ───────────────
+
+def test_the_title_never_lands_inside_an_event_handler():
+    """encodeURIComponent guards a URL, not a JS string context. A title with an
+    apostrophe -- "Trainer's Box" -- would close the string and break the
+    handler, and a crafted one could do worse."""
+    seg = JS.split("const fallback =")[1][:700]
+    assert not re.search(r'onerror="[^"]*r\.title', seg)
+    assert "esc(fallback)" in seg
+    assert "_thumbFallback" in JS

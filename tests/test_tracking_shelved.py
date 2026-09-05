@@ -73,14 +73,23 @@ def test_one_switch_brings_the_whole_feature_back(monkeypatch):
     assert mm.scheduler.get_job("courier_check") is None
 
 
-def test_the_template_gates_both_pieces_on_the_same_flag():
-    """Two separate {% if %} blocks, so one can be re-enabled without the other
-    by accident -- check both name the same flag."""
+def test_every_tracking_piece_is_gated_on_the_same_flag():
+    """Three separate {% if %} blocks now -- the nav entry, the page, and the
+    "Parcels" heading above the nav entry, which would otherwise sit alone over
+    an empty group. Each is gated independently so one cannot be re-enabled
+    without the others by accident; what matters is that they all name the same
+    flag and none is left ungated."""
     here = mm.os.path.dirname(mm.os.path.abspath(mm.__file__))
     tpl = open(here + "/templates/index.html", encoding="utf-8").read()
-    assert tpl.count("{% if tracking_enabled %}") == 2, (
-        "expected the nav entry and the page to be gated separately")
-    assert tpl.count("{% endif %}") >= 2
+    assert tpl.count("{% if tracking_enabled %}") == 3, (
+        "expected the nav entry, its section heading and the page to be gated")
+    assert tpl.count("{% endif %}") >= 3
+
+
+def test_the_parcels_heading_never_appears_without_its_item():
+    """A section label over nothing reads as a broken nav."""
+    html = _html()
+    assert ("Parcels" in html) == ('data-tab="tracking"' in html)
 
 
 def test_the_tracking_routes_are_left_in_place():

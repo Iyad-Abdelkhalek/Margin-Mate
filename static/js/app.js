@@ -349,7 +349,9 @@ const App = (() => {
     document.querySelector(`.nav-item[data-tab="${name}"]`)?.classList.add("active");
     document.querySelector(`.mtab[data-tab="${name}"]`)?.classList.add("active");
     document.querySelector(".app-content")?.scrollTo(0, 0);
-    if (name === "dashboard") { loadDashboard(); }
+    // loadStats fills the money hero, which lives on this page — without it
+    // the largest figure in the app renders blank.
+    if (name === "dashboard") { loadDashboard(); loadStats(); }
     if (name === "orders")    { loadStats(); loadOrders(); }
     if (name === "inventory") { loadStats(); loadInventory(); }
     if (name === "sales")     { loadStats(); loadSalesTab(); }
@@ -396,6 +398,8 @@ const App = (() => {
         { label:"Stock Value", value:fmtMoney(s.inventory_value), icon:"◈", cls:"yellow", accentCls:"stat-card--inv stat-card--glow" },
       ].map((c,i) => statCard(c, i)).join("");
 
+      _renderMoneyHero(s);
+
       // Sales stats — Net Profit is hero
       document.getElementById("sales-stats").innerHTML = [
         { label:"Revenue",  value:fmtMoney(s.revenue), icon:"↑",  cls:"green",                            accentCls:"stat-card--revenue" },
@@ -420,6 +424,30 @@ const App = (() => {
       <p class="stat-value ${cls||""}">${value}</p>
       ${sub ? `<p class="stat-sub">${sub}</p>` : ""}
     </div>`;
+  }
+
+  // One figure leads the app, and it is the one that answers "am I ahead".
+  // Underneath it, the parts that make it up — because the business is two
+  // businesses, and no screen previously showed resale next to bot income.
+  function _renderMoneyHero(s) {
+    const el = document.getElementById("money-hero");
+    if (!el || !s) return;
+    const net = s.profit || 0;
+    const part = (label, value, cls) =>
+      `<span class="mh-part"><span class="mh-part-l">${label}</span>
+        <b class="mh-part-v ${cls || ""}">${fmtMoney(value)}</b></span>`;
+    el.innerHTML = `
+      <p class="mh-label">Profit · financial year to date</p>
+      <p class="mh-figure ${net < 0 ? "red" : ""}">${fmtMoney(net)}</p>
+      <div class="holo-rule" aria-hidden="true"></div>
+      <div class="mh-parts">
+        ${part("Resale", s.product_profit)}
+        ${s.bot_income ? part("Bot income", s.bot_income) : ""}
+        ${s.expenses_total ? part("Expenses", -s.expenses_total, "yellow") : ""}
+        ${part("In stock", s.inventory_value)}
+        <span class="mh-part"><span class="mh-part-l">Margin</span>
+          <b class="mh-part-v">${(s.margin_pct || 0).toFixed(1)}%</b></span>
+      </div>`;
   }
 
   // ── Order filters ──────────────────────────────────────────────
@@ -4101,13 +4129,17 @@ const App = (() => {
     // distinguishes one 30th Celebration item from the next. Falls back to the
     // retailer thumbnail, then removes itself, so a missing picture costs
     // nothing but the tile.
+    // The fallback URL rides in a data- attribute rather than inside the
+    // onerror handler. Interpolating a title into that handler puts it in a JS
+    // string context, where encodeURIComponent does nothing useful -- an
+    // apostrophe alone ("Trainer's Box") closes the string and breaks the
+    // handler, and a crafted eBay title could close it deliberately.
+    const fallback = `/api/product-image?name=${encodeURIComponent(r.title || "")}`;
     const thumb = r.listing_id
-      ? `<img class="rv-thumb" alt="" src="/api/ebay/listing-image?listing_id=${encodeURIComponent(r.listing_id)}"
-             onerror="this.onerror=null;this.src='/api/product-image?name=${encodeURIComponent(r.title || "")}';
-                      this.addEventListener('error',()=>this.remove(),{once:true})" />`
-      : `<img class="rv-thumb" alt=""
-             src="/api/product-image?name=${encodeURIComponent(r.title || "")}"
-             onerror="this.remove()" />`;
+      ? `<img class="rv-thumb" alt=""
+             src="/api/ebay/listing-image?listing_id=${encodeURIComponent(r.listing_id)}"
+             data-fallback="${esc(fallback)}" onerror="App._thumbFallback(this)" />`
+      : `<img class="rv-thumb" alt="" src="${esc(fallback)}" onerror="this.remove()" />`;
 
     // What eBay took, and the bite out of it, before any cost is known -- the
     // cost only arrives once you say which order it came from.
@@ -4217,6 +4249,14 @@ const App = (() => {
     // order-level fee rather than the whole thing.
     const mine = (r.sale_price || 0) + _reviewPostage(r);
     return (!isNaN(basis) && basis > 0) ? +(fee * (mine / basis)).toFixed(2) : fee;
+  }
+
+  // One retry, then give up and drop the tile. Assigning onerror before the
+  // new src matters: without it a failing fallback re-enters this and loops.
+  function _thumbFallback(img) {
+    const next = img.dataset.fallback;
+    img.onerror = () => img.remove();
+    if (next) img.src = next; else img.remove();
   }
 
   function setReviewView(v) {
@@ -6249,6 +6289,10 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     await loadMoneyPrefs();         // currency/locale ready before first money render
     applyInstallPref(_prefs.install_prompt_dismissed);
     loadDashboard();                // Dashboard is the landing tab (added in Task 5/6)
+    loadStats();                    // fills the money hero on that same tab. Boot does
+                                    // not go through switchTab, so without this the
+                                    // largest figure in the app is blank until you
+                                    // navigate away and back.
     pollEmailStatus();
     loadEbaySelling();              // so fee calcs work before visiting Settings
     // Set up inventory subtab button on first render
@@ -6290,7 +6334,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openPresaleEditModal, _presaleEditCalc, _savePresaleEdit, addReviewPick, _reviewPickLabel,
-    setReviewView,
+    setReviewView, _thumbFallback,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,

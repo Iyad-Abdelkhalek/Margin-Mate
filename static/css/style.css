@@ -233,9 +233,12 @@
 }
 
 /* The one piece of decoration in Holo, used twice: the wordmark and the rule
-   under the hero figure. Three pixels tall is the entire budget. */
+   under the hero figure. Three pixels tall is the entire budget, and it is
+   Holo's alone — other themes keep the same rule as a plain divider. */
 .holo-rule {
   height: 3px; width: 132px; border-radius: 99px; margin: 9px 0 12px;
+}
+[data-theme="holo"] .holo-rule {
   background: linear-gradient(90deg, #6ee7d4, #8fa9ff 45%, #c99bff);
 }
 [data-theme="holo"] .sidebar-logo-text,
@@ -3051,6 +3054,33 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 .fetch-row-title { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .fetch-row-meta { font-size:12px; color:var(--t3); margin-top:2px; display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
 .fetch-row-amt { font-variant-numeric:tabular-nums; font-weight:600; flex:0 0 auto; }
+
+
+/* ── The money hero ─────────────────────────────────────────────────────────
+   One figure leads: the answer to "am I ahead". The parts beneath it exist
+   because this is two businesses — resale and the cook service — and no screen
+   previously put them side by side. */
+.money-hero { padding: 4px 0 22px; border-bottom: 1px solid var(--b1); margin-bottom: 22px; }
+.mh-label {
+  font-size: 11px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--t3); margin: 0;
+}
+.mh-figure {
+  font-family: var(--font-display); font-size: 44px; font-weight: 700;
+  letter-spacing: -.035em; line-height: 1.05; margin: 5px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.mh-figure.red { color: var(--red); }
+.mh-parts { display: flex; flex-wrap: wrap; gap: 22px; }
+.mh-part { display: flex; align-items: baseline; gap: 7px; font-size: 12.5px; }
+.mh-part-l { color: var(--t3); }
+.mh-part-v { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
+.mh-part-v.yellow { color: var(--yellow); }
+/* Only Holo pays for the iridescent rule; every other theme gets a plain one,
+   because the gradient is that theme's identity and not a shared decoration. */
+.holo-rule { background: var(--b2); }
+@media (max-width: 640px) { .mh-figure { font-size: 34px; } .mh-parts { gap: 14px; } }
+
 
 /* ── eBay review queue: rows vs slabs ───────────────────────────────────────
    Rows clear a backlog fastest. Slabs exist because a Pokemon set ships a
