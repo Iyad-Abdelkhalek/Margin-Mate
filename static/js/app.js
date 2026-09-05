@@ -2655,6 +2655,7 @@ const App = (() => {
             ${bundled ? " · " + fmtMoney(total) + " total" : ""}
             ${postage > 0 ? " · +" + fmtMoney(postage) + " postage in" : ""}
             ${g.some(x => x.shipping_unknown) ? ' · <span class="red">postage cost not set</span>' : ""}
+            ${p.sold_date ? " · sold " + fmtDate(p.sold_date) : ""}
             ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
             ${g.some(x => x.owed_applies)
               ? ` · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(sum("deposit_amount"))}`
@@ -3138,6 +3139,11 @@ const App = (() => {
                  value="${money(p.deposit_amount)}" oninput="App._presaleEditCalc()" />
         </div>
         <div class="form-group" style="flex:1">
+          <label class="label">Date sold</label>
+          <input id="pe-sold" class="input input-full" type="date"
+                 value="${(p.sold_date || "").slice(0, 10)}" />
+        </div>
+        <div class="form-group" style="flex:1">
           <label class="label">Release date</label>
           <input id="pe-release" class="input input-full" type="date"
                  value="${(p.release_date || "").slice(0, 10)}" />
@@ -3196,6 +3202,7 @@ const App = (() => {
       fees: _peNum("pe-fees") || 0,
       payment_type: document.getElementById("pe-payment").value,
       deposit_amount: _peNum("pe-deposit") || 0,
+      sold_date: document.getElementById("pe-sold").value || null,
       release_date: document.getElementById("pe-release").value || null,
       notes: document.getElementById("pe-notes").value.trim(),
     };

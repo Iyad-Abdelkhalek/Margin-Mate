@@ -385,7 +385,11 @@ def init_db():
     for col_def in ("platform TEXT", "fees REAL DEFAULT 0", "shipping_cost REAL DEFAULT 0",
                     "sale_id INTEGER", "arrived_at TEXT", "bundle_id TEXT",
                     # Postage the buyer paid: revenue, not the cost of posting.
-                    "shipping_charged REAL DEFAULT 0"):
+                    "shipping_charged REAL DEFAULT 0",
+                    # When the BUYER bought it. created_at is when the match was
+                    # made, which for a synced sale can be weeks later, so it
+                    # cannot stand in for the sale's own date.
+                    "sold_date TEXT"):
         try:
             conn.execute(f"ALTER TABLE presales ADD COLUMN {col_def}")
             conn.commit()
@@ -1302,7 +1306,8 @@ def get_presale_candidates(cfg=None, today=None):
 _PRESALE_FIELDS = ("inventory_id", "order_id", "customer", "product_name", "quantity",
                    "release_date", "retailer", "payment_type", "deposit_amount",
                    "cost_price", "sale_price", "expected_dispatch", "status", "notes",
-                   "platform", "fees", "shipping_cost", "shipping_charged", "bundle_id")
+                   "platform", "fees", "shipping_cost", "shipping_charged", "sold_date",
+                   "bundle_id")
 
 
 def _prepare_presale_line(conn, payload: dict, claimed=None):
@@ -1408,6 +1413,8 @@ def add_presale_bundle(data: dict):
                 "payment_type": data.get("payment_type") or "deposit",
                 "platform": data.get("platform"),
                 "notes": data.get("notes"),
+                # One sale, so every line of it shares the sale's date.
+                "sold_date": data.get("sold_date") or line.get("sold_date"),
                 "cost_price": round(float(line.get("cost_price") or 0), 2),
             })
             prepared.append(_prepare_presale_line(conn, payload, claimed))
@@ -1534,7 +1541,11 @@ def get_presales(status=None):
     if status:
         sql += " WHERE p.status = ?"
         params = (status,)
-    sql += " ORDER BY p.release_date IS NULL, p.release_date, p.created_at DESC"
+    # By when the buyer actually bought it, newest first. Ordering by
+    # release_date sorted a list of people waiting by when their goods land,
+    # which groups by product rather than by sale. sold_date is NULL on rows
+    # predating the column and on hand-entered ones, so created_at stands in.
+    sql += " ORDER BY COALESCE(p.sold_date, p.created_at) DESC, p.id DESC"
     rows = conn.execute(sql, params).fetchall()
     conn.close()
     out = []
@@ -1726,7 +1737,7 @@ def set_presale_status(presale_id, status):
 # inventory_id: moving a commitment to a different order changes which stock it
 # draws on and what it costs, and a presold row silently repointed would
 # oversell one order while freeing another. Cancel and re-add for that.
-_PRESALE_EDITABLE = ("customer", "product_name", "quantity", "release_date",
+_PRESALE_EDITABLE = ("customer", "product_name", "quantity", "release_date", "sold_date",
                      "payment_type", "deposit_amount", "cost_price", "sale_price",
                      "fees", "shipping_cost", "shipping_charged", "platform", "notes")
 

@@ -59,6 +59,17 @@ def buyer_name(order_or_line):
     return name or None
 
 
+def sold_on(item):
+    """The date the BUYER bought it, from the queued line's stored order block.
+
+    Not the same as when the match was made: a line can sit in the queue for
+    weeks, so created_at would order a list of waiting customers by when someone
+    got round to them rather than by when they paid.
+    """
+    when = ((_payload_of(item).get("_order") or {}).get("creationDate") or "")
+    return when[:10] or None
+
+
 def _payload_of(item):
     payload = item.get("payload")
     if isinstance(payload, str):
@@ -299,6 +310,7 @@ def apply_order(db, order, cfg=None):
                     "totalMarketplaceFee": order.get("totalMarketplaceFee"),
                     "totalFeeBasisAmount": order.get("totalFeeBasisAmount"),
                     "buyer": {"username": buyer_name(order)},
+                    "creationDate": order.get("creationDate"),
                 }}))
             report["review"] += 1
             continue
@@ -387,6 +399,7 @@ def _apply_bundle(db, cfg, item, key, targets):
         result = db.add_presale_bundle({
             "customer": buyer_name(_payload_of(item)) or "eBay buyer",
             "platform": "eBay",
+            "sold_date": sold_on(item),
             "payment_type": "full",
             "notes": f"eBay {(item.get('ref') or '').split(':')[0]}",
             "lines": lines,
@@ -473,6 +486,7 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
                 "order_id": int(order_id),
                 "product_name": item.get("title"),
                 "customer": buyer_name(_payload_of(item)) or "eBay buyer",
+                "sold_date": sold_on(item),
                 "quantity": qty,
                 "sale_price": unit_price,
                 "payment_type": "full",

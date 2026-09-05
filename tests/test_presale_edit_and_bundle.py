@@ -313,3 +313,66 @@ def test_the_price_split_follows_total_cost_not_line_count(db):
     assert rows["Poster"]["total_sale"] == 540.0       # 54 of the 84 total cost
     assert rows["Sticker"]["total_sale"] == 300.0
     assert round(sum(r["total_sale"] for r in rows.values()), 2) == 840.0
+
+
+# ── Ordered by when the buyer bought ──────────────────────────────────────────
+# created_at is when the MATCH was made, and a queued line can sit for weeks, so
+# it ordered a list of waiting customers by when someone got round to them.
+# release_date is no better: it groups by product, since everyone who bought the
+# same pre-order lands on the same day.
+
+def test_presales_are_listed_newest_sale_first(db):
+    for name, sold in (("first", "2026-07-22"), ("middle", "2026-08-02"),
+                       ("latest", "2026-08-25")):
+        _presale(db, product_name=name, sold_date=sold)
+    assert [p["product_name"] for p in db.get_presales()] == ["latest", "middle", "first"]
+
+
+def test_the_match_date_does_not_decide_the_order(db):
+    """The row added last was the earliest sale, so it must sort last."""
+    _presale(db, product_name="sold recently", sold_date="2026-08-25")
+    _presale(db, product_name="sold long ago", sold_date="2026-07-01")
+    assert [p["product_name"] for p in db.get_presales()] == ["sold recently", "sold long ago"]
+
+
+def test_a_presale_with_no_sale_date_still_appears(db):
+    """Hand-entered rows and anything predating the column have none, so they
+    fall back to when they were added rather than dropping off the list."""
+    _presale(db, product_name="dated", sold_date="2026-08-25")
+    _presale(db, product_name="undated")
+    names = [p["product_name"] for p in db.get_presales()]
+    assert set(names) == {"dated", "undated"}
+
+
+def test_the_sale_date_can_be_corrected(db):
+    pid = _presale(db, sold_date="2026-08-01")
+    db.update_presale(pid, {"sold_date": "2026-07-15"})
+    assert _find(db, pid)["sold_date"] == "2026-07-15"
+
+
+def test_an_ebay_match_is_dated_when_the_buyer_bought_it(db):
+    """Not when the line was matched, which can be weeks later."""
+    import json as _json
+    a = _order(db, "Poster", qty=5, unit=27.0)
+    item = _bundle_item(db)
+    line = _json.loads(item["payload"])
+    line["_order"]["creationDate"] = "2026-08-07T14:36:16.000Z"
+    item["payload"] = _json.dumps(line)
+    ebay_sync.apply_review_item(_BundleDB(db, item), {}, 1,
+                                targets=[{"order_id": a, "units_per_sale": 1}])
+    assert db.get_presales()[0]["sold_date"] == "2026-08-07"
+
+
+def test_a_bundle_dates_every_line_from_the_one_sale(db):
+    import json as _json
+    a = _order(db, "Poster", qty=5, unit=27.0)
+    b = _order(db, "Sticker", qty=5, unit=30.0)
+    item = _bundle_item(db)
+    line = _json.loads(item["payload"])
+    line["_order"]["creationDate"] = "2026-08-13T01:02:03.000Z"
+    item["payload"] = _json.dumps(line)
+    out = ebay_sync.apply_review_item(
+        _BundleDB(db, item), {}, 1,
+        targets=[{"order_id": a, "units_per_sale": 1}, {"order_id": b, "units_per_sale": 1}])
+    rows = [r for r in db.get_presales() if r.get("bundle_id") == out["bundle_id"]]
+    assert {r["sold_date"] for r in rows} == {"2026-08-13"}
