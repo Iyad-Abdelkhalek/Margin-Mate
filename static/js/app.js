@@ -71,7 +71,7 @@ const App = (() => {
   const esc = s => String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 
   // ── Theme manager ──────────────────────────────────────────────
-  const THEMES = ["money-ink", "daylight", "midnight"];
+  const THEMES = ["money-ink", "daylight", "midnight", "holo"];
   function getTheme() {
     try { return localStorage.getItem("mm-theme") || "money-ink"; }
     catch (e) { return "money-ink"; }
@@ -4035,6 +4035,11 @@ const App = (() => {
   // remaining stock's cost basis at once. So it queues them here, ranked, and
   // the answer is remembered — you map a listing once, not every sync.
   let _reviewItems = [];
+  // "slabs" shows each queued sale as a card with its product picture. A
+  // Pokemon set drops a dozen items whose titles differ by two words, and at
+  // row height they cannot be told apart -- which is how the wrong one gets
+  // matched. Remembered per device.
+  let _reviewView = localStorage.getItem("mm-review-view") || "rows";
   // The <option> markup per queued line, kept so an extra bundle pick offers the
   // same choices as the first without rebuilding the suggestion list.
   const _reviewOpts = {};
@@ -4054,6 +4059,10 @@ const App = (() => {
     }
     const shipped = _reviewItems.filter(r => r.shipped).length;
     const rows = _reviewItems.map(_reviewRowHtml).join("");
+    // Rows are faster to clear; slabs are the only way to tell one 30th
+    // Celebration item from another. A set releases a dozen products whose
+    // names differ by two words, so at row size they are genuinely
+    // indistinguishable -- the picture is what identifies them.
     return `
       ${shipped ? `<div class="banner" style="margin-bottom:12px">
         <strong>${shipped}</strong> of these eBay had already shipped. If you
@@ -4061,7 +4070,16 @@ const App = (() => {
         <button class="btn btn-ghost btn-sm" style="margin-left:8px"
                 onclick="App.dismissShippedReviews()">Dismiss all ${shipped} shipped</button>
       </div>` : ""}
-      <div class="review-list">${rows}</div>`;
+      <div class="review-toolbar">
+        <span class="review-count">${_reviewItems.length} to match</span>
+        <div class="view-toggle" role="group" aria-label="How to show these">
+          <button class="vt ${_reviewView === "rows" ? "on" : ""}"
+                  onclick="App.setReviewView('rows')" aria-pressed="${_reviewView === "rows"}">Rows</button>
+          <button class="vt ${_reviewView === "slabs" ? "on" : ""}"
+                  onclick="App.setReviewView('slabs')" aria-pressed="${_reviewView === "slabs"}">Slabs</button>
+        </div>
+      </div>
+      <div class="review-list ${_reviewView === "slabs" ? "review-slabs" : ""}">${rows}</div>`;
   }
 
   function _reviewRowHtml(r) {
@@ -4076,6 +4094,33 @@ const App = (() => {
       (inc ? `<optgroup label="Arriving later (${r.incoming.length}) — records nothing yet">${inc}</optgroup>` : "")
     + (inv ? `<optgroup label="In stock (${r.suggestions.length}) — records the sale now">${inv}</optgroup>` : "");
     _reviewOpts[r.id] = opts;
+    // The picture is what separates one 30th Celebration item from the next.
+    // Not lazy-loaded on purpose: a deferred request never 404s for an
+    // offscreen card, leaving an empty tile sitting there for good.
+    // The listing's OWN eBay photo first -- it is the picture that actually
+    // distinguishes one 30th Celebration item from the next. Falls back to the
+    // retailer thumbnail, then removes itself, so a missing picture costs
+    // nothing but the tile.
+    const thumb = r.listing_id
+      ? `<img class="rv-thumb" alt="" src="/api/ebay/listing-image?listing_id=${encodeURIComponent(r.listing_id)}"
+             onerror="this.onerror=null;this.src='/api/product-image?name=${encodeURIComponent(r.title || "")}';
+                      this.addEventListener('error',()=>this.remove(),{once:true})" />`
+      : `<img class="rv-thumb" alt=""
+             src="/api/product-image?name=${encodeURIComponent(r.title || "")}"
+             onerror="this.remove()" />`;
+
+    // What eBay took, and the bite out of it, before any cost is known -- the
+    // cost only arrives once you say which order it came from.
+    const took = (r.sale_price || 0) + _reviewPostage(r);
+    const fee = _reviewFee(r);
+    const feePct = took > 0 ? Math.round((fee / took) * 100) : 0;
+    const strip = fee > 0 ? `
+      <div class="rv-strip" title="${fmtMoney(fee)} of ${fmtMoney(took)} is eBay's cut">
+        <div class="rv-bar"><i style="width:${Math.min(100, feePct)}%"></i></div>
+        <span class="rv-strip-l">${fmtMoney(took)} in ·
+          <b>${fmtMoney(fee)} fee</b> (${feePct}%)</span>
+      </div>` : "";
+
     return `<div class="ic" style="margin-bottom:10px">
       <div class="ic-head">
         <div class="ic-head-left">
@@ -4084,7 +4129,8 @@ const App = (() => {
         </div>
         <span class="ic-date">${fmtMoney(r.sale_price || 0)} · qty ${r.quantity || 1}</span>
       </div>
-      <p class="ic-title">${esc(r.title || "(no title)")}</p>
+      <div class="rv-title-row">${thumb}<p class="ic-title">${esc(r.title || "(no title)")}</p></div>
+      ${strip}
       <div class="form-row" style="margin-top:8px">
         <div class="form-group" style="flex:1">
           <select id="rv-pick-${r.id}" class="select input-full"
@@ -4151,6 +4197,35 @@ const App = (() => {
 
   // The chosen option's own wording, trimmed of the score and stock hints the
   // dropdown adds, so the summary names products rather than ids.
+  // eBay's own figures ride along on the queued line, so these need no request.
+  function _reviewOrderBlock(r) {
+    try { return (JSON.parse(r.payload || "{}")._order) || {}; }
+    catch { return {}; }
+  }
+  function _reviewPostage(r) {
+    try {
+      const d = JSON.parse(r.payload || "{}").deliveryCost || {};
+      return parseFloat((d.shippingCost || {}).value) || 0;
+    } catch { return 0; }
+  }
+  function _reviewFee(r) {
+    const o = _reviewOrderBlock(r);
+    const fee = parseFloat((o.totalMarketplaceFee || {}).value);
+    const basis = parseFloat((o.totalFeeBasisAmount || {}).value);
+    if (isNaN(fee)) return 0;
+    // One order can carry several lines, so take this line's share of the
+    // order-level fee rather than the whole thing.
+    const mine = (r.sale_price || 0) + _reviewPostage(r);
+    return (!isNaN(basis) && basis > 0) ? +(fee * (mine / basis)).toFixed(2) : fee;
+  }
+
+  function setReviewView(v) {
+    _reviewView = v === "slabs" ? "slabs" : "rows";
+    try { localStorage.setItem("mm-review-view", _reviewView); } catch {}
+    const body = document.getElementById("modal-body");
+    if (body) body.innerHTML = _reviewQueueHtml();
+  }
+
   function _reviewPickLabel(id, pick) {
     const wanted = pick.order_id ? `order:${pick.order_id}` : `inv:${pick.inventory_id}`;
     for (const sel of document.querySelectorAll(`[id^="rv-pick-${id}"]`)) {
@@ -6215,6 +6290,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openPresaleEditModal, _presaleEditCalc, _savePresaleEdit, addReviewPick, _reviewPickLabel,
+    setReviewView,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,

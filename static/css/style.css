@@ -173,6 +173,77 @@
   --font-display: var(--font);
 }
 
+[data-theme="holo"] {
+  /* Holo — the card-collector world rather than the accounting one. The
+     iridescence is spent ONLY on identity (wordmark, the hairline under the
+     hero figure), which is what leaves mint, amber and grey free to mean
+     margin, fee and cost wherever they appear. An accent that also encodes
+     data has no scarcity left to signal with. */
+  --bg:          #0c0d12;
+  --bg-card:     #14161f;
+  --bg-hover:    #1a1d28;
+  --bg-input:    #090a0f;
+  --bg-modal:    #14161f;
+  --bg-sidebar:  #0c0d12;
+
+  --sidebar-text:       #e7e8ee;
+  --sidebar-text-muted: #83869a;
+  --sidebar-active-bg:  #171a24;
+  --sidebar-active-text:#e7e8ee;
+
+  --b0:          #08090d;
+  --b1:          #1e2029;
+  --b2:          #262936;
+  --b3:          #333747;
+  --border:      #1e2029;
+
+  /* Mint is margin. It is the accent too, but only because profit IS the
+     subject — nothing decorative is allowed to borrow it. */
+  --accent:      #4fd1a5;
+  --accent-hi:   #6ee7d4;
+  --accent-dim:  rgba(79,209,165,.13);
+  --accent-glow: rgba(79,209,165,.06);
+  --on-accent:   #06251a;
+
+  --text:        #e7e8ee;
+  --t2:          #9aa0b8;
+  --t3:          #83869a;
+  --t4:          #5a5d70;
+  --t5:          #333747;
+
+  --green:       #4fd1a5;
+  --green2:      #35b88c;
+  --green-dim:   rgba(79,209,165,.13);
+  --red:         #ff6b81;
+  --red2:        #e04a62;
+  --red-dim:     rgba(255,107,129,.13);
+  /* Amber is the fee bite, and only ever that. */
+  --yellow:      #e0a03c;
+  --yellow-dim:  rgba(224,160,60,.14);
+  --blue:        #8fa9ff;
+  --blue-dim:    rgba(143,169,255,.13);
+  --purple:      #c99bff;
+  --purple-dim:  rgba(201,155,255,.13);
+
+  --shadow-sm:   0 1px 3px rgba(0,0,0,.5);
+  --shadow:      0 4px 18px rgba(0,0,0,.55);
+  --shadow-lg:   0 10px 36px rgba(0,0,0,.65);
+
+  --font-display: var(--font);
+}
+
+/* The one piece of decoration in Holo, used twice: the wordmark and the rule
+   under the hero figure. Three pixels tall is the entire budget. */
+.holo-rule {
+  height: 3px; width: 132px; border-radius: 99px; margin: 9px 0 12px;
+  background: linear-gradient(90deg, #6ee7d4, #8fa9ff 45%, #c99bff);
+}
+[data-theme="holo"] .sidebar-logo-text,
+[data-theme="holo"] .brand-name {
+  background: linear-gradient(92deg, #6ee7d4, #8fa9ff 42%, #c99bff);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
 /* ── Reset ──────────────────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html { height: 100%; }
@@ -2980,3 +3051,49 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 .fetch-row-title { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .fetch-row-meta { font-size:12px; color:var(--t3); margin-top:2px; display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
 .fetch-row-amt { font-variant-numeric:tabular-nums; font-weight:600; flex:0 0 auto; }
+
+/* ── eBay review queue: rows vs slabs ───────────────────────────────────────
+   Rows clear a backlog fastest. Slabs exist because a Pokemon set ships a
+   dozen products whose names differ by two words -- at row height they are
+   genuinely indistinguishable, and the picture is the only thing that tells
+   them apart before you commit a match. */
+.review-toolbar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-bottom: 12px;
+}
+.review-count { font-size: 12px; color: var(--t3); }
+.view-toggle { display: inline-flex; border: 1px solid var(--b2); border-radius: 8px; overflow: hidden; }
+.view-toggle .vt {
+  font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px;
+  background: transparent; color: var(--t3); border: 0; cursor: pointer;
+  transition: color .12s cubic-bezier(.23,1,.32,1), background .12s cubic-bezier(.23,1,.32,1);
+}
+.view-toggle .vt:hover { color: var(--text); }
+.view-toggle .vt.on { background: var(--bg-hover); color: var(--text); }
+.view-toggle .vt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.rv-title-row { display: flex; align-items: flex-start; gap: 10px; }
+.rv-thumb {
+  width: 38px; height: 38px; flex: none; object-fit: cover;
+  border-radius: 6px; background: var(--bg-input);
+  outline: 1px solid rgba(255,255,255,.10); outline-offset: -1px;
+}
+
+/* What eBay took and how much of it eBay keeps. Shown before any cost is
+   known, because the cost only arrives once the line is matched to an order. */
+.rv-strip { margin: 8px 0 2px; }
+.rv-bar { height: 4px; border-radius: 99px; background: var(--green-dim); overflow: hidden; }
+.rv-bar i { display: block; height: 100%; background: var(--yellow); }
+.rv-strip-l { display: block; font-size: 11px; color: var(--t3); margin-top: 4px; }
+.rv-strip-l b { color: var(--yellow); font-weight: 600; }
+
+.review-slabs {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px;
+}
+.review-slabs .ic { margin-bottom: 0 !important; display: flex; flex-direction: column; }
+/* Full title, wrapped -- truncating is what makes two set-mates look identical. */
+.review-slabs .ic-title { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }
+.review-slabs .rv-thumb { width: 54px; height: 54px; }
+.review-slabs .form-row { grid-template-columns: 1fr; }
+.review-slabs .form-group[style*="max-width"] { max-width: none !important; }
+

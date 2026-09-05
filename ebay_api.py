@@ -239,6 +239,29 @@ def search_active(app_token, query, env="sandbox", marketplace="EBAY_AU", limit=
     return items
 
 
+def listing_image(app_token, legacy_item_id, env="sandbox", marketplace="EBAY_AU"):
+    """The listing's own photo, by its legacy (classic) item id, or None.
+
+    getOrder returns no picture for a sold line, but every line carries its
+    legacyItemId, and Browse can look a listing up by exactly that. The photo it
+    returns is the one the seller uploaded — which is the point: a Pokemon set
+    ships a dozen products whose titles differ by two words, and the seller's own
+    photo is the only thing that tells them apart at a glance.
+    """
+    if not legacy_item_id:
+        return None
+    base = _urls(env)["browse"].replace("/item_summary/search", "/item/get_item_by_legacy_id")
+    qs = urllib.parse.urlencode({"legacy_item_id": str(legacy_item_id)})
+    try:
+        data = _browse_get(f"{base}?{qs}", app_token, marketplace)
+    except Exception:                       # noqa: BLE001 -- a missing picture is normal
+        return None
+    url = ((data.get("image") or {}).get("imageUrl")
+           or next((i.get("imageUrl") for i in (data.get("additionalImages") or [])
+                    if i.get("imageUrl")), None))
+    return url or None
+
+
 def search_sold(app_token, query, env="sandbox", marketplace="EBAY_AU", limit=10):
     """Sold/completed listings via the Marketplace Insights API (limited access)."""
     urls = _urls(env)

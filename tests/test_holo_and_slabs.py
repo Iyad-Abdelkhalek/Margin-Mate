@@ -1,0 +1,166 @@
+"""The Holo theme, and showing a queued sale as a slab with its own photo.
+
+Rows clear a backlog fastest, but a Pokemon set ships a dozen products whose
+titles differ by two words — "30th Celebration Poster Collection" against "30th
+Celebration Tech Sticker Collection" — and at row height they are genuinely
+indistinguishable. Matching the wrong one consumes the wrong FIFO lot, which is
+the expensive mistake this whole queue exists to prevent.
+
+The picture is what separates them, and eBay has the right one: not a retailer
+catalogue shot but the seller's own listing photo. getOrder never returns it,
+but every line carries legacyItemId and Browse can look a listing up by exactly
+that.
+"""
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CSS = (ROOT / "static" / "css" / "style.css").read_text(encoding="utf-8")
+JS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
+HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+
+
+# ── The theme is declared in three places and they must agree ─────────────────
+
+def test_holo_is_offered_everywhere_it_has_to_be():
+    """A theme lives in the CSS, the JS list, the server whitelist and the
+    picker. Miss one and it either cannot be chosen, cannot be saved, or saves
+    and then fails validation on the next load."""
+    import app as mm
+    assert '[data-theme="holo"]' in CSS, "no holo palette"
+    assert '"holo"' in JS, "holo missing from the JS theme list"
+    assert "holo" in mm._VALID_THEMES, "server would reject holo"
+    assert 'data-theme="holo"' in HTML, "no swatch to pick it with"
+
+
+def test_every_theme_the_server_accepts_has_a_palette():
+    import app as mm
+    for theme in mm._VALID_THEMES:
+        assert (f'[data-theme="{theme}"]' in CSS or theme == "money-ink"), \
+            f"{theme} is selectable but has no CSS"
+
+
+def test_holo_defines_the_tokens_the_app_actually_reads():
+    """A partial palette inherits the previous theme's values and renders as a
+    muddle of two."""
+    block = CSS.split('[data-theme="holo"]')[1].split("}")[0]
+    for token in ("--bg", "--bg-card", "--bg-sidebar", "--text", "--t2", "--t3",
+                  "--border", "--accent", "--green", "--red", "--yellow", "--purple"):
+        assert f"{token}:" in block, f"holo never sets {token}"
+
+
+def test_the_accent_and_the_fee_colour_are_different():
+    """Foil's mistake: mint was the brand accent AND the profit colour, so the
+    accent had no scarcity left to signal with. Margin, fee and cost each need
+    their own."""
+    block = CSS.split('[data-theme="holo"]')[1].split("}")[0]
+    accent = re.search(r"--accent:\s*([^;]+);", block).group(1).strip()
+    yellow = re.search(r"--yellow:\s*([^;]+);", block).group(1).strip()
+    assert accent != yellow
+
+
+# ── Rows vs slabs ─────────────────────────────────────────────────────────────
+
+def test_the_queue_offers_both_views():
+    assert "setReviewView" in JS
+    assert 'class="view-toggle"' in JS
+    assert "review-slabs" in CSS
+
+
+def test_the_chosen_view_survives_a_reload():
+    """It is a working preference, not a one-off — the queue is opened many
+    times over an evening."""
+    assert 'localStorage.getItem("mm-review-view")' in JS
+    assert 'localStorage.setItem("mm-review-view"' in JS
+
+
+def test_a_slab_shows_the_whole_title():
+    """Truncating is precisely what makes two set-mates look identical, so the
+    slab layout has to undo the row layout's ellipsis."""
+    block = CSS.split(".review-slabs .ic-title")[1].split("}")[0]
+    assert "white-space: normal" in block
+    assert "text-overflow: clip" in block
+
+
+def test_the_slab_thumbnail_prefers_the_sellers_own_photo():
+    """A retailer catalogue shot is often missing or wrong for a bundle listing;
+    the listing's own photo is the one that identifies it."""
+    assert "/api/ebay/listing-image?listing_id=" in JS
+    # and still falls back rather than leaving an empty tile
+    assert "/api/product-image?name=" in JS
+
+
+# ── The listing photo lookup ──────────────────────────────────────────────────
+
+def test_the_lookup_asks_browse_for_the_legacy_id():
+    import ebay_api
+    seen = {}
+
+    def fake(url, token, marketplace):
+        seen["url"] = url
+        return {"image": {"imageUrl": "https://i.ebayimg.com/x/s-l1600.jpg"}}
+
+    ebay_api._browse_get, real = fake, ebay_api._browse_get
+    try:
+        out = ebay_api.listing_image("tok", "198524995330", env="production")
+    finally:
+        ebay_api._browse_get = real
+    assert out == "https://i.ebayimg.com/x/s-l1600.jpg"
+    assert "get_item_by_legacy_id" in seen["url"]
+    assert "legacy_item_id=198524995330" in seen["url"]
+
+
+def test_a_listing_with_no_id_is_not_looked_up():
+    import ebay_api
+    assert ebay_api.listing_image("tok", None) is None
+    assert ebay_api.listing_image("tok", "") is None
+
+
+def test_a_failed_lookup_returns_nothing_rather_than_raising():
+    """A missing picture is ordinary. It must never take the queue down."""
+    import ebay_api
+
+    def boom(*a, **k):
+        raise RuntimeError("404: not found")
+
+    ebay_api._browse_get, real = boom, ebay_api._browse_get
+    try:
+        assert ebay_api.listing_image("tok", "1985") is None
+    finally:
+        ebay_api._browse_get = real
+
+
+def test_an_additional_image_is_used_when_the_main_one_is_absent():
+    import ebay_api
+
+    def fake(url, token, marketplace):
+        return {"additionalImages": [{"imageUrl": "https://i.ebayimg.com/alt.jpg"}]}
+
+    ebay_api._browse_get, real = fake, ebay_api._browse_get
+    try:
+        assert ebay_api.listing_image("tok", "1985") == "https://i.ebayimg.com/alt.jpg"
+    finally:
+        ebay_api._browse_get = real
+
+
+def test_a_cached_photo_is_served_without_asking_ebay_again(db):
+    """Twenty queued lines must not mean twenty lookups every time the modal
+    opens."""
+    import app as mm
+    db.cache_product("eBay", "198524995330", "https://i.ebayimg.com/cached.jpg")
+    r = mm.app.test_client().get("/api/ebay/listing-image?listing_id=198524995330")
+    assert r.status_code == 302
+    assert r.headers["Location"] == "https://i.ebayimg.com/cached.jpg"
+
+
+def test_a_remembered_miss_is_not_retried(db):
+    """A listing with no photo would otherwise be looked up on every open,
+    forever, for a picture that does not exist."""
+    import app as mm
+    db.cache_product("eBay", "111", "-")
+    assert mm.app.test_client().get("/api/ebay/listing-image?listing_id=111").status_code == 404
+
+
+def test_no_listing_id_is_a_quiet_404(db):
+    import app as mm
+    assert mm.app.test_client().get("/api/ebay/listing-image").status_code == 404

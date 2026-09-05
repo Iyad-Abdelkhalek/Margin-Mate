@@ -5,7 +5,8 @@ import logging
 import threading
 from datetime import datetime, timezone, timedelta
 
-from flask import Flask, jsonify, request, render_template, send_from_directory, Response
+from flask import (Flask, jsonify, request, render_template, send_from_directory,
+                   Response, redirect)
 from flask_cors import CORS
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -150,7 +151,7 @@ def _wait_for_flask(port: int, timeout: float = 10.0) -> bool:
     return False
 
 
-_VALID_THEMES = ("money-ink", "daylight", "midnight")
+_VALID_THEMES = ("money-ink", "daylight", "midnight", "holo")
 _DEFAULT_PREFERENCES = {"currency": "AUD", "locale": "en-AU", "tax_rate": None,
                         "onboarding_complete": False, "theme": "money-ink",
                         "fx_margin_pct": 3.0,
@@ -846,6 +847,43 @@ def api_sync_push():
     return jsonify(result), (200 if result.get("ok") else 409)
 
 
+
+
+@app.route("/api/ebay/listing-image", methods=["GET"])
+def api_ebay_listing_image():
+    """Redirect to a sold listing's own eBay photo, cached by listing id.
+
+    Same contract as /api/product-image: a missing picture 404s quietly and the
+    UI drops the tile. Cached in product_cache under the "eBay" retailer so a
+    queue of twenty costs at most twenty lookups once, ever.
+    """
+    listing_id = (request.args.get("listing_id") or "").strip()
+    if not listing_id:
+        return ("", 404)
+
+    cached = database.get_cached_product("eBay", listing_id)
+    if cached == "-":                      # remembered miss; do not ask again
+        return ("", 404)
+    if cached:
+        return redirect(cached, code=302)
+
+    cfg = load_config()
+    ebay = cfg.get("ebay", {})
+    if not (ebay.get("client_id") and ebay.get("client_secret")):
+        return ("", 404)
+    try:
+        import ebay_api
+        # _ensure_app_token returns the token STRING and caches it with its
+        # expiry; get_app_token returns the whole response dict, which is what
+        # a Bearer header must never be handed.
+        token = _ensure_app_token(ebay)
+        url = ebay_api.listing_image(token, listing_id,
+                                     ebay.get("environment", "sandbox"))
+    except Exception as e:                 # noqa: BLE001 -- never break the queue
+        logging.getLogger("margin_mate").info("listing image lookup failed: %s", e)
+        return ("", 404)
+    database.cache_product("eBay", listing_id, url or "-")
+    return redirect(url, code=302) if url else ("", 404)
 
 
 @app.route("/api/product-image", methods=["GET"])
