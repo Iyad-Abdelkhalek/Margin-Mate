@@ -3398,6 +3398,22 @@ def add_review_item(source, ref, reason, **fields):
     return True
 
 
+def dismissed_refs(source="ebay"):
+    """The order lines already dismissed, as their refs.
+
+    Dismissal is remembered per LINE, not per listing. It used to be written
+    into ebay_match_map against the listing, so turning down one buyer's order
+    silently blocked every other order of the same listing — five real unshipped
+    sales went missing that way, because the same poster sold to several people.
+    """
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT ref FROM review_items WHERE source = ? AND status = 'dismissed'",
+        (source,)).fetchall()
+    conn.close()
+    return {r["ref"] for r in rows}
+
+
 def get_review_items(status="open"):
     conn = get_conn()
     rows = conn.execute("SELECT * FROM review_items WHERE status = ? ORDER BY id DESC",
@@ -3458,7 +3474,7 @@ def get_ebay_match(match_key):
     return dict(row) if row else None
 
 
-def dismiss_review_items(ids=None, shipped_only=False, remember=False):
+def dismiss_review_items(ids=None, shipped_only=False):
     """Close review items without recording a sale.
 
     `shipped_only` is the backlog case: everything eBay had already shipped was
@@ -3480,12 +3496,6 @@ def dismiss_review_items(ids=None, shipped_only=False, remember=False):
         hit.append(dict(r))
     for r in hit:
         conn.execute("UPDATE review_items SET status = 'dismissed' WHERE id = ?", (r["id"],))
-        if remember:
-            conn.execute(
-                "INSERT INTO ebay_match_map (match_key, ignored, note, created_at) "
-                "VALUES (?,1,?,?) ON CONFLICT(match_key) DO UPDATE SET ignored=1",
-                (ebay_match_key(r.get("sku"), r.get("listing_id"), r.get("title")),
-                 "dismissed from review", _now()))
     conn.commit()
     conn.close()
     return len(hit)
@@ -3504,11 +3514,8 @@ def find_inventory_for_ebay(sku=None, listing_id=None, title=None):
     # A decision the user already made beats every heuristic below -- that is
     # the whole point of asking them once.
     remembered = get_ebay_match(ebay_match_key(sku, listing_id, title))
-    if remembered:
-        if remembered.get("ignored"):
-            return None
-        if remembered.get("inventory_id"):
-            return remembered["inventory_id"]
+    if remembered and remembered.get("inventory_id"):
+        return remembered["inventory_id"]
 
     conn = get_conn()
     try:

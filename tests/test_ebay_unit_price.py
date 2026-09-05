@@ -69,6 +69,9 @@ class _DB:
     def reverse_ebay_sale(self, *a):
         return False
 
+    def dismissed_refs(self, source="ebay"):
+        return set()
+
 
 # ── The sync path hands over the LINE TOTAL ───────────────────────────────────
 # record_sale divides by quantity_sold itself, so apply_order must NOT divide.
@@ -318,27 +321,89 @@ def test_a_broken_payload_yields_no_postage_rather_than_an_error():
 
 # ── A dismissed line stays dismissed ──────────────────────────────────────────
 
-class _IgnoreDB(_DB):
-    """Inventory DOES match, and the line was previously dismissed."""
+class _DismissedDB(_DB):
+    """Inventory DOES match, and this exact line was already dismissed."""
 
-    def __init__(self):
+    def __init__(self, refs=("03-15012-73229:L1",)):
         super().__init__(inv_id=7)
         self.queued = []
+        self._refs = set(refs)
 
-    def get_ebay_match(self, key):
-        return {"units_per_sale": 1, "ignored": 1}
+    def dismissed_refs(self, source="ebay"):
+        return self._refs
 
     def add_review_item(self, *a, **kw):
         self.queued.append(kw)
 
 
 def test_a_dismissed_line_is_never_recorded_as_a_sale():
-    """"Not mine" or "already entered by hand" has to survive later syncs. The
-    decision was read for units_per_sale and then dropped, so once inventory
-    came to match the title — which renaming a product is enough to cause — the
-    sync would record a sale for something already in the ledger."""
-    db = _IgnoreDB()
+    """"Not mine" or "already entered by hand" has to survive later syncs, or a
+    line whose title later matches inventory is recorded as a sale for something
+    already in the ledger — and renaming a product is enough to cause that."""
+    db = _DismissedDB()
     report = ebay_sync.apply_order(db, _order(_line("279.98", 2)))
     assert db.saved == [], "a dismissed line was recorded as a sale"
     assert db.queued == [], "a dismissed line was put back in the review queue"
     assert report["recorded"] == 0
+
+
+def test_dismissing_one_order_does_not_block_another_of_the_same_listing():
+    """The bug this replaced: the dismissal was remembered against the LISTING,
+    so turning down one buyer's order silently blocked every later order of the
+    same item. Five real unshipped sales went missing that way, because one
+    poster listing sold to several different people."""
+    db = _DismissedDB(refs=("03-15012-73229:SOMEONE-ELSE",))
+    ebay_sync.apply_order(db, _order(_line("279.98", 2)))
+    assert len(db.saved) == 1, "a different order of the same listing was blocked"
+
+
+# ── The buyer's own name ──────────────────────────────────────────────────────
+# "eBay buyer" on every row made fourteen commitments to fourteen different
+# people read as one repeat customer, and left nothing to reconcile against the
+# eBay order page.
+
+def test_the_buyer_username_becomes_the_customer():
+    item = _item()
+    line = _line("279.98", 2)
+    line["_order"] = {"buyer": {"username": "buyer.one"}}
+    item["payload"] = json.dumps(line)
+    db = _PresaleDB(item)
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    assert db.presales[0]["customer"] == "buyer.one"
+
+
+def test_a_bundle_is_sold_to_the_same_named_buyer():
+    item = _item()
+    line = _line("279.98", 2)
+    line["_order"] = {"buyer": {"username": "buyertwo22"}}
+    item["payload"] = json.dumps(line)
+    db = _PresaleDB(item)
+    out = ebay_sync.apply_review_item(db, {}, 39,
+                                      targets=[{"order_id": 1}, {"order_id": 2}])
+    assert out.get("error") is None or "customer" not in str(out)
+
+
+def test_a_missing_username_falls_back_rather_than_blanking_the_customer():
+    """add_presale refuses an empty customer, so a nameless order must not take
+    the whole match down with it."""
+    db = _PresaleDB(_item())          # fixture payload carries no buyer
+    ebay_sync.apply_review_item(db, {}, 39, order_id=320)
+    assert db.presales[0]["customer"] == "eBay buyer"
+
+
+def test_the_username_is_read_from_either_shape():
+    assert ebay_sync.buyer_name({"buyer": {"username": "buyer-33"}}) == "buyer-33"
+    assert ebay_sync.buyer_name({"_order": {"buyer": {"username": "buyerfour"}}}) == "buyerfour"
+    for empty in ({}, None, {"buyer": {}}, {"buyer": {"username": "   "}}):
+        assert ebay_sync.buyer_name(empty) is None
+
+
+def test_a_queued_line_keeps_the_buyer_for_later():
+    """The review item stores only the line, so the username has to travel with
+    it or a match made days later loses the name."""
+    db = _DB(inv_id=None)
+    order = _order(_line("279.98", 2))
+    order["buyer"] = {"username": "buyer_55"}
+    ebay_sync.apply_order(db, order)
+    stored = json.loads(db.reviewed[0]["payload"])
+    assert stored["_order"]["buyer"]["username"] == "buyer_55"

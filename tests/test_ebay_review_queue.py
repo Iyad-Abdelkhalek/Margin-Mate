@@ -53,10 +53,16 @@ def test_a_remembered_decision_beats_a_wrong_exact_title(db):
     assert db.find_inventory_for_ebay(title="Decoy") == right
 
 
-def test_an_ignored_listing_stays_unmatched(db):
-    _inv(db, "Some Single Card")
-    db.remember_ebay_match(db.ebay_match_key(title="Some Single Card"), ignored=1)
-    assert db.find_inventory_for_ebay(title="Some Single Card") is None
+def test_a_dismissal_no_longer_hides_a_whole_listing(db):
+    """Dismissing used to be remembered against the LISTING, which meant turning
+    down one buyer's order silently blocked every later order of the same item.
+    One poster listing sold to several different people and five real unshipped
+    sales went missing. A dismissal is per line now (review_items.status), so
+    the listing itself stays matchable."""
+    inv_id = _inv(db, "Some Single Card")
+    item = _queued(db, "Some Single Card")
+    db.dismiss_review_items(ids=[item["id"]])
+    assert db.find_inventory_for_ebay(title="Some Single Card") == inv_id
 
 
 def test_the_key_survives_whitespace_edits_on_ebay(db):
@@ -93,11 +99,15 @@ def test_a_part_shipped_order_is_judged_per_line(db):
     assert [r["title"] for r in db.get_review_items()] == ["Line B waiting"]
 
 
-def test_dismissing_can_remember_so_it_stops_coming_back(db):
+def test_a_dismissed_line_stays_dismissed(db):
+    """It still does not come back — the line's own status is what remembers it,
+    and add_review_item is idempotent on the ref, so a later sync cannot reopen
+    it. Nothing is recorded about the listing."""
     item = _queued(db, "Card Single I Do Not Track", shipped=True)
-    db.dismiss_review_items(ids=[item["id"]], remember=True)
-    assert db.find_inventory_for_ebay(title="Card Single I Do Not Track") is None
-    assert db.get_ebay_match(db.ebay_match_key(title="Card Single I Do Not Track"))["ignored"] == 1
+    db.dismiss_review_items(ids=[item["id"]])
+    assert db.get_review_items("open") == []
+    assert item["ref"] in db.dismissed_refs()
+    assert db.get_ebay_match(db.ebay_match_key(title="Card Single I Do Not Track")) is None
 
 
 def test_dismissing_records_no_sale(db):
@@ -160,7 +170,7 @@ def test_matching_remembers_so_the_next_sync_is_automatic(db):
     assert db.find_inventory_for_ebay(listing_id="L1", title=title) == inv_id
 
 
-def test_dismissing_from_review_records_nothing_and_remembers(db):
+def test_dismissing_from_review_records_nothing_and_stays_dismissed(db):
     import ebay_sync
     _inv(db, "Something")
     item = _queued(db, "A Single I Do Not Track")
@@ -170,7 +180,10 @@ def test_dismissing_from_review_records_nothing_and_remembers(db):
     assert out == {"dismissed": 1}
     assert db.get_sales() == []
     assert db.get_review_items() == []
-    assert db.get_ebay_match(db.ebay_match_key(title="A Single I Do Not Track"))["ignored"] == 1
+    # Only this line is settled. Nothing is remembered about the listing, so
+    # another buyer's order for the same item still comes up to be matched.
+    assert db.get_ebay_match(db.ebay_match_key(title="A Single I Do Not Track")) is None
+    assert item["ref"] in db.dismissed_refs()
 
 
 def test_a_failed_refetch_leaves_the_item_queued(db):

@@ -1852,8 +1852,7 @@ def api_dismiss_shipped_review_items():
     double the ledger. Judged per line, so a part-shipped order keeps the line
     still sitting on the shelf.
     """
-    n = database.dismiss_review_items(shipped_only=True,
-                                      remember=bool((request.json or {}).get("remember")))
+    n = database.dismiss_review_items(shipped_only=True)
     return jsonify({"dismissed": n})
 
 

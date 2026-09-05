@@ -42,6 +42,23 @@ def buyer_postage(item):
     return _money(_payload_of(item), "deliveryCost", "shippingCost") or 0.0
 
 
+def buyer_name(order_or_line):
+    """The buyer's eBay username, or None.
+
+    Worth carrying: "eBay buyer" on every presale row makes eleven commitments
+    to eleven different people look like one repeat customer, and the username
+    is what the eBay order page shows, so the two can actually be reconciled.
+
+    Reads from either an order (buyer.username) or a queued line's stored
+    _order block, which is where a review item keeps it.
+    """
+    node = order_or_line or {}
+    name = ((node.get("buyer") or {}).get("username")
+            or ((node.get("_order") or {}).get("buyer") or {}).get("username"))
+    name = (name or "").strip()
+    return name or None
+
+
 def _payload_of(item):
     payload = item.get("payload")
     if isinstance(payload, str):
@@ -231,6 +248,7 @@ def apply_order(db, order, cfg=None):
     track_no, carrier = tracking(order)
     sale_date = (order.get("creationDate") or "")[:10]
     report = {"recorded": 0, "updated": 0, "review": 0, "reversed": 0}
+    dismissed = db.dismissed_refs()
 
     for line in order.get("lineItems") or []:
         line_id = line.get("lineItemId")
@@ -247,12 +265,14 @@ def apply_order(db, order, cfg=None):
         qty *= max(1, per_unit)
 
         # A line the user dismissed is settled: "not mine", or already entered
-        # by hand. Only the review queue honoured that; here the decision was
-        # read for units_per_sale and then ignored, so if inventory ever came to
-        # match the title the next sync would record the sale anyway -- silently
-        # doubling something already in the ledger. Renaming products is enough
-        # to bring that about, which is exactly what happened to the Kmart rows.
-        if (remembered or {}).get("ignored"):
+        # by hand. Without this the next sync would record the sale anyway if
+        # inventory ever came to match the title -- silently doubling something
+        # already in the ledger, and renaming a product is enough to cause it.
+        #
+        # Keyed on the LINE, not the listing. The old listing-wide ignore meant
+        # turning down one buyer's order blocked every later order of the same
+        # listing, which lost five real unshipped sales.
+        if ref in dismissed:
             continue
 
         if is_reversed(order):
@@ -278,6 +298,7 @@ def apply_order(db, order, cfg=None):
                 payload=json.dumps({**line, "_order": {
                     "totalMarketplaceFee": order.get("totalMarketplaceFee"),
                     "totalFeeBasisAmount": order.get("totalFeeBasisAmount"),
+                    "buyer": {"username": buyer_name(order)},
                 }}))
             report["review"] += 1
             continue
@@ -364,7 +385,7 @@ def _apply_bundle(db, cfg, item, key, targets):
                       "quantity": qty})
     try:
         result = db.add_presale_bundle({
-            "customer": "eBay buyer",
+            "customer": buyer_name(_payload_of(item)) or "eBay buyer",
             "platform": "eBay",
             "payment_type": "full",
             "notes": f"eBay {(item.get('ref') or '').split(':')[0]}",
@@ -419,7 +440,8 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
         units_per_sale = one.get("units_per_sale") or units_per_sale
 
     if ignore or not (inventory_id or order_id):
-        db.remember_ebay_match(key, ignored=1, note="dismissed from review")
+        # Just this line. Nothing is remembered about the listing, so another
+        # buyer's order for the same item still comes up to be matched.
         db.resolve_review_item(item_id, "dismissed")
         return {"dismissed": 1}
 
@@ -450,7 +472,7 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
             db.add_presale({
                 "order_id": int(order_id),
                 "product_name": item.get("title"),
-                "customer": "eBay buyer",
+                "customer": buyer_name(_payload_of(item)) or "eBay buyer",
                 "quantity": qty,
                 "sale_price": unit_price,
                 "payment_type": "full",

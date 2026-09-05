@@ -4247,7 +4247,7 @@ const App = (() => {
   async function dismissShippedReviews() {
     if (!confirm("Dismiss every eBay line that has already shipped? " + "Use this when you already recorded those sales by hand.")) return;
     try {
-      const r = await api.post("/api/review-items/dismiss-shipped", { remember: true });
+      const r = await api.post("/api/review-items/dismiss-shipped", {});
       toast(`Dismissed ${r.dismissed} already-shipped lines`, "success");
       _reviewItems = await api.get("/api/review-items");
       document.getElementById("modal-body").innerHTML = _reviewQueueHtml();
