@@ -1232,6 +1232,30 @@ const App = (() => {
     return `<span class="ic-badge ${cls}">${esc(platform)}</span>`;
   }
 
+  // Cost, the fee bite, and what is left — as one strip. In reselling the only
+  // number that matters is the gap between two others, and fees eat it
+  // invisibly: an $8.00 sale keeping $1.05 reads as an ordinary row of figures
+  // and reads as obviously bad as a bar. Shared by sales, presales and stock so
+  // the same three colours mean the same three things everywhere.
+  function spreadBar(cost, fee, net) {
+    cost = Math.max(0, cost || 0); fee = Math.max(0, fee || 0);
+    const gain = Math.max(0, net || 0);
+    const total = cost + fee + gain;
+    if (total <= 0) return "";
+    const pct = v => (v / total * 100).toFixed(1) + "%";
+    const loss = (net || 0) < 0;
+    return `<div class="spread-bar" role="img"
+      aria-label="cost ${fmtMoney(cost)}, fee ${fmtMoney(fee)}, ${loss ? "loss" : "profit"} ${fmtMoney(net || 0)}">
+      <i class="sb-cost" style="width:${pct(cost)}"></i>
+      <i class="sb-fee" style="width:${pct(fee)}"></i>
+      <i class="${loss ? "sb-loss" : "sb-net"}" style="width:${pct(gain)}"></i>
+    </div>`;
+  }
+
+  // Below about a fifth, a sale is barely worth the postage run — and that is
+  // exactly the case that looks unremarkable as a number.
+  function marginClass(m) { return m < 0 ? "red" : m < 0.10 ? "red" : m < 0.20 ? "yellow" : "green"; }
+
   function renderSalesList(elId, sales) {
     const el = document.getElementById(elId);
     if (!el) return;
@@ -1269,6 +1293,12 @@ const App = (() => {
           <span class="ic-date">${fmtDate(s.sale_date)}</span>
         </div>
         <p class="ic-title">${esc(s.product_name || "—")}${s.quantity_sold > 1 ? ` <span style="font-size:13px;font-weight:400;color:var(--t3)">×${s.quantity_sold}</span>` : ""}</p>
+        ${spreadBar(cost, (s.fees || 0) + (s.shipping_cost || 0), profit)}
+        <p class="spread-legend">
+          <span>cost ${fmtMoney(cost)}</span>
+          ${(s.fees || 0) ? `<span class="yellow">fee ${fmtMoney(s.fees)}</span>` : ""}
+          <span class="${marginClass(margin)}">${(margin * 100).toFixed(0)}% margin</span>
+        </p>
         <div class="ic-stats">
           <div class="ic-stat">
             <span class="ic-stat-label">Revenue</span>
@@ -2689,6 +2719,16 @@ const App = (() => {
               + (sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : "")
               : ""}
           </div>
+        </div>
+        <div class="fetch-row-spread">
+          ${spreadBar(sum("total_cost"), sum("fees") + sum("shipping_cost"), sum("profit"))}
+          <span class="spread-legend">
+            <span>cost ${fmtMoney(sum("total_cost"))}</span>
+            ${sum("fees") ? `<span class="yellow">fee ${fmtMoney(sum("fees"))}</span>` : ""}
+            ${(() => { const r = sum("total_received");
+                       const m = r > 0 ? sum("profit") / r : 0;
+                       return `<span class="${marginClass(m)}">${(m * 100).toFixed(0)}%</span>`; })()}
+          </span>
         </div>
         <div class="fetch-row-amt ${sum("profit") < 0 ? "red" : "green"}"
              title="${g.some(x => x.shipping_unknown)
@@ -6334,7 +6374,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openPresaleEditModal, _presaleEditCalc, _savePresaleEdit, addReviewPick, _reviewPickLabel,
-    setReviewView, _thumbFallback,
+    setReviewView, _thumbFallback, spreadBar,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,

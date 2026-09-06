@@ -3056,6 +3056,33 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 .fetch-row-amt { font-variant-numeric:tabular-nums; font-weight:600; flex:0 0 auto; }
 
 
+
+/* ── The spread bar ─────────────────────────────────────────────────────────
+   Cost, the fee bite, and what is left. Three colours that mean the same three
+   things on every screen: grey is what it cost, amber is what the marketplace
+   took, mint is what reached you. A thin sale looks unremarkable as figures
+   and unmistakable as a bar. */
+.spread-bar { display: flex; height: 5px; border-radius: 99px; overflow: hidden;
+  background: var(--b1); margin: 2px 0 6px; }
+.spread-bar i { display: block; height: 100%; }
+.sb-cost { background: var(--t4); }
+.sb-fee  { background: var(--yellow); }
+.sb-net  { background: var(--green); }
+.sb-loss { background: var(--red); }
+.spread-legend { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 10px;
+  font-size: 11px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.spread-legend .yellow { color: var(--yellow); }
+.spread-legend .green  { color: var(--green); }
+.spread-legend .red    { color: var(--red); }
+
+/* On a presale row the strip sits between the description and the figure, so
+   it is narrow and its legend runs inline rather than wrapping. */
+.fetch-row-spread { flex: 0 0 132px; min-width: 0; }
+.fetch-row-spread .spread-bar { margin: 0 0 4px; }
+.fetch-row-spread .spread-legend { gap: 7px; margin: 0; font-size: 10.5px; }
+@media (max-width: 720px) { .fetch-row-spread { display: none; } }
+
+
 /* ── The money hero ─────────────────────────────────────────────────────────
    One figure leads: the answer to "am I ahead". The parts beneath it exist
    because this is two businesses — resale and the cook service — and no screen

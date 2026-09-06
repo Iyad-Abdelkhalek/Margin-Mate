@@ -230,3 +230,53 @@ def test_the_title_never_lands_inside_an_event_handler():
     assert not re.search(r'onerror="[^"]*r\.title', seg)
     assert "esc(fallback)" in seg
     assert "_thumbFallback" in JS
+
+
+# ── The spread bar ────────────────────────────────────────────────────────────
+# Cost, the fee bite, and what is left. Three colours meaning the same three
+# things on every screen. A thin sale reads as an ordinary row of figures and
+# reads as obviously bad as a bar — which matters, because on this ledger six
+# sales are at a loss and five more are under 20%, and nothing said so before.
+
+def test_the_spread_bar_is_shared_not_reimplemented():
+    """One helper, so grey/amber/mint cannot come to mean different things on
+    different screens."""
+    assert JS.count("function spreadBar(") == 1
+    assert JS.count("spreadBar(") >= 3          # defined once, used on sales and presales
+
+
+def test_the_bar_splits_cost_fee_and_profit():
+    block = JS.split("function spreadBar(")[1][:900]
+    for cls in ("sb-cost", "sb-fee", "sb-net", "sb-loss"):
+        assert cls in block, f"{cls} missing from the bar"
+    for cls in ("sb-cost", "sb-fee", "sb-net", "sb-loss"):
+        assert f".{cls}" in CSS, f"{cls} has no colour"
+
+
+def test_a_loss_is_drawn_differently_from_a_profit():
+    """A negative margin must not render as a green segment."""
+    block = JS.split("function spreadBar(")[1][:900]
+    assert 'loss ? "sb-loss" : "sb-net"' in block
+
+
+def test_the_bar_survives_a_sale_with_no_figures():
+    """Dividing by a zero total would produce NaN widths and an invisible bar."""
+    block = JS.split("function spreadBar(")[1][:900]
+    assert "if (total <= 0) return" in block
+
+
+def test_a_thin_margin_is_coloured_not_just_printed():
+    """The whole point: 13% looks unremarkable as a number."""
+    assert "function marginClass(" in JS
+    block = JS.split("function marginClass(")[1][:200]
+    assert "0.20" in block and "0.10" in block
+
+
+def test_the_bar_is_described_for_screen_readers():
+    block = JS.split("function spreadBar(")[1][:900]
+    assert 'role="img"' in block and "aria-label" in block
+
+
+def test_sales_and_presales_both_show_it():
+    assert "spreadBar(cost," in JS                    # sales card
+    assert 'spreadBar(sum("total_cost")' in JS        # presale row
