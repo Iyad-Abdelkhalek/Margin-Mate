@@ -562,6 +562,19 @@ const App = (() => {
       title="Releases ${fmtDate(o.release_date)}">lands ${fmtDate(o.release_date)}${when ? ` (${when})` : ""}</span>`;
   }
 
+  // How much of an order is already spoken for. Stock you have bought but
+  // already sold is not stock you can sell again, and the Orders list was the
+  // one place that still counted it as if it were.
+  function commitChip(o) {
+    const presold = o.presold || 0;
+    if (!presold) return "";
+    const ordered = Math.max(1, o.quantity || 1);
+    const left = Math.max(0, ordered - presold);
+    return `<span class="order-meta-sep">·</span><span class="order-commit${left ? "" : " order-commit--full"}"
+      title="${presold} of ${ordered} already sold to a customer">${presold}/${ordered} sold${
+      left ? ` · ${left} free` : ""}</span>`;
+  }
+
   function daysUntil(dateStr) {
     const d = new Date(dateStr);
     if (isNaN(d)) return null;
@@ -592,6 +605,7 @@ const App = (() => {
             ${o.order_date   ? `<span class="order-date-m">${fmtDate(o.order_date)}</span>` : ""}
             ${o.quantity > 1 ? `<span class="order-meta-sep">·</span><span class="order-date-m">×${o.quantity}</span>` : ""}
             ${releaseChip(o)}
+            ${commitChip(o)}
           </div>
         </div>
         <div class="order-right">
@@ -4487,9 +4501,12 @@ const App = (() => {
 
   async function loadExpenses() {
     try {
-      const [items, stats] = await Promise.all([
+      // Overall stats too: an expense total means little on its own, and a lot
+      // next to the profit it comes out of.
+      const [items, stats, overall] = await Promise.all([
         api.get("/api/expenses"),
         api.get("/api/expenses/stats"),
+        api.get("/api/stats").catch(() => null),
       ]);
       const search = (document.getElementById("exp-search")?.value || "").toLowerCase();
       const cat    = document.getElementById("exp-category-filter")?.value || "";
@@ -4497,21 +4514,49 @@ const App = (() => {
         (!search || e.description.toLowerCase().includes(search) || (e.notes||"").toLowerCase().includes(search)) &&
         (!cat || e.category === cat)
       );
-      _renderExpenseStats(stats);
+      _renderExpenseStats(stats, overall);
       _renderExpenses();
     } catch(e) { toast("Failed to load expenses", "error"); }
   }
 
-  function _renderExpenseStats(s) {
+  // Running costs are only meaningful against what they come out of. $1,438 is
+  // a number; "46% of everything resale made" is a decision.
+  const EXP_SEGMENT = ["exp-a", "exp-b", "exp-c", "exp-d", "exp-e"];
+
+  function _renderExpenseStats(s, overall) {
     const el = document.getElementById("expense-stats");
     if (!el) return;
-    const cards = [
-      { label: "Total Expenses", value: fmtMoney(s.total), icon: "↓", cls: "red", accentCls: "stat-card--cancel stat-card--glow" },
-      ...s.by_category.slice(0, 4).map(c => ({
-        label: c.category, value: fmtMoney(c.total), icon: "−", cls: "", accentCls: "stat-card--total"
-      })),
-    ];
-    el.innerHTML = cards.map((c, i) => statCard(c, i)).join("");
+    const total = s.total || 0;
+    const cats = (s.by_category || []).filter(c => (c.total || 0) > 0);
+    const bar = total > 0 ? `
+      <div class="exp-bar" role="img" aria-label="${cats.map(c =>
+          `${c.category} ${fmtMoney(c.total)}`).join(", ")}">
+        ${cats.map((c, i) => `<i class="${EXP_SEGMENT[i % EXP_SEGMENT.length]}"
+             style="width:${(c.total / total * 100).toFixed(1)}%"></i>`).join("")}
+      </div>
+      <div class="exp-legend">
+        ${cats.map((c, i) => `<span class="exp-key">
+          <i class="${EXP_SEGMENT[i % EXP_SEGMENT.length]}"></i>${esc(c.category)}
+          <b>${fmtMoney(c.total)}</b></span>`).join("")}
+      </div>` : "";
+
+    const gross = overall ? (overall.product_profit || 0) + (overall.bot_income || 0) : 0;
+    const share = gross > 0 ? total / gross : 0;
+    const against = gross > 0 ? `
+      <p class="exp-against">
+        <b class="${share >= 0.5 ? "red" : share >= 0.3 ? "yellow" : ""}">${(share * 100).toFixed(0)}%</b>
+        of everything resale and the cook service earned before expenses
+        (${fmtMoney(gross)})
+      </p>` : "";
+
+    el.classList.remove("stat-row");
+    el.innerHTML = `
+      <div class="exp-hero">
+        <p class="mh-label">Running costs · all time</p>
+        <p class="mh-figure red">${fmtMoney(total)}</p>
+        ${against}
+        ${bar}
+      </div>`;
   }
 
   const CAT_BADGE_CLS = {
@@ -4648,15 +4693,19 @@ const App = (() => {
     try {
       // All of it in one flight — the analytics half no longer waits on a
       // second tab switch.
-      const [s, fy, profit, inv, chartData] = await Promise.all([
+      const [s, fy, overall, profit, inv, chartData] = await Promise.all([
         api.get(`/api/summary?year=${_summaryYear}&month=${_summaryMonth}`),
         api.get(`/api/summary/fy?year=${_summaryYear}&month=${_summaryMonth}`),
+        // The FY endpoint reports gross_profit with fees ALREADY netted off, so
+        // revenue - gross_profit is cost PLUS fees, not cost. /api/stats keeps
+        // the two apart, which is the only way to label either line honestly.
+        api.get("/api/stats").catch(() => null),
         api.get("/api/analytics/profit").catch(() => null),
         api.get("/api/analytics/inventory").catch(() => null),
         Promise.all(chartMonths.map(({ y, m }) =>
           api.get(`/api/summary?year=${y}&month=${m}`).catch(() => null))),
       ]);
-      el.innerHTML = _renderSummary(s, fy)
+      el.innerHTML = _renderReceipt(s, fy, overall) + _renderSummary(s, fy)
         + (profit && inv ? _renderAnalytics(profit, inv) : "");
       _drawSummaryChart(chartMonths, chartData);
       if (profit && inv) _drawAgeChart(inv.age_buckets);
@@ -4723,6 +4772,50 @@ const App = (() => {
         },
       },
     });
+  }
+
+  // Every figure that makes up the profit, on one strip, in the order an
+  // accountant reads it — and with the cook service on the same page as resale,
+  // which no screen did before. Two columns because "is this month good" and
+  // "is this year good" are different questions and the month alone answers
+  // neither.
+  function _renderReceipt(s, fy, overall) {
+    const money = v => (v == null ? "—" : fmtMoney(v));
+    const signed = v => (v > 0 ? "+" : "") + fmtMoney(v);
+    const line = (label, monthVal, fyVal, cls) => `
+      <div class="rc-line">
+        <span class="rc-label">${label}</span>
+        <span class="rc-v ${cls || ""}">${monthVal}</span>
+        <span class="rc-v ${cls || ""}">${fyVal}</span>
+      </div>`;
+
+    // The FY endpoint reports the totals it keeps; the parts it does not break
+    // out are left blank rather than guessed at from the month.
+    return `
+      <div class="receipt">
+        <div class="rc-head">
+          <span class="rc-label">${MONTH_NAMES[_summaryMonth - 1]} ${_summaryYear} · vs year</span>
+          <span class="rc-col">Month</span>
+          <span class="rc-col">${esc(fy.fy_label || "Year")}</span>
+        </div>
+        ${line("Resale revenue", money(s.revenue), money(fy.revenue))}
+        ${line("Cost of goods", "−" + money(s.cogs),
+               overall ? "−" + money(overall.cost) : "", "yellow")}
+        ${line("Selling fees", "−" + money(s.fees_total),
+               overall ? "−" + money(fy.revenue - fy.gross_profit - overall.cost) : "",
+               "yellow")}
+        ${s.shipping_out ? line("Postage out", "−" + money(s.shipping_out), "", "yellow") : ""}
+        ${line("Bot / cook income", signed(s.bot_income || 0), signed(fy.bot_income || 0), "green")}
+        ${line("Expenses", "−" + money(s.expenses_total), "−" + money(fy.expenses_total), "yellow")}
+        <div class="rc-line rc-total">
+          <span class="rc-label">Net</span>
+          <span class="rc-v ${s.net_profit < 0 ? "red" : "green"}">${money(s.net_profit)}</span>
+          <span class="rc-v ${fy.net_profit < 0 ? "red" : "green"}">${money(fy.net_profit)}</span>
+        </div>
+        <p class="rc-foot">${s.sales_count} sale${s.sales_count === 1 ? "" : "s"} ·
+          ${s.units_sold} unit${s.units_sold === 1 ? "" : "s"} ·
+          margin ${s.revenue > 0 ? (s.net_profit / s.revenue * 100).toFixed(1) : "0.0"}%</p>
+      </div>`;
   }
 
   function _renderSummary(s, fy) {
@@ -6374,7 +6467,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openPresaleEditModal, _presaleEditCalc, _savePresaleEdit, addReviewPick, _reviewPickLabel,
-    setReviewView, _thumbFallback, spreadBar,
+    setReviewView, _thumbFallback, spreadBar, commitChip,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,

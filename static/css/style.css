@@ -1042,6 +1042,16 @@ textarea.input {
   background: var(--yellow-dim);
 }
 
+/* How much of an order is already sold. Stock bought but already committed is
+   not stock you can sell again, and this list was the last place still
+   counting it as though it were. */
+.order-commit {
+  font-size: 11px; font-weight: 600; color: var(--green);
+  background: var(--green-dim); border-radius: 4px; padding: 1px 6px;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.order-commit--full { color: var(--t3); background: var(--b1); }
+
 .order-right {
   display: flex;
   align-items: center;
@@ -3055,6 +3065,72 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 .fetch-row-meta { font-size:12px; color:var(--t3); margin-top:2px; display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
 .fetch-row-amt { font-variant-numeric:tabular-nums; font-weight:600; flex:0 0 auto; }
 
+
+
+
+
+/* ── Expenses ───────────────────────────────────────────────────────────────
+   A running-cost total means little alone and a lot beside the profit it comes
+   out of. The bar is composition, not five separate cards — the question is
+   which category dominates, and cards make that a reading exercise. */
+.exp-hero { padding: 4px 0 20px; border-bottom: 1px solid var(--b1); margin-bottom: 20px; }
+.exp-against { font-size: 13px; color: var(--t3); margin: 8px 0 14px; max-width: 60ch; }
+.exp-against b { font-family: var(--font-mono, monospace); font-size: 15px; color: var(--text); }
+.exp-against b.red { color: var(--red); }
+.exp-against b.yellow { color: var(--yellow); }
+.exp-bar { display: flex; height: 10px; border-radius: 99px; overflow: hidden;
+  background: var(--b1); max-width: 620px; }
+.exp-bar i { display: block; height: 100%; }
+.exp-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; }
+.exp-key { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--t3); }
+.exp-key i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.exp-key b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* One hue, stepped — categories are parts of a whole, not unrelated things, so
+   they read as one quantity split up rather than five competing colours. */
+.exp-a { background: var(--red); }
+.exp-b { background: var(--yellow); }
+.exp-c { background: var(--t3); }
+.exp-d { background: var(--t4); }
+.exp-e { background: var(--b3); }
+
+
+/* ── The receipt ────────────────────────────────────────────────────────────
+   Every figure that makes up the profit on one strip, in the order an
+   accountant reads it, with the month beside the year — because "was this month
+   good" and "was this year good" are different questions. Dotted rules and
+   lining figures because it is a docket, not a dashboard. */
+.receipt {
+  border: 1px solid var(--b2); border-radius: 10px; padding: 16px 18px;
+  background: var(--bg-card); margin-bottom: 18px; max-width: 620px;
+}
+.rc-head, .rc-line {
+  display: grid; grid-template-columns: 1fr 108px 108px; gap: 10px;
+  align-items: baseline;
+}
+.rc-head { padding-bottom: 8px; border-bottom: 1px solid var(--b2); margin-bottom: 6px; }
+.rc-col {
+  font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--t3); text-align: right;
+}
+.rc-line { padding: 5px 0; border-bottom: 1px dotted var(--b2); }
+.rc-label { font-size: 13px; color: var(--t2); }
+.rc-v {
+  font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px;
+  text-align: right; font-variant-numeric: tabular-nums; color: var(--text);
+}
+.rc-v.yellow { color: var(--yellow); }
+.rc-v.green  { color: var(--green); }
+.rc-v.red    { color: var(--red); }
+.rc-total { border-bottom: 0; border-top: 1px solid var(--b3); margin-top: 4px; padding-top: 9px; }
+.rc-total .rc-label { font-size: 13px; font-weight: 600; color: var(--text);
+  letter-spacing: .06em; text-transform: uppercase; }
+.rc-total .rc-v { font-size: 17px; font-weight: 700; }
+.rc-foot { margin: 10px 0 0; font-size: 11.5px; color: var(--t3);
+  font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .rc-head, .rc-line { grid-template-columns: 1fr 84px 84px; gap: 7px; }
+  .rc-label { font-size: 12px; }
+}
 
 
 /* ── The spread bar ─────────────────────────────────────────────────────────

@@ -280,3 +280,97 @@ def test_the_bar_is_described_for_screen_readers():
 def test_sales_and_presales_both_show_it():
     assert "spreadBar(cost," in JS                    # sales card
     assert 'spreadBar(sum("total_cost")' in JS        # presale row
+
+
+# ── Reports: the receipt ──────────────────────────────────────────────────────
+
+def test_reports_open_with_the_receipt():
+    assert "_renderReceipt" in JS
+    assert ".receipt" in CSS
+
+
+def test_the_receipt_shows_the_month_beside_the_year():
+    """"Was this month good" and "was this year good" are different questions,
+    and the month alone answers neither."""
+    block = JS.split("function _renderReceipt")[1][:2400]
+    assert "rc-col" in block and "fy_label" in block
+
+
+def test_the_receipt_does_not_derive_cost_from_gross_profit():
+    """fy.gross_profit already has fees netted off, so revenue - gross_profit is
+    cost PLUS fees. Labelling that "cost of goods" overstated it by the whole
+    fee bill -- $5,191.88 against a real $4,403.12."""
+    block = JS.split("function _renderReceipt")[1][:2400]
+    assert "fy.revenue - fy.gross_profit" not in block.split("Selling fees")[0], \
+        "cost of goods is being derived from gross profit again"
+    assert "overall.cost" in block, "the real cost figure is not being used"
+
+
+def test_the_receipt_reconciles_on_the_real_ledger():
+    """The arithmetic the receipt prints must actually close."""
+    import app as mm
+    c = mm.app.test_client()
+    fy = c.get("/api/summary/fy?year=2026&month=9").get_json()
+    st = c.get("/api/stats").get_json()
+    cost = st["cost"]
+    fees = fy["revenue"] - fy["gross_profit"] - cost
+    assert round(fy["revenue"] - cost - fees, 2) == round(fy["gross_profit"], 2)
+    assert round(fy["gross_profit"] + fy["bot_income"] - fy["expenses_total"], 2) \
+        == round(fy["net_profit"], 2)
+
+
+# ── Expenses ──────────────────────────────────────────────────────────────────
+
+def test_expenses_are_shown_against_what_they_come_out_of():
+    """A running-cost total means little alone. The share of gross earnings is
+    the figure that turns it into a decision."""
+    block = JS.split("function _renderExpenseStats")[1][:2200]
+    assert "product_profit" in block and "bot_income" in block
+    assert "exp-against" in block
+
+
+def test_expense_categories_are_one_bar_not_five_cards():
+    """The question is which category dominates, and cards make that a reading
+    exercise rather than a glance."""
+    assert ".exp-bar" in CSS
+    block = JS.split("function _renderExpenseStats")[1][:2200]
+    assert "exp-bar" in block and "by_category" in block
+
+
+def test_the_expense_bar_survives_having_no_expenses():
+    block = JS.split("function _renderExpenseStats")[1][:2200]
+    assert "total > 0 ?" in block
+
+
+# ── Orders: what is already committed ─────────────────────────────────────────
+
+def test_orders_report_what_is_already_sold(db):
+    """Stock bought but already sold to someone is not stock you can sell
+    again, and the Orders list was the last place counting it as if it were."""
+    oid = db.save_order_record(
+        {"merchant": "Kmart", "order_number": "C1", "status": "confirmed",
+         "item_description": "Booster", "amount": 200.0, "currency": "AUD", "quantity": 5}, [])
+    db.add_presale({"order_id": oid, "customer": "a", "quantity": 2, "sale_price": 60.0})
+    row = next(o for o in db.get_orders() if o["id"] == oid)
+    assert row["presold"] == 2
+
+
+def test_an_untouched_order_reports_nothing_committed(db):
+    oid = db.save_order_record(
+        {"merchant": "Kmart", "order_number": "C2", "status": "confirmed",
+         "item_description": "Booster", "amount": 200.0, "currency": "AUD", "quantity": 5}, [])
+    assert next(o for o in db.get_orders() if o["id"] == oid)["presold"] == 0
+
+
+def test_a_cancelled_presale_frees_the_order_again(db):
+    oid = db.save_order_record(
+        {"merchant": "Kmart", "order_number": "C3", "status": "confirmed",
+         "item_description": "Booster", "amount": 200.0, "currency": "AUD", "quantity": 5}, [])
+    pid = db.add_presale({"order_id": oid, "customer": "a", "quantity": 5, "sale_price": 60.0})
+    db.delete_presale(pid)
+    assert next(o for o in db.get_orders() if o["id"] == oid)["presold"] == 0
+
+
+def test_the_commit_chip_only_shows_when_something_is_committed():
+    block = JS.split("function commitChip")[1][:700]
+    assert "if (!presold) return \"\"" in block

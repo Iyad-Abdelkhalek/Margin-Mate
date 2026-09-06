@@ -930,8 +930,15 @@ def get_orders(status=None, merchant=None, search=None):
     # which carries no such date. A correlated subquery rather than a JOIN so an
     # order with several preorder lines stays ONE row; MIN picks the soonest,
     # which is the one that decides when the order starts landing.
-    sql = ("SELECT o.*, (SELECT MIN(p.expected_date) FROM preorders p "
-           "               WHERE p.order_id = o.id) AS release_date "
+    # release_date comes from the linked preorder; presold is what has already
+    # been committed to a customer against this order. Both are subqueries
+    # rather than joins so an order with several preorder lines or several
+    # presales stays ONE row.
+    sql = ("SELECT o.*, "
+           "  (SELECT MIN(p.expected_date) FROM preorders p "
+           "     WHERE p.order_id = o.id) AS release_date, "
+           "  (SELECT COALESCE(SUM(ps.quantity), 0) FROM presales ps "
+           "     WHERE ps.order_id = o.id AND ps.status = 'presold') AS presold "
            "FROM orders o WHERE 1=1")
     params = []
     if status and status != "all":
