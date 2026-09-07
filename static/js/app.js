@@ -340,15 +340,76 @@ const App = (() => {
     document.getElementById("modal-overlay").classList.add("hidden");
   }
 
-  // ── Tab switching ──────────────────────────────────────────────
+  // ── Navigation ─────────────────────────────────────────────────
+  // Five destinations in the sidebar, each owning a handful of pages reached
+  // from a rail across the top of the section. Nothing was lost in the
+  // collapse: every page that used to sit in the flat list of fourteen is
+  // still here, one level in, and every existing App.switchTab(...) call site
+  // still works because switchTab remains the only thing that moves you.
+  const SECTIONS = [
+    { id: "today",  label: "Today",  tabs: [["today", "Work queue"]] },
+    { id: "money",  label: "Money",  tabs: [
+        ["dashboard", "Overview"], ["sales", "Sales"], ["botincome", "Bot income"],
+        ["expenses", "Expenses"], ["reports", "Reports"]] },
+    { id: "stock",  label: "Stock",  tabs: [
+        ["inventory", "Inventory"], ["presales", "Presales"], ["listings", "eBay listings"]] },
+    { id: "buying", label: "Buying", tabs: [
+        ["orders", "Orders"], ["preorders", "Pre-orders"], ["fetcher", "Fetcher"],
+        ["tracking", "Tracking"]] },
+    { id: "tools",  label: "Tools",  tabs: [
+        ["utilities", "Kmart stock"], ["feecalc", "Fee calculator"], ["settings", "Settings"]] },
+  ];
+  const SECTION_OF = {};
+  SECTIONS.forEach(s => s.tabs.forEach(([t]) => { SECTION_OF[t] = s.id; }));
+  // Where you were last inside each section, so coming back to Money does not
+  // dump you on Overview every time.
+  const _lastTab = {};
+
+  // Tracking is shelved behind app.TRACKING_ENABLED, so its pane may not be on
+  // the document at all. Rails are built from the panes that actually exist
+  // rather than from the table above, or the button would render and then
+  // throw the moment it was pressed.
+  function _liveSections() {
+    return SECTIONS
+      .map(s => ({ id: s.id, label: s.label,
+                   tabs: s.tabs.filter(([t]) => document.getElementById(`tab-${t}`)) }))
+      .filter(s => s.tabs.length);
+  }
+
+  function switchSection(id) {
+    const sec = _liveSections().find(s => s.id === id);
+    if (!sec) return;
+    switchTab(_lastTab[id] || sec.tabs[0][0]);
+  }
+
+  function _renderRail(name) {
+    const el = document.getElementById("section-rail");
+    if (!el) return;
+    const sec = _liveSections().find(s => s.id === SECTION_OF[name]);
+    // A rail of one is decoration; Today has nowhere else to go.
+    if (!sec || sec.tabs.length < 2) { el.innerHTML = ""; el.hidden = true; return; }
+    el.hidden = false;
+    el.innerHTML = `<span class="rail-name">${esc(sec.label)}</span>` + sec.tabs.map(([t, label]) =>
+      `<button class="rail-item${t === name ? " on" : ""}" data-rail="${t}"
+               aria-current="${t === name ? "page" : "false"}"
+               onclick="App.switchTab('${t}')">${esc(label)}</button>`).join("");
+  }
+
   function switchTab(name) {
     document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
     document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
     document.querySelectorAll(".mtab").forEach(b => b.classList.remove("active"));
     document.getElementById(`tab-${name}`).classList.add("active");
-    document.querySelector(`.nav-item[data-tab="${name}"]`)?.classList.add("active");
-    document.querySelector(`.mtab[data-tab="${name}"]`)?.classList.add("active");
+    // The sidebar tracks which section you are in; the rail tracks the page.
+    const sec = SECTION_OF[name];
+    if (sec) {
+      _lastTab[sec] = name;
+      document.querySelector(`.nav-sec[data-sec="${sec}"]`)?.classList.add("active");
+      document.querySelector(`.mtab[data-sec="${sec}"]`)?.classList.add("active");
+    }
+    _renderRail(name);
     document.querySelector(".app-content")?.scrollTo(0, 0);
+    if (name === "today")     { loadToday(); }
     // loadStats fills the money hero, which lives on this page — without it
     // the largest figure in the app renders blank.
     if (name === "dashboard") { loadDashboard(); loadStats(); }
@@ -368,6 +429,312 @@ const App = (() => {
     if (name === "settings")  { loadConfig(); pollEmailStatus(); loadEbaySettings(); _syncThemePicker(getTheme()); loadDemoControl(); loadAnthropicSettings(); loadProductCache(); refreshEbGamesStatus(); refreshDiscordStatus(); loadSyncStatus(); }
     if (name === "feecalc")   { _initFeeCalc(); }
     if (name === "utilities") { _initRecap(); }
+  }
+
+  // ── Today — the work queue ─────────────────────────────────────
+  // Margin Mate used to open on a summary of what had already happened, and the
+  // work itself was scattered: unmatched eBay sales behind a button on the
+  // Settings page, presellable stock behind a tab, late arrivals behind another.
+  // Twenty sold listings sat unrecorded for weeks because the page you land on
+  // never said so. This is that page — what is still outstanding, in the order
+  // it has to be done, actioned where it is listed.
+  let _todayBusy = false;
+  // How many queued sales Today shows before it asks. A queued line is a tall
+  // thing -- picture, dropdown, unit count, two buttons -- so three is already
+  // most of a screen; five buried the other three lanes entirely.
+  const TODAY_REVIEW_CAP = 3;
+  // What the sync last did. It lives next to the lane it fills, because an
+  // empty matching lane means one of two opposite things -- everything is
+  // matched, or the sync has not run since Tuesday -- and only this tells you
+  // which.
+  let _ebaySync = null;
+
+  // "Synced 4 minutes ago" answers the question a timestamp only lets you work
+  // out. Whether the sync is current is the whole point of showing it at all.
+  function _ago(iso) {
+    if (!iso) return null;
+    const then = new Date(iso);
+    if (isNaN(then)) return null;
+    const mins = Math.round((Date.now() - then.getTime()) / 60000);
+    if (mins < 1)    return "just now";
+    if (mins < 60)   return `${mins} minute${mins === 1 ? "" : "s"} ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24)    return `${hrs} hour${hrs === 1 ? "" : "s"} ago`;
+    const days = Math.round(hrs / 24);
+    return `${days} day${days === 1 ? "" : "s"} ago`;
+  }
+
+  function _greetingText() {
+    const h = new Date().getHours();
+    return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  }
+
+  // One lane per kind of outstanding work. A lane with nothing in it collapses
+  // to its header with a tick rather than disappearing, because a queue that
+  // silently drops finished sections gives you no way to tell "done" from
+  // "never loaded".
+  function _lane(o) {
+    const done = !o.count;
+    return `<section class="lane${done ? " lane--done" : ""}" data-lane="${o.key}">
+      <header class="lane-head">
+        <span class="lane-count${done ? " lane-count--done" : ""}">${done ? "&#10003;" : o.count}</span>
+        <div class="lane-titles">
+          <h2 class="lane-title">${esc(done && o.doneTitle ? o.doneTitle : o.title)}</h2>
+          <p class="lane-why">${done && o.doneWhy ? o.doneWhy : o.why}</p>
+        </div>
+        ${o.action || ""}
+        ${o.link ? `<button class="lane-link" onclick="App.switchTab('${o.link[0]}')"
+          >${esc(o.link[1])}<span aria-hidden="true"> &rarr;</span></button>` : ""}
+      </header>
+      ${done ? "" : `<div class="lane-body">${o.body}</div>`}
+    </section>`;
+  }
+
+  async function loadToday() {
+    if (_todayBusy) return;
+    _todayBusy = true;
+    const greet = document.getElementById("today-greeting");
+    const when  = document.getElementById("today-date");
+    if (greet) greet.textContent = _greetingText();
+    if (when)  when.textContent = new Date().toLocaleDateString(_money.locale,
+      { weekday: "long", day: "numeric", month: "long" });
+    const host = document.getElementById("today-queue");
+    if (host && !host.innerHTML.trim()) {
+      host.innerHTML = `<div class="lane lane--loading"></div>`.repeat(3);
+    }
+    try {
+      // Each request falls back on its own: one dead endpoint should cost you
+      // that lane, not the whole page you land on.
+      const [stats, review, cand, presales, orders, sync] = await Promise.all([
+        api.get("/api/stats").catch(() => null),
+        api.get("/api/review-items").catch(() => []),
+        api.get("/api/presales/candidates").catch(() => ({})),
+        api.get("/api/presales").catch(() => []),
+        api.get("/api/orders").catch(() => []),
+        api.get("/api/ebay/sync-status").catch(() => null),
+      ]);
+      _ebaySync = sync;
+      // Into the same module state the Presales page keeps, not a private copy:
+      // the Arrived button reads _presales to name what it is about to settle,
+      // and from Today that list was empty, so the confirmation asked about
+      // "this presale" arriving for "undefined" at "—" each.
+      _reviewItems = review || [];
+      _presaleGroups = (cand && cand.groups) || [];
+      _presaleCandidates = (cand && cand.items) || [];
+      _presales = presales || [];
+      _renderTodayStrip(stats);
+      _renderTodayQueue(presales || [], orders || []);
+    } catch (e) {
+      toast(e.message, "error");
+    } finally { _todayBusy = false; }
+  }
+
+  // The strip is deliberately not the money hero. That figure is the point of
+  // the Money section; here it is only context for the work below it, so it
+  // gets one line and stays out of the way.
+  function _renderTodayStrip(s) {
+    const el = document.getElementById("today-strip");
+    if (!el) return;
+    if (!s) { el.innerHTML = ""; return; }
+    const cells = [
+      { label: "Net profit",  value: fmtMoney(s.profit),
+        cls: (s.profit || 0) < 0 ? "red" : "green",
+        sub: `${(s.margin_pct || 0).toFixed(0)}% margin` },
+      { label: "Revenue",     value: fmtMoney(s.revenue), sub: "all time" },
+      { label: "Stock value", value: fmtMoney(s.inventory_value),
+        sub: `${s.inventory_items} product${s.inventory_items === 1 ? "" : "s"}` },
+      { label: "Bot income",  value: fmtMoney(s.bot_income),
+        sub: (s.bot_income_unpaid || 0) > 0
+          ? `<span class="yellow">${fmtMoney(s.bot_income_unpaid)} unpaid</span>` : "settled" },
+    ];
+    el.innerHTML = cells.map(c => `<div class="tstrip-cell">
+        <span class="tstrip-label">${esc(c.label)}</span>
+        <span class="tstrip-value ${c.cls || ""}">${c.value}</span>
+        <span class="tstrip-sub">${c.sub}</span>
+      </div>`).join("");
+  }
+
+  // One sentence under the lane, and it has to be honest about the failure
+  // cases: a dead refresh token stops the sync silently, and the symptom is an
+  // empty queue that looks exactly like a cleared one.
+  function _syncLine() {
+    const s = _ebaySync;
+    if (!s) return `<span class="lane-note">Sync status unavailable.</span>`;
+    if (!s.connected) return `<span class="lane-note">eBay is not connected —
+      <button class="linkish" onclick="App.switchTab('settings')">connect it in Settings</button>
+      and sold listings arrive here on their own.</span>`;
+    if (s.needs_reconnect) return `<span class="lane-note red">Syncing has stopped: eBay
+      rejected the saved token${s.last_auth_error ? ` (${esc(s.last_auth_error)})` : ""}.
+      <button class="linkish" onclick="App.switchTab('settings')">Reconnect in Settings</button>.</span>`;
+    const when = _ago(s.last_success_at);
+    // A day is the threshold because that is roughly how long a sale can sit
+    // unrecorded before you start reconciling from memory.
+    const hours = s.last_success_at
+      ? (Date.now() - new Date(s.last_success_at).getTime()) / 3600000 : Infinity;
+    const stale = !s.auto || hours > 24;
+    const auto = s.auto ? `checking every ${s.interval_minutes} min`
+                        : `automatic checks are off`;
+    return `<span class="lane-note${stale ? " warn" : ""}" id="today-sync-note">${
+      when ? `Synced ${when}` : "Never synced"} · ${auto}${
+      s.last_error ? ` · last attempt failed: ${esc(s.last_error)}` : ""}</span>`;
+  }
+
+  function _renderTodayQueue(presales, orders) {
+    const host = document.getElementById("today-queue");
+    if (!host) return;
+
+    // 1. Unmatched eBay sales, the queue itself, inline. Nothing about these
+    //    lines is recorded until you say what each one was, so this lane leads:
+    //    it is the only one where the ledger is actually wrong.
+    const matching = _lane({
+      key: "match", count: _reviewItems.length,
+      title: "Match sold listings",
+      why: `eBay sold these. Until each is matched to a product, none of it is in
+            your profit and none of it is out of your stock.<br>${_syncLine()}`,
+      doneTitle: "Every sold listing is matched",
+      doneWhy: `Nothing eBay has sent is waiting on you.<br>${_syncLine()}`,
+      action: _ebaySync && _ebaySync.connected
+        ? `<button class="lane-link" id="today-sync-btn" onclick="App.syncEbay()">&#8635; Sync eBay</button>`
+        : "",
+      body: `<div id="today-review">${_reviewQueueHtml(TODAY_REVIEW_CAP)}</div>`,
+    });
+
+    // 2. Stock you can sell before it lands.
+    const groups = (_presaleGroups || []).filter(g => (g.available || 0) > 0);
+    const presell = _lane({
+      key: "presell", count: groups.length,
+      title: "Ready to presell",
+      why: "Shipped, or landing inside the window. Sell it now and the cost basis settles when it arrives.",
+      doneTitle: "Nothing to presell",
+      doneWhy: "Nothing has shipped or come inside the presale window yet.",
+      link: ["presales", "Presales"],
+      body: `<div class="qlist">${groups.slice(0, 8).map(g => {
+        const lands = g.earliest_arrival
+          ? `lands ${fmtDate(g.earliest_arrival)}${g.soonest_business_days != null
+              ? ` &middot; ${g.soonest_business_days} business days` : ""}`
+          : `<span class="yellow">no arrival date yet</span>`;
+        return `<div class="qrow">
+          <div class="qrow-main">
+            <span class="qrow-title">${esc(g.product_name || "Unnamed product")}</span>
+            <span class="qrow-meta">${g.available} free of ${g.quantity}${
+              g.presold ? ` &middot; ${g.presold} already sold` : ""} &middot; ${
+              esc((g.merchants || []).join(", "))} &middot; ${lands}${
+              g.overdue ? ` &middot; <span class="red">overdue</span>` : ""}</span>
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="App.switchTab('presales')">Presell</button>
+        </div>`;
+      }).join("")}${groups.length > 8
+        ? `<button class="qmore" onclick="App.switchTab('presales')">${groups.length - 8} more on Presales &rarr;</button>`
+        : ""}</div>`,
+    });
+
+    // 3. Sold, not yet in your hands. These are promises to a buyer, so what is
+    //    late matters more than what is merely open.
+    const open  = (presales || []).filter(p => p.status === "presold");
+    const late  = open.filter(p => p.release_date && daysUntil(p.release_date) < 0);
+    const owing = open.filter(p => p.owed_applies && (p.owed || 0) > 0);
+    const waiting = _lane({
+      key: "waiting", count: open.length,
+      title: "Presold, waiting to land",
+      why: late.length
+        ? `<span class="red">${late.length} past its release date.</span> Mark each arrived once it turns up and the sale settles itself.`
+        : "Mark each arrived once it turns up and the sale settles itself.",
+      doneTitle: "No open presales",
+      doneWhy: "Everything you presold has landed and settled.",
+      link: ["presales", "Presales"],
+      body: `<div class="qlist">${open.slice(0, 8).map(p => {
+        const overdue = p.release_date && daysUntil(p.release_date) < 0;
+        return `<div class="qrow">
+          <div class="qrow-main">
+            <span class="qrow-title">${esc(p.customer || "Buyer")}${
+              p.product_name ? ` <span class="qrow-dim">&mdash; ${esc(p.product_name)}</span>` : ""}</span>
+            <span class="qrow-meta">${p.quantity} &times; ${fmtMoney(p.sale_price)}${
+              p.sold_date ? ` &middot; sold ${fmtDate(p.sold_date)}` : ""}${
+              p.release_date ? ` &middot; <span class="${overdue ? "red" : ""}">lands ${fmtDate(p.release_date)}</span>` : ""}${
+              p.owed_applies && (p.owed || 0) > 0
+                ? ` &middot; <span class="red">${fmtMoney(p.owed)} owed</span>` : ""}</span>
+          </div>
+          <span class="qrow-amt ${(p.profit || 0) < 0 ? "red" : "green"}">${_signedMoney(p.profit)}</span>
+          <button class="btn btn-ghost btn-sm" onclick="App.markPresaleArrived(${p.id})">Arrived</button>
+        </div>`;
+      }).join("")}${open.length > 8
+        ? `<button class="qmore" onclick="App.switchTab('presales')">${open.length - 8} more on Presales &rarr;</button>`
+        : ""}${owing.length
+        ? `<p class="qnote">${owing.length} EB Games pre-order${owing.length === 1 ? "" : "s"} still owe you ${
+            fmtMoney(owing.reduce((n, p) => n + (p.owed || 0), 0))} on collection.</p>`
+        : ""}</div>`,
+    });
+
+    // 4. What is on its way to you, soonest first, because the only question
+    //    this lane answers is what lands next.
+    const incoming = (orders || [])
+      .filter(o => !["delivered", "cancelled"].includes(String(o.status || "").toLowerCase()))
+      .map(o => ({ o, when: o.release_date || o.expected_arrival || o.estimated_delivery }))
+      .filter(x => x.when)
+      .sort((a, b) => String(a.when).localeCompare(String(b.when)));
+    const landing = _lane({
+      key: "landing", count: incoming.length,
+      title: "Landing soon",
+      why: "Bought and on its way. Nearest first.",
+      doneTitle: "Nothing on its way",
+      doneWhy: "No open order has a date on it.",
+      link: ["orders", "Orders"],
+      body: `<div class="qlist">${incoming.slice(0, 6).map(({ o, when }) => {
+        const d = daysUntil(when);
+        const isLate = d !== null && d < 0;
+        return `<div class="qrow">
+          <div class="qrow-main">
+            <span class="qrow-title">${esc(o.item_description || o.order_number || "Order")}</span>
+            <span class="qrow-meta">${esc(o.merchant || "")}${
+              o.quantity ? ` &middot; ${o.quantity} unit${o.quantity === 1 ? "" : "s"}` : ""} &middot; <span class="${
+              isLate ? "red" : ""}">${fmtDate(when)}${d === null ? ""
+                : isLate ? ` &middot; ${Math.abs(d)}d late`
+                : d === 0 ? " &middot; today" : ` &middot; ${d}d`}</span></span>
+          </div>
+          <span class="qrow-amt">${fmtMoney(o.amount)}</span>
+        </div>`;
+      }).join("")}${incoming.length > 6
+        ? `<button class="qmore" onclick="App.switchTab('orders')">${incoming.length - 6} more on Orders &rarr;</button>`
+        : ""}</div>`,
+    });
+
+    // Only the lanes you can actually clear reach the sidebar badge. Landing
+    // soon is a calendar, not work, and counting it would mean the number never
+    // got to zero.
+    const actionable = _reviewItems.length + groups.length;
+    const badge = document.getElementById("nav-count-today");
+    if (badge) { badge.hidden = !actionable; badge.textContent = actionable; }
+
+    const nothing = !actionable && !open.length && !incoming.length;
+    host.innerHTML = (nothing
+      ? `<div class="today-clear">
+           <div class="today-clear-mark">&#10003;</div>
+           <h2>Nothing waiting</h2>
+           <p>Every sold listing is matched, nothing is sitting unsold, and no order is in transit.</p>
+           <button class="btn btn-primary btn-sm" onclick="App.switchSection('money')">See the money</button>
+         </div>`
+      : "") + matching + presell + waiting + landing;
+  }
+
+  // The matching queue renders in two places now — inline on Today, and in the
+  // modal the eBay settings button still opens. Repaint whichever one is on
+  // screen rather than assuming the modal; assuming it left Today stale after
+  // every match, so a line you had just cleared looked like it had come back.
+  // Matching a line creates a presale and consumes stock, and marking a presale
+  // arrived moves it into inventory — so an action taken in one lane changes the
+  // counts in the others. Repainting only the lane you touched left "Ready to
+  // presell" and "Presold, waiting" showing the numbers from before the click.
+  function _refreshToday() {
+    if (document.getElementById("tab-today")?.classList.contains("active")) loadToday();
+  }
+
+  function _repaintReview() {
+    const inline = document.getElementById("today-review");
+    if (inline) inline.innerHTML = _reviewQueueHtml(TODAY_REVIEW_CAP);
+    const overlay = document.getElementById("modal-overlay");
+    if (overlay && !overlay.classList.contains("hidden")) {
+      document.getElementById("modal-body").innerHTML = _reviewQueueHtml();
+    }
   }
 
   // ── Stats ──────────────────────────────────────────────────────
@@ -2564,6 +2931,77 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
+  // ── Posting the presale list to Discord ────────────────────────
+  // What goes in: the product, how many are free, and when it lands. What
+  // stays out: the merchant, and above all the money. The only price a
+  // candidate carries is unit_cost -- what YOU paid at the shop -- and a
+  // selling channel is the last place that belongs. There is no asking price
+  // in the ledger to put there instead, so the post carries none and the
+  // haggling stays where it was.
+  const DISCORD_LIMIT = 2000;
+
+  // Discord reads *_~`|\ and a leading > as formatting, so a product named
+  // "Charizard ex *Special Illustration*" would silently swallow its asterisks
+  // and italicise the rest of the line.
+  const _discordEsc = s => String(s || "").replace(/([\\*_~`|>])/g, "\\$1");
+
+  function _discordDate(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? null
+      : d.toLocaleDateString(_money.locale, { day: "numeric", month: "short" });
+  }
+
+  function _presaleDiscordText() {
+    // Same rule the rest of the screen follows: a product with nothing
+    // uncommitted is not for sale, and listing it takes an order you cannot
+    // fill.
+    const ready = (_presaleGroups || []).filter(g => (g.available || 0) > 0);
+    if (!ready.length) return null;
+
+    const units = ready.reduce((n, g) => n + g.available, 0);
+    const lines = ready.map(g => {
+      const when = g.overdue ? "arriving now"
+        : g.earliest_arrival ? `lands ${_discordDate(g.earliest_arrival)}`
+        : "date TBC";
+      return `**${_discordEsc(g.product_name || "Unnamed")}**\n${g.available} available · ${when}`;
+    });
+    const today = new Date().toLocaleDateString(_money.locale,
+      { day: "numeric", month: "short" });
+    return `## Presales open\n\n${lines.join("\n\n")}\n\n`
+         + `-# ${units} unit${units === 1 ? "" : "s"} across ${ready.length} `
+         + `product${ready.length === 1 ? "" : "s"} · updated ${today}`;
+  }
+
+  async function copyPresalesForDiscord() {
+    const text = _presaleDiscordText();
+    if (!text) { toast("Nothing is ready to presell yet", "error"); return; }
+    // Discord refuses a message over 2000 characters outright. Say so before
+    // they paste it and get the rejection, rather than after.
+    const over = text.length > DISCORD_LIMIT;
+    try {
+      if (!navigator.clipboard) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(text);
+      toast(over
+        ? `Copied, but it is ${text.length} characters — Discord caps a message at ${DISCORD_LIMIT}, so paste it in two`
+        : "Copied — paste it into your selling channel", over ? "error" : "success");
+    } catch {
+      // The desktop window does not always grant clipboard access, and a
+      // failed copy that only toasts leaves you with no way to get the text
+      // at all. Hand it over to select by hand instead.
+      _showPresaleDiscordText(text);
+    }
+  }
+
+  function _showPresaleDiscordText(text) {
+    showModal("Copy for Discord", `
+      <p style="font-size:12.5px;color:var(--t3);margin:0 0 10px">
+        Copying straight to the clipboard was blocked, so here it is to select and copy.</p>
+      <textarea id="discord-post" class="input input-full" rows="14"
+                style="font-family:var(--mono);font-size:12.5px"></textarea>`);
+    const box = document.getElementById("discord-post");
+    if (box) { box.value = text; box.focus(); box.select(); }
+  }
+
   function _renderPresaleStats() {
     const el = document.getElementById("presale-stats");
     if (!el) return;
@@ -2577,6 +3015,20 @@ const App = (() => {
     const profit = open.reduce((n, p) => n + (p.profit || 0), 0);
     const overdue = _presaleCandidates.filter(c => c.overdue).length;
     const undated = _presaleCandidates.filter(c => !c.expected_arrival).length;
+
+    // What the stock you can still sell is worth at what it cost. This is a
+    // retail business — the goods are bought over the counter at Kmart, EB
+    // Games, Toymate — so the order's own amount IS their retail price; there
+    // is no separate RRP anywhere to read.
+    //
+    // Counted on available_quantity, never on quantity: units already promised
+    // to a buyer are not "ready to presell", and counting them would inflate
+    // this by the $901 of the 48 free units' order-mates that are already sold.
+    const readyUnits = _presaleCandidates.reduce(
+      (n, c) => n + (c.available_quantity || 0), 0);
+    const readyRetail = _presaleCandidates.reduce(
+      (n, c) => n + (c.unit_cost || 0) * (c.available_quantity || 0), 0);
+    const readyProducts = _presaleGroups.filter(g => (g.available || 0) > 0).length;
     el.innerHTML = `
       <div class="stat-card"><div class="stat-label">Ready to presell</div>
         <div class="stat-value">${_presaleCandidates.length}</div>
@@ -2587,6 +3039,10 @@ const App = (() => {
       ${owing.length ? `<div class="stat-card"><div class="stat-label">Owed by customers</div>
         <div class="stat-value">${fmtMoney(owed)}</div>
         <div class="stat-sub">on ${owing.length} EB Games pre-order${owing.length === 1 ? "" : "s"}</div></div>` : ""}
+      <div class="stat-card"><div class="stat-label">Retail value ready</div>
+        <div class="stat-value">${fmtMoney(readyRetail)}</div>
+        <div class="stat-sub">${readyUnits} unit${readyUnits === 1 ? "" : "s"} &middot; ${
+          readyProducts} product${readyProducts === 1 ? "" : "s"}</div></div>
       <div class="stat-card"><div class="stat-label">Projected profit</div>
         <div class="stat-value green">${fmtMoney(profit)}</div>
         <div class="stat-sub">on open presales</div></div>`;
@@ -3123,6 +3579,7 @@ const App = (() => {
         const r = await api.post(`/api/presales/${id}/arrived`, { sale_date: local });
         toast(`Arrived — sold ${r.quantity} at ${fmtMoney(r.unit_cost)} cost each`, "success");
         loadPresales(); loadInventory(); loadSalesTab(); loadStats(); loadOrders();
+        _refreshToday();
       } catch (e) { toast(e.message, "error"); }
     });
   }
@@ -3999,15 +4456,14 @@ const App = (() => {
 
       const badge      = document.getElementById("ebay-status-badge");
       const disconnBtn = document.getElementById("ebay-disconnect-btn");
-      const syncBtn    = document.getElementById("ebay-sync-btn");
+      // Running the sync is no longer a button on this form -- it sits on the
+      // lane it fills -- so there is nothing here to enable or disable.
       if (status.connected) {
         if (badge)      { badge.className = "badge badge-delivered"; badge.textContent = "Connected"; }
         if (disconnBtn) disconnBtn.style.display = "";
-        if (syncBtn)    syncBtn.disabled = false;
       } else {
         if (badge)      { badge.className = "badge badge-confirmed"; badge.textContent = "Not connected"; }
         if (disconnBtn) disconnBtn.style.display = "none";
-        if (syncBtn)    syncBtn.disabled = true;
       }
     } catch(e) { /* settings not loaded yet */ }
   }
@@ -4135,12 +4591,21 @@ const App = (() => {
     showModal("Unmatched eBay sales", _reviewQueueHtml(), { wide: true });
   }
 
-  function _reviewQueueHtml() {
+  // On Today the queue is one lane of four, so it shows the first few and
+  // expands on request: twenty slabs inline pushed presales and arrivals off
+  // the bottom of a page whose whole point is that you can see all of it. In
+  // the modal there is nothing to push, so no cap is passed and none applies.
+  let _reviewShowAll = false;
+  function showAllReviews() { _reviewShowAll = true; _repaintReview(); }
+
+  function _reviewQueueHtml(cap) {
     if (!_reviewItems.length) {
       return `<p style="color:var(--t3)">Nothing waiting — every synced sale matched.</p>`;
     }
     const shipped = _reviewItems.filter(r => r.shipped).length;
-    const rows = _reviewItems.map(_reviewRowHtml).join("");
+    const shown = cap && !_reviewShowAll ? _reviewItems.slice(0, cap) : _reviewItems;
+    const hidden = _reviewItems.length - shown.length;
+    const rows = shown.map(_reviewRowHtml).join("");
     // Rows are faster to clear; slabs are the only way to tell one 30th
     // Celebration item from another. A set releases a dozen products whose
     // names differ by two words, so at row size they are genuinely
@@ -4161,7 +4626,9 @@ const App = (() => {
                   onclick="App.setReviewView('slabs')" aria-pressed="${_reviewView === "slabs"}">Slabs</button>
         </div>
       </div>
-      <div class="review-list ${_reviewView === "slabs" ? "review-slabs" : ""}">${rows}</div>`;
+      <div class="review-list ${_reviewView === "slabs" ? "review-slabs" : ""}">${rows}</div>
+      ${hidden ? `<button class="qmore" onclick="App.showAllReviews()"
+        >Show all ${_reviewItems.length}<span aria-hidden="true"> &darr;</span></button>` : ""}`;
   }
 
   function _reviewRowHtml(r) {
@@ -4316,8 +4783,7 @@ const App = (() => {
   function setReviewView(v) {
     _reviewView = v === "slabs" ? "slabs" : "rows";
     try { localStorage.setItem("mm-review-view", _reviewView); } catch {}
-    const body = document.getElementById("modal-body");
-    if (body) body.innerHTML = _reviewQueueHtml();
+    _repaintReview();
   }
 
   function _reviewPickLabel(id, pick) {
@@ -4413,9 +4879,10 @@ const App = (() => {
             : r.presold ? `Presold ${r.presold} - shows in Presales until the order lands`
             : "Matched and recorded", "success");
       _reviewItems = _reviewItems.filter(x => x.id !== id);
-      document.getElementById("modal-body").innerHTML = _reviewQueueHtml();
+      _repaintReview();
       loadSalesTab(); loadInventory(); loadStats(); loadEbaySyncStatus();
       if (typeof loadPresales === 'function') loadPresales();
+      _refreshToday();
     } catch (e) { toast(e.message, "error"); }
   }
 
@@ -4425,8 +4892,9 @@ const App = (() => {
       const r = await api.post("/api/review-items/dismiss-shipped", {});
       toast(`Dismissed ${r.dismissed} already-shipped lines`, "success");
       _reviewItems = await api.get("/api/review-items");
-      document.getElementById("modal-body").innerHTML = _reviewQueueHtml();
+      _repaintReview();
       loadEbaySyncStatus();
+      _refreshToday();
     } catch (e) { toast(e.message, "error"); }
   }
 
@@ -4442,9 +4910,12 @@ const App = (() => {
       set("ebay-sync-error",    el => el.textContent = st.last_error || "");
       // A real button: this is the one action on the page with money behind it,
       // and it was a 12px link nobody would find twice.
+      // Points at Today rather than opening the queue in a modal over the
+      // settings form. Matching is the work, Today is where the work lives,
+      // and this is a settings page telling you there is some.
       set("ebay-review-note", el => el.innerHTML = st.review_open
-            ? `<button class="btn btn-primary" onclick="App.openReviewQueue()">`
-              + `Review ${st.review_open} unmatched sale${st.review_open > 1 ? "s" : ""}`
+            ? `<button class="btn btn-primary" onclick="App.switchSection('today')">`
+              + `Match ${st.review_open} sold listing${st.review_open > 1 ? "s" : ""}`
               + `</button>`
               + `<p style="font-size:12px;color:var(--t3);margin:6px 0 0">`
               + `Sold on eBay but not matched to stock, so nothing has been recorded yet.</p>`
@@ -4467,9 +4938,16 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
+  // The sync can take a while and its whole output is the matching lane, so it
+  // says so in place. It used to report into a paragraph on the Settings page,
+  // which meant pressing it from anywhere else gave you a toast and no idea
+  // whether it was still going.
   async function syncEbay() {
-    const resultEl = document.getElementById("ebay-sync-result");
-    if (resultEl) resultEl.textContent = "Syncing…";
+    const note = () => document.getElementById("today-sync-note");
+    const btn  = document.getElementById("today-sync-btn");
+    const say  = (t) => { const n = note(); if (n) n.textContent = t; };
+    if (btn) { btn.disabled = true; btn.textContent = "Syncing…"; }
+    say("Asking eBay for sold orders…");
     try {
       const r = await api.post("/api/ebay/sync-now", {});
       if (r.error) throw new Error(r.error);
@@ -4477,12 +4955,21 @@ const App = (() => {
       if (r.review)   bits.push(`${r.review} need review`);
       if (r.reversed) bits.push(`${r.reversed} reversed`);
       const msg = `Synced ${r.orders||0} eBay orders — ${bits.join(", ")}`;
-      if (resultEl) resultEl.textContent = msg;
+      say(msg);
       toast(msg, "success");
       loadSalesTab(); loadInventory(); loadStats(); loadEbaySyncStatus();
+      // Redraws the lane this just filled, and with it the button and the
+      // status line, so no re-enabling by hand is needed on the happy path.
+      _refreshToday();
     } catch(e) {
-      if (resultEl) resultEl.textContent = "";
+      say("");
       toast(e.message, "error");
+    } finally {
+      // Only matters when the redraw did not happen — Today not being the open
+      // page, or the sync having failed. Leaving a button stuck on "Syncing…"
+      // reads as a hung request.
+      const b = document.getElementById("today-sync-btn");
+      if (b) { b.disabled = false; b.innerHTML = "&#8635; Sync eBay"; }
     }
   }
 
@@ -6421,11 +6908,11 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     // straight back over the saved choice on every launch.
     await loadMoneyPrefs();         // currency/locale ready before first money render
     applyInstallPref(_prefs.install_prompt_dismissed);
-    loadDashboard();                // Dashboard is the landing tab (added in Task 5/6)
-    loadStats();                    // fills the money hero on that same tab. Boot does
-                                    // not go through switchTab, so without this the
-                                    // largest figure in the app is blank until you
-                                    // navigate away and back.
+    // Land on the work queue, not on a summary. Routed through switchTab so
+    // boot takes the same path as a click -- the sidebar, the rail and the
+    // pane all agree, which is what went wrong when boot loaded a page
+    // directly and left the money hero blank until you navigated away.
+    switchTab("today");
     pollEmailStatus();
     loadEbaySelling();              // so fee calcs work before visiting Settings
     // Set up inventory subtab button on first render
@@ -6441,7 +6928,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     installApp, dismissInstall,
     loadSyncStatus, syncPull, syncPush,
     recapPreview, recapDownload,
-    switchTab, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
+    switchTab, switchSection, loadToday, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
     loadOrders, loadInventory, loadSalesTab,
     toggleOrder, openOrderModal, deleteOrder, duplicateOrder,
     _onOrderSelect, clearOrderSelection, deleteSelectedOrders, bulkUpdateOrderStatus,
@@ -6459,6 +6946,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     openTool, closeUtil, checkKmartStock,
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
     loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
+    copyPresalesForDiscord,
     markPresaleArrived, setExpectedArrival, _presellFeesEdited,
     toggleBundlePick, clearBundlePick, openBundleModal, _bundleCalc, _bundleFeesEdited,
     loadBotIncome, openBotIncomeModal, toggleBotPaid, deleteBotIncome,
@@ -6467,7 +6955,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     addImapAccount, removeImapAccount,
     loadEbaySettings, saveEbaySettings, connectEbay, syncEbay, disconnectEbay,
     openPresaleEditModal, _presaleEditCalc, _savePresaleEdit, addReviewPick, _reviewPickLabel,
-    setReviewView, _thumbFallback, spreadBar, commitChip,
+    setReviewView, showAllReviews, _thumbFallback, spreadBar, commitChip,
     openEbayResearch, runEbayResearch, closeEbayResearch, _researchTab, _toggleResearchIntl, testEbayConnection,
     calcFeeTool, _feeCalcInput,
     _ebayEnvChange, _copyEbayCallback,

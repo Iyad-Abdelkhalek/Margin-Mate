@@ -1,6 +1,8 @@
 """Contract tests: Tracking timeline tab markup + JS wiring."""
 import pathlib
 
+from nav import assert_reachable
+
 ROOT = pathlib.Path(__file__).parent.parent
 HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
@@ -8,8 +10,7 @@ CSS = (ROOT / "static" / "css" / "style.css").read_text(encoding="utf-8")
 
 
 def test_tracking_tab_markup_present():
-    assert 'id="tab-tracking"' in HTML
-    assert 'data-tab="tracking"' in HTML          # nav item
+    assert_reachable("tracking", "buying")
     assert 'id="tracking-list"' in HTML
 
 

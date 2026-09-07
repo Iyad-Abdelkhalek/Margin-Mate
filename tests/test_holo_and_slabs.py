@@ -182,12 +182,15 @@ def test_the_hero_names_both_income_streams():
     assert "expenses_total" in block
 
 
-def test_the_hero_is_filled_at_boot_not_only_on_a_click():
-    """Boot calls loadDashboard directly rather than going through switchTab, so
-    without loadStats here the largest figure in the app renders blank until you
-    navigate away and back."""
-    boot = JS.split("async function init()")[1].split("}")[0]
-    assert "loadStats()" in boot, "the hero would be empty on first load"
+def test_boot_takes_the_same_path_as_a_click():
+    """Boot used to call loadDashboard() directly, which meant every loader
+    switchTab fires had to be repeated by hand — and the one that filled the
+    money hero was forgotten, so the largest figure in the app was blank until
+    you navigated away and came back. Routing boot through switchTab makes that
+    class of bug impossible: whatever a click loads, a launch loads."""
+    boot = JS.split("async function init()")[1].split("document.addEventListener")[0]
+    assert 'switchTab("today")' in boot
+    assert "loadDashboard()" not in boot, "boot must not load a page behind switchTab's back"
 
 
 def test_switching_to_the_dashboard_also_refreshes_it():
@@ -196,28 +199,37 @@ def test_switching_to_the_dashboard_also_refreshes_it():
 
 # ── Navigation grouping ───────────────────────────────────────────────────────
 
-def test_the_sidebar_is_grouped_rather_than_one_long_list():
-    for label in ("Daily", "Stock", "Money"):
-        assert f'<p class="nav-section-label">{label}</p>' in HTML
+def test_the_sidebar_holds_five_destinations_not_fourteen():
+    """Grouping fourteen flat entries under headings left fourteen entries. The
+    sidebar carries the five sections; the pages inside one are reached from the
+    rail, so the top level answers "what am I doing" rather than listing every
+    screen at once."""
+    want = ["today", "money", "stock", "buying", "tools"]
+    secs = re.findall(r'data-sec="([a-z]+)"[^>]*onclick="App.switchSection', HTML)
+    # Twice over: the sidebar and the mobile bar are the same five in the same
+    # order, so the app does not reorganise itself when the window narrows.
+    assert secs == want + want, secs
+    assert HTML.count("nav-section-label") == 0, "the flat grouped list is gone"
+    assert 'id="section-rail"' in HTML, "the second level has to land somewhere"
 
 
-def test_every_tab_still_has_a_way_in():
-    """Regrouping must not drop a destination — the whole point was fewer hops,
-    not fewer screens."""
-    import app as mm
-    html = mm.app.test_client().get("/").get_data(as_text=True)
-    for tab in ("dashboard", "orders", "preorders", "fetcher", "inventory",
-                "presales", "listings", "sales", "botincome", "expenses",
-                "reports", "utilities", "feecalc", "settings"):
-        assert f'data-tab="{tab}"' in html, f"no way to reach {tab}"
+def test_every_screen_still_has_a_way_in():
+    """Collapsing the nav must not drop a destination — the point was fewer
+    hops, not fewer screens."""
+    from nav import assert_reachable
+    for tab in ("today", "dashboard", "orders", "preorders", "fetcher",
+                "inventory", "presales", "listings", "sales", "botincome",
+                "expenses", "reports", "utilities", "feecalc", "settings"):
+        assert_reachable(tab)
 
 
-def test_a_group_with_nothing_in_it_is_not_shown():
-    """Parcels holds only the shelved tracking tab, so its heading has to be
-    behind the same switch or it sits alone over nothing."""
-    import app as mm
-    html = mm.app.test_client().get("/").get_data(as_text=True)
-    assert ("Parcels" in html) == ('data-tab="tracking"' in html)
+def test_a_section_with_nothing_left_in_it_is_not_shown():
+    """Rails are built from the panes that are actually on the page, so a
+    section whose only screen is switched off does not render an entry that
+    throws when pressed."""
+    block = JS[JS.index("function _liveSections"):JS.index("function switchSection")]
+    assert "document.getElementById(`tab-${t}`)" in block
+    assert ".filter(s => s.tabs.length)" in block
 
 
 # ── The thumbnail fallback is not built by string interpolation ───────────────
@@ -374,3 +386,24 @@ def test_a_cancelled_presale_frees_the_order_again(db):
 def test_the_commit_chip_only_shows_when_something_is_committed():
     block = JS.split("function commitChip")[1][:700]
     assert "if (!presold) return \"\"" in block
+
+
+def test_nothing_else_pins_to_the_top_of_the_scroller_over_the_rail():
+    """The rail and the Settings jump nav both stick to the top of the same
+    scrolling box. The jump nav was already there at top:0 with z-index 20, so
+    the rail arrived underneath it and Settings — the one page furthest from
+    everything else — rendered with no visible way back out.
+
+    They stack now, and the offset is the rail's own height rather than a
+    number typed twice, so changing the rail cannot silently re-hide it."""
+    jump = CSS[CSS.index(".settings-jump {"):]
+    jump = jump[:jump.index("}")]
+    assert "top: var(--rail-h)" in jump, "the jump nav must sit below the rail"
+    assert "--rail-h:" in CSS, "the offset has to come from the rail's real height"
+    rail = CSS[CSS.index("\n.rail {"):]
+    rail = rail[:rail.index("}")]
+    assert "height: var(--rail-h)" in rail
+    # and the rail is the upper layer of the two
+    rail_z = int(re.search(r"z-index:\s*(\d+)", rail).group(1))
+    jump_z = int(re.search(r"z-index:\s*(\d+)", jump).group(1))
+    assert rail_z > jump_z, f"rail z-index {rail_z} is not above the jump nav's {jump_z}"

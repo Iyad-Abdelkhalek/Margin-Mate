@@ -13,6 +13,7 @@
   --mono:      'IBM Plex Mono', 'Fira Code', monospace;
 
   --header-h:  58px;
+  --rail-h:    50px;
   --sidebar-w: 240px;
   --transition: 150ms cubic-bezier(.4,0,.2,1);
 }
@@ -2412,8 +2413,12 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 /* ── Settings sub-headings / toggle rows ────────────────────────────────────── */
 /* 6,000px of one-time setup is fine to have and miserable to scroll. The jump
    bar sticks so the section you want is always one click away. */
+/* Beneath the section rail, not behind it: both pin to the top of the same
+   scroller, and at top:0 with the higher z-index this covered the rail
+   completely, so the Tools section lost its navigation on the one page that
+   most needs a way back out. */
 .settings-jump {
-  position: sticky; top: 0; z-index: 20;
+  position: sticky; top: var(--rail-h); z-index: 5;
   display: flex; flex-wrap: wrap; gap: 6px;
   padding: 10px 0 12px; margin-bottom: 6px;
   background: var(--bg);
@@ -2427,8 +2432,9 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 }
 .settings-jump a:hover { color: var(--text); border-color: var(--t4); }
 .settings-jump a.active { color: var(--accent); border-color: var(--accent); }
-/* Anchors sit under the sticky bar without it covering the heading. */
-.settings-section { scroll-margin-top: 64px; }
+/* Anchors clear both sticky bars — the rail and the jump nav under it —
+   or the heading you jumped to lands behind them. */
+.settings-section { scroll-margin-top: calc(var(--rail-h) + 64px); }
 
 /* The grid laid each SECTION out as its own rows, so a section with an odd
    number of cards -- or one tall card beside a short one -- left half-width
@@ -3230,3 +3236,377 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 .review-slabs .form-row { grid-template-columns: 1fr; }
 .review-slabs .form-group[style*="max-width"] { max-width: none !important; }
 
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   The shell: five sections, a rail, and a work queue
+   ───────────────────────────────────────────────────────────────────────────
+   The sidebar used to list fourteen pages flat. Five sections carry more
+   weight each, so they are given more room and a heavier label; the rail
+   underneath names the pages inside whichever one you are in.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.nav-sec {
+  padding: 11px 12px;
+  font-size: 14.5px;
+  letter-spacing: .005em;
+}
+.nav-sec .nav-label { font-weight: 500; }
+.nav-sec.active .nav-label { font-weight: 600; }
+
+/* How much is waiting in Today. Only ever on a section that has work in it,
+   so an empty badge never sits there reading "0". */
+.nav-count {
+  min-width: 20px;
+  padding: 0 6px;
+  height: 19px;
+  border-radius: 99px;
+  background: var(--sidebar-active-text);
+  color: var(--bg-sidebar);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+/* ── The section rail ───────────────────────────────────────────────────── */
+.rail {
+  position: sticky;
+  top: 0;
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 32px;
+  height: var(--rail-h);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.rail::-webkit-scrollbar { display: none; }
+.rail[hidden] { display: none; }
+.rail-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--t4);
+  margin-right: 14px;
+  flex: none;
+}
+.rail-item {
+  border: none;
+  background: none;
+  font-family: var(--font);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--t3);
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition), color var(--transition);
+}
+.rail-item:hover { background: var(--bg-hover); color: var(--text); }
+.rail-item.on {
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* The rail is sticky above the pane, so the pane no longer needs its own top
+   inset -- doubling them left every page sitting low on the screen. */
+.rail:not([hidden]) + .tab-pane.active,
+.rail:not([hidden]) ~ .tab-pane.active { padding-top: 26px; }
+
+/* ── Today ──────────────────────────────────────────────────────────────── */
+.today-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.today-date {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--t3);
+}
+.today-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* One line of money, then out of the way. The full figure is the point of the
+   Money section; here it is only context for the work underneath. */
+.today-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  margin-bottom: 26px;
+}
+.tstrip-cell {
+  background: var(--bg-card);
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tstrip-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--t4);
+}
+.tstrip-value {
+  font-size: 21px;
+  font-weight: 650;
+  font-family: var(--font-display), var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  line-height: 1.15;
+}
+.tstrip-sub { font-size: 11.5px; color: var(--t3); }
+
+/* ── Lanes ──────────────────────────────────────────────────────────────── */
+.lane {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+.lane-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+}
+.lane:not(.lane--done) .lane-head { border-bottom: 1px solid var(--border); }
+
+/* The count is the loudest thing on the row because it is the only part that
+   changes, and it is what tells you whether the lane needs you at all. */
+.lane-count {
+  flex: none;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.lane-count--done {
+  background: transparent;
+  color: var(--t4);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+.lane-titles { flex: 1; min-width: 0; }
+.lane-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -.005em;
+}
+.lane-why {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--t3);
+  line-height: 1.45;
+}
+/* A finished lane recedes, but only its words do. Fading the whole section
+   took the sync control and the "synced 4 days ago" line down with it — and on
+   a cleared lane that line is the most useful thing on the page, because an
+   empty queue and a sync that stopped running look identical. */
+.lane--done .lane-count,
+.lane--done .lane-title,
+.lane--done .lane-why { opacity: .62; }
+.lane--done .lane-note { opacity: 1; }
+.lane--done .lane-title { font-weight: 550; }
+.lane-link {
+  flex: none;
+  border: 1px solid var(--border);
+  background: none;
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t2);
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--transition);
+}
+.lane-link:hover { background: var(--bg-hover); color: var(--text); border-color: var(--b2); }
+.lane-body { padding: 16px 20px 18px; }
+.lane--loading { height: 84px; }
+
+/* The matching queue is embedded here rather than in a modal, so it drops the
+   card chrome it needs when it floats on its own. */
+.lane-body .review-list .ic { box-shadow: none; }
+
+/* ── Queue rows ─────────────────────────────────────────────────────────── */
+.qlist { display: flex; flex-direction: column; }
+.qrow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border);
+}
+.qrow:last-child { border-bottom: none; }
+.qrow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.qrow-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qrow-dim { font-weight: 400; color: var(--t2); }
+.qrow-meta {
+  font-size: 12px;
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qrow-amt {
+  flex: none;
+  font-size: 13.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.qmore {
+  align-self: flex-start;
+  margin-top: 10px;
+  border: none;
+  background: none;
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 4px 0;
+}
+.qmore:hover { text-decoration: underline; }
+.qnote {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--t3);
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.today-clear {
+  text-align: center;
+  padding: 40px 24px 34px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  margin-bottom: 16px;
+}
+.today-clear-mark {
+  width: 44px; height: 44px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--green-dim);
+  color: var(--green);
+  font-size: 20px;
+}
+.today-clear h2 { margin: 0 0 6px; font-size: 18px; font-weight: 650; color: var(--text); }
+.today-clear p { margin: 0 0 16px; font-size: 13px; color: var(--t3); }
+
+@media (max-width: 900px) {
+  .today-strip { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 768px) {
+  /* Change the variable, not the rail's height: the Settings jump nav
+     pins to var(--rail-h), so a hardcoded height here would put it 4px
+     below where the rail actually ends. */
+  :root { --rail-h: 46px; }
+  .rail { padding: 0 16px; }
+  .lane-head { flex-wrap: wrap; gap: 10px; }
+  .lane-link { order: 3; }
+  .qrow { flex-wrap: wrap; }
+  .today-head { flex-direction: column; align-items: stretch; }
+}
+
+/* With five items instead of fourteen, the selected one has to answer "where
+   am I" at a glance — and it was reading quieter than a plain hover. Hover
+   paints 8% of the sidebar's own text colour, which on the dark grounds is
+   brighter than an 18% tint of the accent, so the item under the mouse looked
+   more selected than the selected one. The hover gives way instead of the
+   active state shouting louder. */
+.nav-sec:hover:not(.active) {
+  background: color-mix(in srgb, var(--sidebar-text) 6%, transparent);
+}
+.nav-sec.active {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sidebar-active-text) 26%, transparent);
+}
+.nav-sec.active::before { top: 26%; bottom: 26%; }
+
+/* ── Bringing data in ───────────────────────────────────────────────────────
+   Email and eBay are the two feeds into the ledger, so they sit together at the
+   foot of the sidebar rather than one here and one buried in the eBay
+   credentials form. Three buttons across 240px, so they lose their padding and
+   live on flex:1 alone. */
+.nav-feeds-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--sidebar-text-muted);
+  opacity: .7;
+  margin: 0 0 8px;
+}
+.nav-sync-btns { gap: 5px; }
+.nav-sync-btn { padding: 0 2px; white-space: nowrap; }
+
+/* The sentence under a lane title that says how the lane got filled. Kept to
+   the same size as the reason above it — it is a footnote, not a second
+   heading. */
+.lane-note { display: inline-block; margin-top: 3px; color: var(--t4); }
+.lane-note.red { color: var(--red); }
+.lane-why .red { color: var(--red); }
+
+/* A button that has to read as prose because it sits mid-sentence. */
+.linkish {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.linkish:hover { color: var(--accent-hi); }
+
+/* The sync sits in the lane header next to the way out of the lane, so it
+   takes the same shape and only differs by carrying the accent. */
+#today-sync-btn { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+#today-sync-btn:hover:not(:disabled) { background: var(--accent-dim); color: var(--accent-hi); }
+#today-sync-btn:disabled { opacity: .6; cursor: progress; }
+
+/* Stale is a warning, not a footnote: nothing else on the page says the feed
+   has stopped, and the lane it fills looks cleared either way. */
+.lane-note.warn { color: var(--yellow); }

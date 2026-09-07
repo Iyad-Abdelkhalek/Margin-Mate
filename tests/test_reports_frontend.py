@@ -7,19 +7,23 @@ didn't survive the merge.
 """
 import pathlib
 
+from nav import assert_reachable, section_of
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
 
 
 def test_there_is_one_reports_tab_not_two():
-    assert 'data-tab="reports"' in HTML
-    assert 'id="tab-reports"' in HTML
+    assert_reachable("reports", "money")
     assert 'id="reports-content"' in HTML
     # the two it replaced are gone from nav, panes and the mobile bar
-    for gone in ('data-tab="summary"', 'id="tab-summary"', 'id="summary-content"',
-                 'data-tab="analytics"', 'id="tab-analytics"', 'id="analytics-content"'):
+    for gone in ('id="tab-summary"', 'id="summary-content"',
+                 'id="tab-analytics"', 'id="analytics-content"'):
         assert gone not in HTML, gone
+    # and neither of them is still filed in a section
+    assert section_of("summary") is None
+    assert section_of("analytics") is None
 
 
 def test_the_month_picker_survived_the_merge():

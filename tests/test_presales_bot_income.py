@@ -76,9 +76,9 @@ def test_presales_and_bot_income_tabs_are_wired():
     html = (root / "templates" / "index.html").read_text(encoding="utf-8")
     js = (root / "static" / "js" / "app.js").read_text(encoding="utf-8")
 
-    for tab in ("presales", "botincome"):
-        assert f'data-tab="{tab}"' in html, tab      # nav entry
-        assert f'id="tab-{tab}"' in html, tab        # pane
+    from nav import assert_reachable
+    for tab, section in (("presales", "stock"), ("botincome", "money")):
+        assert_reachable(tab, section)               # pane + a section that routes to it
         assert f'if (name === "{tab}")' in js, tab   # loads on tab switch
 
     # the containers each renderer writes into

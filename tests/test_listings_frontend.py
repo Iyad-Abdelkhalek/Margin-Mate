@@ -1,6 +1,8 @@
 """Contract tests: Listings tab markup + JS wiring + Settings AI card."""
 import pathlib
 
+from nav import assert_reachable
+
 ROOT = pathlib.Path(__file__).parent.parent
 HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
@@ -8,8 +10,7 @@ CSS = (ROOT / "static" / "css" / "style.css").read_text(encoding="utf-8")
 
 
 def test_listings_tab_markup_present():
-    assert 'id="tab-listings"' in HTML
-    assert 'data-tab="listings"' in HTML             # nav item
+    assert_reachable("listings", "stock")
     assert 'id="listings-grid"' in HTML
     assert 'id="lst-pills"' in HTML                  # status filter pills
 

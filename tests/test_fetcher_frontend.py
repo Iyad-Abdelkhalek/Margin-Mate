@@ -1,14 +1,15 @@
 """Fetcher tab wiring — nav item, pane, controls and JS controllers connected."""
 import pathlib
 
+from nav import assert_reachable
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
 JS = (ROOT / "static" / "js" / "app.js").read_text(encoding="utf-8")
 
 
 def test_index_has_fetcher_tab_and_controls():
-    assert 'data-tab="fetcher"' in HTML
-    assert 'id="tab-fetcher"' in HTML
+    assert_reachable("fetcher", "buying")
     for control in ('id="fetch-from"', 'id="fetch-to"', 'id="fetch-merchant"',
                     'id="fetch-run-btn"', 'id="fetcher-results"'):
         assert control in HTML, control

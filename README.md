@@ -13,6 +13,20 @@ multi-user mode. Your data lives in a SQLite file on your own machine.
 
 ## What it does
 
+**Opens on the work, not on a summary.** The landing page is a queue of what is still outstanding,
+in the order it has to be done: eBay lines nothing has been matched to yet, stock that has landed
+close enough to presell, presales still owed to a buyer, and what is arriving next. Each lane is
+actioned where it is listed — matching in particular happens on the page rather than behind a button
+in Settings, which is where twenty sold listings once sat unrecorded for weeks. A lane with nothing
+in it collapses to a tick rather than vanishing, so "done" never looks like "failed to load", and the
+count beside **Today** in the sidebar deliberately counts only the lanes you can clear.
+
+**Puts everything one hop away.** Five sections — Today, Money, Stock, Buying, Tools — and the pages
+inside one are reached from a rail across the top of it. Every screen the app has ever had is still
+there; what changed is that the top level answers "what am I doing" instead of listing fourteen
+destinations at once. Rails are built from the panes that actually exist, so a screen switched off at
+the server takes its own way in with it.
+
 **Ingests orders automatically.** Connects to Gmail over IMAP and parses order emails from 12
 retailers — Amazon AU, Target, Kmart, BIG W, JB Hi-Fi (AU and NZ), Bandai, EB Games, Toymate, Nike,
 Mattel Creations, and any store on Shopify. It reads confirmations, dispatches, invoices and
@@ -25,6 +39,12 @@ listing id or exact title is recorded outright; anything less certain is queued 
 hand, because a wrong match consumes the wrong FIFO lot and corrupts two numbers at once. Sold but
 unshipped lines become presales, with postage cost left NULL rather than 0 — 0 would read as free
 postage and overstate the profit. Cancellations and refunds reverse the sale and return the stock.
+
+Running the sync sits on the **Match sold listings** lane in Today, next to what it produces, with a
+line saying when it last succeeded and whether automatic checks are on. That line is there because a
+cleared lane means one of two opposite things — everything is matched, or nothing has been fetched
+since Tuesday — and a stale or disconnected feed says so in amber rather than looking like success.
+Settings keeps the credentials and the schedule; it no longer keeps the button.
 
 **Makes matching survivable.** The review queue offers rows or slabs. Rows clear a backlog fastest;
 slabs give each line the seller's own eBay listing photo, its full untruncated title, and the fee
@@ -48,14 +68,22 @@ Mark it arrived and it flows into inventory and settles against the sale automat
 carry the buyer's eBay username, the date the buyer bought, the postage they paid, and can be edited
 after the fact — which is what you need when a fee or a postage cost only becomes known later.
 
+The Presales page totals what is still free to sell at what it cost — the goods are bought over the
+counter, so the order's own amount is their retail price and there is no RRP column to read instead.
+**Copy for Discord** puts that same list on the clipboard as a message for a selling channel: the
+product, how many are free, when it lands. Not the merchant, and never the money — `unit_cost` is
+what *you* paid, and the people reading that post are the ones you are selling to. Product names are
+escaped, because a card called *Charizard ex \*Special Illustration\** would otherwise eat its own
+asterisks and italicise the rest of the post.
+
 **Lists on eBay.** Builds and publishes listings through the eBay Sell API — categories, item
 aspects, photos, business policies, and optional AI-written descriptions via your own Claude key.
 Also pulls sold comps so you can price against what things are really going for.
 
 **Tracks everything else that moves the number.** Cook-group / bot income (including pasted reports,
 which it splits per checkout or spreads a lump sum across items), expenses, recurring subscriptions,
-and foreign-currency orders converted at the historical rate. The dashboard leads with net profit and
-breaks it into both income streams, because this is two businesses.
+and foreign-currency orders converted at the historical rate. Money leads with net profit and breaks
+it into both income streams, because this is two businesses.
 
 **Nudges you.** Discord webhooks for presale lead times, preorder release dates and upcoming
 subscription charges.
@@ -64,11 +92,13 @@ subscription charges.
 
 ### Currently switched off
 
-**Courier tracking.** The statuses it produced were not reliable enough to act on, so the tab and its
-six-hourly poll are both off behind `TRACKING_ENABLED` in `app.py`. The parsers, the routes and the
-ledger's tracking columns are all intact — flipping that one flag restores the sidebar entry, the
-page and the poll together. An order's own tracking number and carrier still show in the Orders
-detail panel; that is a different thing and stays on.
+**Courier tracking.** The statuses it produced were not reliable enough to act on, so the page and
+its six-hourly poll are both off behind `TRACKING_ENABLED` in `app.py`. The parsers, the routes and
+the ledger's tracking columns are all intact — flipping that one flag restores the page, its entry on
+the Buying rail and the poll together. It used to take three separate template gates to do that; the
+rail is built from the panes that exist, so gating the page now takes its way in with it. An order's
+own tracking number and carrier still show in the Orders detail panel; that is a different thing and
+stays on.
 
 ---
 
@@ -204,7 +234,7 @@ confident.
 python -m pytest -q
 ```
 
-1,088 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
+1,141 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
 `tests/fixtures/emails/`, scrubbed of personal details before being committed, and the eBay order
 fixtures under `tests/fixtures/ebay/` are scrubbed API payloads.
 
@@ -236,7 +266,7 @@ sender domain to `config.json`, and dropping a scrubbed fixture in with tests.
 | `product_images.py`, `product_matcher.py`, `inventory_dedupe.py` | Thumbnails and product identity |
 | `bot_message.py` | Cook-report parsing |
 | `db_sync.py` | Cross-machine sync |
-| `templates/`, `static/` | Desktop UI (vanilla JS, four themes) |
+| `templates/`, `static/` | Desktop UI — five sections, the Today queue, vanilla JS, four themes |
 | `cloud/` | FastAPI backend |
 | `web/` | Next.js dashboard |
 

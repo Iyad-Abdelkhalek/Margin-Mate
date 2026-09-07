@@ -155,12 +155,18 @@ def test_no_card_still_carries_the_old_full_width_span():
     assert "grid-column:1/-1" not in _settings_pane()
 
 
-def test_the_review_queue_is_reached_by_a_button_not_a_link():
-    """It is the one action on the page with money behind it."""
+def test_unmatched_sales_are_reached_by_a_button_not_a_link():
+    """It is the one thing on this page with money behind it, and it was a 12px
+    link nobody would find twice.
+
+    It sends you to Today rather than opening the queue in a modal on top of the
+    settings form: matching is the work, Today is where the work lives, and this
+    is a settings page telling you there is some."""
     block = JS[JS.index('set("ebay-review-note"'):]
     block = block[:block.index("Every synced sale matched")]
     assert 'class="btn btn-primary"' in block
-    assert "Review ${st.review_open} unmatched sale" in block
+    assert "${st.review_open} sold listing" in block
+    assert "App.switchSection('today')" in block
     assert "<a href" not in block, "still a link"
 
 
