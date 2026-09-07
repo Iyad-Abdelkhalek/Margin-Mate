@@ -1256,6 +1256,24 @@ def api_analytics_profit():
     return jsonify(database.get_profit_analytics(top_n=top_n, trend_months=trend_months))
 
 
+@app.route("/api/analytics/product", methods=["GET"])
+def api_analytics_product():
+    """One product's history over a window. Keyed on the stock row where there
+    is one, because the same goods sell under several spellings."""
+    inv_id = request.args.get("inventory_id")
+    name = request.args.get("name")
+    if not inv_id and not name:
+        return jsonify({"error": "inventory_id or name is required"}), 400
+    try:
+        return jsonify(database.get_product_performance(
+            inventory_id=int(inv_id) if inv_id else None,
+            name=name,
+            date_from=request.args.get("from") or None,
+            date_to=request.args.get("to") or None))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.route("/api/analytics/inventory", methods=["GET"])
 def api_analytics_inventory():
     aging_days = int(request.args.get("aging_days", 60))

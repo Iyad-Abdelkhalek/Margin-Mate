@@ -3610,3 +3610,69 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 /* Stale is a warning, not a footnote: nothing else on the page says the feed
    has stopped, and the lane it fills looks cleared either way. */
 .lane-note.warn { color: var(--yellow); }
+
+/* ── One product's history ──────────────────────────────────────────────────
+   Opened from a row in the best/worst tables, so those rows have to look like
+   the way in rather than like a printed report. */
+.an-table--clickable tbody tr { cursor: pointer; }
+.an-table--clickable tbody tr:hover td { background: var(--bg-hover); }
+.an-table--clickable tbody tr:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.perf-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap; margin-bottom: 4px;
+}
+.perf-head-meta {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 12.5px; color: var(--t3);
+}
+.perf-pills { display: flex; gap: 4px; flex: none; }
+.perf-pill {
+  border: 1px solid var(--border); background: none;
+  font-family: var(--font); font-size: 12px; font-weight: 500;
+  color: var(--t3); padding: 5px 10px; border-radius: 999px; cursor: pointer;
+  transition: all var(--transition); white-space: nowrap;
+}
+.perf-pill:hover { color: var(--text); border-color: var(--b2); }
+.perf-pill.on { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
+.perf-range { margin: 8px 0 16px; font-size: 12px; color: var(--t4); }
+
+.perf-kpis {
+  display: grid; grid-template-columns: repeat(6, 1fr);
+  gap: 1px; background: var(--border);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: hidden; margin-bottom: 18px;
+}
+.perf-kpi {
+  background: var(--bg-card); padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+.perf-kpi-lbl {
+  font-size: 10px; font-weight: 600; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--t4);
+}
+.perf-kpi-val {
+  font-size: 18px; font-weight: 650; color: var(--text);
+  font-variant-numeric: tabular-nums; line-height: 1.2;
+}
+.perf-delta { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.perf-delta.pos { color: var(--green); }
+.perf-delta.neg { color: var(--red); }
+/* Reads as absent rather than as zero: a first period has no prior one, and a
+   grey "0%" claims a comparison that was never made. */
+.perf-delta--none { color: var(--t5); font-weight: 400; }
+
+.perf-chart { height: 240px; margin-bottom: 18px; }
+.perf-sales { margin-top: 4px; }
+.perf-sales tbody tr:hover td { background: var(--bg-hover); }
+
+@media (max-width: 900px) {
+  .perf-kpis { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 560px) {
+  .perf-kpis { grid-template-columns: repeat(2, 1fr); }
+  .perf-head { flex-direction: column; }
+}

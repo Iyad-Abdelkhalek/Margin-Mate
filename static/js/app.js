@@ -1430,6 +1430,12 @@ const App = (() => {
         </div>
         <div class="ic-actions">
           ${qty > 0 ? `<button class="btn-sell" onclick="App.openSaleModal(${item.id})">Sell</button>` : ""}
+          <!-- Every product, not only the ten the best/worst tables happen to
+               list. "Is this one still worth buying" is a question you ask of
+               the thing in front of you. -->
+          <button class="btn-icon" title="How this has been selling"
+                  onclick="App.openProductPerformance(${item.id}, this.dataset.n)"
+                  data-n="${esc(item.product_name || "")}">📈</button>
           <button class="btn-icon" title="Edit"   onclick="App.openInventoryModal(${item.id})">✏</button>
           <button class="btn-icon" title="Delete" onclick="App.deleteInventoryItem(${item.id})">🗑</button>
         </div>
@@ -6592,10 +6598,181 @@ const App = (() => {
   function _pct(v) { return v == null ? "—" : v + "%"; }
   function _days(v) { return v == null ? "—" : v + (v === 1 ? " day" : " days"); }
 
+  // ── One product's history ──────────────────────────────────────
+  // The all-time table says which products made money. It cannot say whether
+  // one still is: a line that earned well in July and has been sliding since
+  // reads identically to a line that is climbing. This is that product on its
+  // own — units and the price it is actually fetching, period by period.
+  const PERF_RANGES = [
+    { key: "30d",  label: "30 days",  days: 29 },
+    { key: "90d",  label: "90 days",  days: 89 },
+    { key: "12mo", label: "12 months", days: 364 },
+    { key: "all",  label: "All time", days: null },
+  ];
+  let _perf = null;          // the product being looked at
+  let _perfRange = "90d";
+  let _perfChart = null;
+
+  function openProductPerformance(inventoryId, name) {
+    _perf = { inventory_id: inventoryId ?? null, name: name || "" };
+    _perfRange = "90d";
+    showModal(name || "Product", `<div id="perf-body" class="perf"></div>`, { wide: true });
+    _loadProductPerformance();
+  }
+
+  function setPerfRange(key) {
+    if (!PERF_RANGES.some(r => r.key === key)) return;
+    _perfRange = key;
+    _loadProductPerformance();
+  }
+
+  async function _loadProductPerformance() {
+    const host = document.getElementById("perf-body");
+    if (!host || !_perf) return;
+    host.innerHTML = `<div class="lane lane--loading"></div>`;
+    const range = PERF_RANGES.find(r => r.key === _perfRange) || PERF_RANGES[1];
+    const q = new URLSearchParams();
+    if (_perf.inventory_id != null) q.set("inventory_id", _perf.inventory_id);
+    else q.set("name", _perf.name);
+    if (range.days == null) q.set("from", "all");
+    else {
+      const from = new Date();
+      from.setDate(from.getDate() - range.days);
+      q.set("from", from.toISOString().slice(0, 10));
+    }
+    try {
+      const d = await api.get(`/api/analytics/product?${q}`);
+      if (d.error) throw new Error(d.error);
+      host.innerHTML = _perfHtml(d);
+      _drawPerfChart(d);
+    } catch (e) {
+      host.innerHTML = `<div class="empty-state" style="padding:24px"><p>${esc(e.message)}</p></div>`;
+    }
+  }
+
+  // A change against nothing is not a change. The first period a product sold
+  // in has no previous one, and rendering that as +100% reads as growth where
+  // there is only a beginning.
+  function _perfDelta(pct, invert) {
+    if (pct == null) return `<span class="perf-delta perf-delta--none">no prior period</span>`;
+    const good = invert ? pct < 0 : pct > 0;
+    const arrow = pct > 0 ? "↑" : pct < 0 ? "↓" : "→";
+    return `<span class="perf-delta ${pct === 0 ? "" : good ? "pos" : "neg"}">${arrow} ${
+      Math.abs(pct).toFixed(0)}%</span>`;
+  }
+
+  function _perfHtml(d) {
+    const t = d.totals, p = d.product, r = d.range;
+    const kpi = (label, value, delta, cls) => `<div class="perf-kpi">
+        <span class="perf-kpi-lbl">${esc(label)}</span>
+        <span class="perf-kpi-val ${cls || ""}">${value}</span>
+        ${delta || `<span class="perf-delta perf-delta--none">&nbsp;</span>`}
+      </div>`;
+
+    const pills = PERF_RANGES.map(x =>
+      `<button class="perf-pill${x.key === _perfRange ? " on" : ""}"
+               onclick="App.setPerfRange('${x.key}')">${esc(x.label)}</button>`).join("");
+
+    const sold = t.units
+      ? `<table class="an-table perf-sales"><thead><tr>
+           <th>Sold</th><th>Qty</th><th>Each</th><th>Fee</th><th>Profit</th></tr></thead><tbody>${
+          d.sales.slice().reverse().map(s => `<tr>
+            <td>${fmtDate(s.date)}${s.platform ? ` <span class="an-sub">${esc(s.platform)}</span>` : ""}</td>
+            <td>${s.quantity}</td>
+            <td>${fmtMoney(s.sale_price)}</td>
+            <td class="${s.fees ? "yellow" : ""}">${s.fees ? fmtMoney(s.fees) : "—"}</td>
+            <td class="${s.profit >= 0 ? "pos" : "neg"}">${fmtMoney(s.profit)}</td>
+          </tr>`).join("")}</tbody></table>`
+      : `<div class="empty-state" style="padding:18px"><p>Nothing sold in this period.</p></div>`;
+
+    return `
+      <div class="perf-head">
+        <div class="perf-head-meta">
+          ${p.sku ? `<span class="ic-badge ic-badge-src">${esc(p.sku)}</span>` : ""}
+          <span>${p.on_hand} on hand${p.stock_cost ? ` · ${fmtMoney(p.stock_cost)} tied up` : ""}</span>
+          ${d.avg_days_to_sell != null
+            ? `<span>· sells in ${d.avg_days_to_sell} days on average</span>` : ""}
+        </div>
+        <div class="perf-pills">${pills}</div>
+      </div>
+      <p class="perf-range">${fmtDate(r.from)} – ${fmtDate(r.to)} · by ${r.bucket}
+        · compared with the ${r.days} days before it</p>
+
+      <div class="perf-kpis">
+        ${kpi("Units sold", t.units, _perfDelta(d.change.units_pct))}
+        ${kpi("Profit", fmtMoney(t.profit), _perfDelta(d.change.profit_pct),
+              t.profit >= 0 ? "pos" : "neg")}
+        ${kpi("Avg price each", t.avg_price == null ? "—" : fmtMoney(t.avg_price),
+              _perfDelta(d.change.avg_price_pct))}
+        ${kpi("Margin", t.margin_pct == null ? "—" : `${t.margin_pct}%`)}
+        ${kpi("ROI", t.roi_pct == null ? "—" : `${t.roi_pct}%`)}
+        ${kpi("Revenue", fmtMoney(t.revenue))}
+      </div>
+
+      <div class="perf-chart"><canvas id="perf-chart"></canvas></div>
+      ${sold}`;
+  }
+
+  function _drawPerfChart(d) {
+    const el = document.getElementById("perf-chart");
+    if (!el || typeof Chart === "undefined") return;
+    if (_perfChart) { _perfChart.destroy(); _perfChart = null; }
+    const css = getComputedStyle(document.documentElement);
+    const c = n => css.getPropertyValue(n).trim();
+    // Two questions on one chart: is it still moving, and is it still fetching
+    // what it used to. Either alone can mislead — volume holding up on a
+    // collapsing price is a loss you cannot see in a units bar.
+    _perfChart = new Chart(el.getContext("2d"), {
+      data: {
+        labels: d.buckets.map(b => b.label),
+        datasets: [
+          { type: "bar", label: "Units", data: d.buckets.map(b => b.units),
+            backgroundColor: c("--accent-dim") || "rgba(31,122,77,.35)",
+            borderColor: c("--accent"), borderWidth: 1, yAxisID: "y", order: 2 },
+          { type: "line", label: "Avg price each",
+            // Gaps stay gaps: joining across a period with no sales draws a
+            // price line through weeks where nothing was sold at any price.
+            data: d.buckets.map(b => b.avg_price), spanGaps: false,
+            borderColor: c("--yellow"), backgroundColor: c("--yellow"),
+            borderWidth: 2, pointRadius: 3, tension: .25, yAxisID: "y1", order: 1 },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { labels: { color: c("--t2"), boxWidth: 12, font: { size: 11 } } },
+          tooltip: {
+            callbacks: {
+              label: (x) => x.dataset.type === "bar"
+                ? `${x.parsed.y} unit${x.parsed.y === 1 ? "" : "s"}`
+                : x.parsed.y == null ? "no sales" : `${fmtMoney(x.parsed.y)} each`,
+            },
+          },
+        },
+        scales: {
+          x: { ticks: { color: c("--t3"), font: { size: 10 } }, grid: { display: false } },
+          y: { position: "left", beginAtZero: true,
+               ticks: { color: c("--t3"), font: { size: 10 }, precision: 0 },
+               grid: { color: c("--border") } },
+          y1: { position: "right", beginAtZero: false,
+                ticks: { color: c("--t3"), font: { size: 10 },
+                         callback: v => fmtMoney(v) },
+                grid: { display: false } },
+        },
+      },
+    });
+  }
+
   function _skuTable(rows, empty) {
     if (!rows.length) return `<div class="empty-state" style="padding:14px">${empty}</div>`;
-    return `<table class="an-table"><thead><tr><th>Product</th><th>Units</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${
-      rows.map(p => `<tr><td class="an-name">${p.name}</td><td>${p.units}</td>
+    return `<table class="an-table an-table--clickable"><thead><tr><th>Product</th><th>Units</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${
+      rows.map(p => `<tr tabindex="0" role="button"
+          title="See how this product has been doing"
+          onclick="App.openProductPerformance(${p.inventory_id == null ? "null" : p.inventory_id}, this.dataset.name)"
+          onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"
+          data-name="${esc(p.name)}">
+        <td class="an-name">${esc(p.name)}</td><td>${p.units}</td>
         <td class="${p.profit >= 0 ? "pos" : "neg"}">${fmtMoney(p.profit)}</td>
         <td>${_pct(p.roi_pct)}</td></tr>`).join("")}</tbody></table>`;
   }
@@ -6942,6 +7119,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     openScanEmailsModal, _runEmailScan, _showScanResults, _scanToggleAll, _importScannedPreorders,
     loadExpenses, openExpenseModal, _submitExpense, deleteExpense,
     loadReports, summaryPrevMonth, summaryNextMonth,
+    openProductPerformance, setPerfRange,
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,

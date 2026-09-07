@@ -126,8 +126,11 @@ def run_app(call, payloads, keep, timeout=120):
           console.log(JSON.stringify({{ written, threw }}));
         }})();
     """)
+    # encoding is explicit because Node writes UTF-8 and text=True would
+    # otherwise decode it with the Windows ANSI codepage — any rendered em dash
+    # or middot then kills the reader thread rather than failing an assertion.
     proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True,
-                          timeout=timeout)
+                          encoding="utf-8", timeout=timeout)
     assert proc.returncode == 0, f"node failed:\n{proc.stderr[-2000:]}"
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["threw"] is None, f"App.{'/'.join(calls)} threw: {out['threw']}"

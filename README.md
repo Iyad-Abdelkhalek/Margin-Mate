@@ -85,6 +85,19 @@ which it splits per checkout or spreads a lump sum across items), expenses, recu
 and foreign-currency orders converted at the historical rate. Money leads with net profit and breaks
 it into both income streams, because this is two businesses.
 
+**Tells you whether a product is still worth buying.** The all-time table says which products made
+money; it cannot say which still are, because a line that earned well in July and has been sliding
+since reads exactly like a line that is climbing. Click any product — in Reports, or from its card in
+Inventory — and you get its own history over 30 days, 90 days, a year or all of it: units and the
+price it is actually fetching, week by week (or month by month once the window passes a quarter),
+against the equally long window immediately before. Empty periods are drawn as empty rather than
+skipped, since a month with no sales is the most useful thing that chart can tell you.
+
+It is keyed on the stock row, not the product name. The same goods go out under several spellings —
+this ledger holds *First Partners Illustration Collection Series 2 - Assorted* and *First Partner
+Illustration Collection Series 2* as one product that sold 24 units — and grouping by name split one
+history into two halves that each looked like a minor line.
+
 **Nudges you.** Discord webhooks for presale lead times, preorder release dates and upcoming
 subscription charges.
 
@@ -234,7 +247,7 @@ confident.
 python -m pytest -q
 ```
 
-1,141 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
+1,160 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
 `tests/fixtures/emails/`, scrubbed of personal details before being committed, and the eBay order
 fixtures under `tests/fixtures/ebay/` are scrubbed API payloads.
 

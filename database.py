@@ -4482,21 +4482,34 @@ def get_profit_analytics(top_n=5, trend_months=6, today=None):
     conn = get_conn()
     c = conn.cursor()
 
+    # Grouped on the stock row, not on the name it was sold under. The same
+    # product goes out worded differently across orders -- "First Partners
+    # Illustration Collection Series 2 - Assorted" and "First Partner
+    # Illustration Collection Series 2" are one thing that sold 23 units, and
+    # by name they were two rows of 11 and 12 that each looked like a minor
+    # line. inventory_id survives both renames and a dedupe merge, so it is the
+    # identity; the name only falls back for a sale with no stock row at all.
     rows = c.execute("""
-        SELECT COALESCE(NULLIF(product_name, ''), '(unnamed)') name,
-               SUM(quantity_sold) units,
-               SUM(sale_price  * quantity_sold + COALESCE(shipping_charged, 0)) revenue,
-               SUM(cost_price  * quantity_sold) cogs,
-               SUM((sale_price - cost_price) * quantity_sold + COALESCE(shipping_charged, 0)
-                   - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)) profit
-        FROM sales WHERE status = 'completed'
-        GROUP BY name
+        SELECT COALESCE('inv:' || s.inventory_id, 'name:' || s.product_name) key,
+               s.inventory_id inventory_id,
+               COALESCE(NULLIF(i.product_name, ''),
+                        NULLIF(s.product_name, ''), '(unnamed)') name,
+               SUM(s.quantity_sold) units,
+               SUM(s.sale_price  * s.quantity_sold + COALESCE(s.shipping_charged, 0)) revenue,
+               SUM(s.cost_price  * s.quantity_sold) cogs,
+               SUM((s.sale_price - s.cost_price) * s.quantity_sold
+                   + COALESCE(s.shipping_charged, 0)
+                   - COALESCE(s.shipping_cost, 0) - COALESCE(s.fees, 0)) profit
+        FROM sales s LEFT JOIN inventory i ON i.id = s.inventory_id
+        WHERE s.status = 'completed'
+        GROUP BY key
     """).fetchall()
 
     def _prod(r):
         rev, cogs, profit = r["revenue"] or 0, r["cogs"] or 0, r["profit"] or 0
         return {
-            "name": r["name"], "units": r["units"] or 0,
+            "name": r["name"], "inventory_id": r["inventory_id"],
+            "units": r["units"] or 0,
             "revenue": round(rev, 2), "profit": round(profit, 2),
             "roi_pct": round(profit / cogs * 100, 1) if cogs else None,
             "margin_pct": round(profit / rev * 100, 1) if rev else None,
@@ -4559,6 +4572,222 @@ def get_profit_analytics(top_n=5, trend_months=6, today=None):
         "trend": trend,
     }
 
+
+
+# ── One product, over a period ────────────────────────────────────────────────
+
+def _bucket_of(day: date, bucket: str) -> str:
+    """The key a sale on this day belongs to."""
+    if bucket == "week":
+        return (day - timedelta(days=day.weekday())).isoformat()   # Monday
+    return f"{day.year:04d}-{day.month:02d}"
+
+
+def _bucket_keys(start: date, end: date, bucket: str):
+    """Every bucket between two dates, including the empty ones.
+
+    Gaps have to be present rather than skipped: a month with no sales is the
+    most important thing a performance chart can tell you, and a series that
+    simply omits it draws a straight line over the hole.
+    """
+    keys, seen = [], set()
+    if bucket == "week":
+        cur = start - timedelta(days=start.weekday())
+        while cur <= end:
+            keys.append(cur.isoformat())
+            cur += timedelta(days=7)
+        return keys
+    y, m = start.year, start.month
+    while (y, m) <= (end.year, end.month):
+        k = f"{y:04d}-{m:02d}"
+        if k not in seen:
+            keys.append(k); seen.add(k)
+        m += 1
+        if m == 13:
+            m = 1; y += 1
+    return keys
+
+
+def _bucket_label(key: str, bucket: str) -> str:
+    if bucket == "week":
+        d = date.fromisoformat(key)
+        return f"{d.day} {_MONTH_ABBR[d.month - 1]}"
+    y, m = key.split("-")
+    return f"{_MONTH_ABBR[int(m) - 1]} {y[2:]}"
+
+
+_MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _sale_profit(r) -> float:
+    """The one profit formula, so a product's own page cannot disagree with the
+    totals it is a part of."""
+    return ((r["sale_price"] - r["cost_price"]) * r["quantity_sold"]
+            + (r["shipping_charged"] or 0)
+            - (r["shipping_cost"] or 0) - (r["fees"] or 0))
+
+
+def _window_totals(rows):
+    units = sum(r["quantity_sold"] for r in rows)
+    revenue = sum(r["sale_price"] * r["quantity_sold"] + (r["shipping_charged"] or 0)
+                  for r in rows)
+    cogs = sum(r["cost_price"] * r["quantity_sold"] for r in rows)
+    fees = sum(r["fees"] or 0 for r in rows)
+    shipping = sum(r["shipping_cost"] or 0 for r in rows)
+    profit = sum(_sale_profit(r) for r in rows)
+    return {
+        "sales": len(rows), "units": units,
+        "revenue": round(revenue, 2), "cogs": round(cogs, 2),
+        "fees": round(fees, 2), "shipping": round(shipping, 2),
+        "profit": round(profit, 2),
+        # Per UNIT, not per sale: one order of six and six orders of one are the
+        # same thing to a price trend, and averaging over sales makes a bundle
+        # look like a price rise.
+        "avg_price": round(revenue / units, 2) if units else None,
+        "margin_pct": round(profit / revenue * 100, 1) if revenue else None,
+        "roi_pct": round(profit / cogs * 100, 1) if cogs else None,
+    }
+
+
+def _change_pct(now, before):
+    """None rather than a number when there is nothing to compare against.
+
+    A product's first period has no previous one, and reporting that as +100%
+    would read as growth where there is only a beginning.
+    """
+    if before in (None, 0):
+        return None
+    return round((now - before) / abs(before) * 100, 1)
+
+
+def get_product_performance(inventory_id=None, name=None, date_from=None,
+                            date_to=None, today=None):
+    """How one product has done over a window, and against the window before it.
+
+    Identity is the inventory row wherever there is one: the same goods are sold
+    under several spellings, and grouping on the name splits one product's
+    history into two half-histories that each look like a minor line.
+    """
+    if today is None:
+        today = datetime.now(timezone.utc).date().isoformat()
+    end = date.fromisoformat(date_to) if date_to else date.fromisoformat(today)
+    conn = get_conn()
+    c = conn.cursor()
+
+    if inventory_id is not None:
+        inv = c.execute("SELECT * FROM inventory WHERE id = ?", (inventory_id,)).fetchone()
+        where, params = "s.inventory_id = ?", (inventory_id,)
+        label = (inv["product_name"] if inv else None) or name or "(unnamed)"
+    elif name:
+        inv = None
+        where, params = "s.product_name = ?", (name,)
+        label = name
+    else:
+        conn.close()
+        raise ValueError("inventory_id or name is required")
+
+    # "all" means this product's own history, not the ledger's: opening at the
+    # first ledger sale would draw a chart mostly made of a product that did not
+    # exist yet, and monthly buckets stretching back to whenever the ledger
+    # began.
+    if date_from == "all":
+        first = c.execute(
+            f"SELECT MIN(date(s.sale_date)) FROM sales s "
+            f"WHERE s.status = 'completed' AND {where} AND s.sale_date IS NOT NULL",
+            params).fetchone()[0]
+        start = date.fromisoformat(first) if first else end
+    elif date_from:
+        start = date.fromisoformat(date_from)
+    else:
+        start = end - timedelta(days=89)
+    if start > end:
+        start, end = end, start
+    span = (end - start).days + 1
+    # Weekly below a quarter: three monthly points is not a trend, it is three
+    # numbers, and this ledger's whole history is currently seven weeks long.
+    bucket = "week" if span <= 92 else "month"
+
+    def _rows(a, b):
+        return c.execute(f"""
+            SELECT s.* FROM sales s
+            WHERE s.status = 'completed' AND {where}
+              AND s.sale_date IS NOT NULL
+              AND date(s.sale_date) BETWEEN ? AND ?
+            ORDER BY s.sale_date, s.id
+        """, params + (a.isoformat(), b.isoformat())).fetchall()
+
+    rows = _rows(start, end)
+    # The equally long window immediately before, so "up 40%" means against a
+    # comparable stretch rather than against all of history.
+    prev_end = start - timedelta(days=1)
+    prev_rows = _rows(prev_end - timedelta(days=span - 1), prev_end)
+
+    totals, previous = _window_totals(rows), _window_totals(prev_rows)
+
+    buckets = {k: {"period": k, "label": _bucket_label(k, bucket), "units": 0,
+                   "revenue": 0.0, "profit": 0.0, "sales": 0}
+               for k in _bucket_keys(start, end, bucket)}
+    for r in rows:
+        k = _bucket_of(date.fromisoformat(r["sale_date"][:10]), bucket)
+        b = buckets.get(k)
+        if b is None:                       # a sale dated outside its own window
+            continue
+        b["units"] += r["quantity_sold"]
+        b["revenue"] += r["sale_price"] * r["quantity_sold"] + (r["shipping_charged"] or 0)
+        b["profit"] += _sale_profit(r)
+        b["sales"] += 1
+    series = []
+    for k in _bucket_keys(start, end, bucket):
+        b = buckets[k]
+        series.append({**b, "revenue": round(b["revenue"], 2),
+                       "profit": round(b["profit"], 2),
+                       "avg_price": round(b["revenue"] / b["units"], 2) if b["units"] else None})
+
+    # How long this product sits before it sells. Its own number, not the
+    # ledger-wide average, because that is the figure that decides whether to
+    # buy it again.
+    dts = c.execute(f"""
+        SELECT AVG(julianday(s.sale_date) - julianday(i.created_at))
+        FROM sales s JOIN inventory i ON i.id = s.inventory_id
+        WHERE s.status = 'completed' AND {where}
+          AND s.sale_date IS NOT NULL AND i.created_at IS NOT NULL
+          AND julianday(s.sale_date) >= julianday(i.created_at)
+    """, params).fetchone()[0]
+
+    on_hand = inv["quantity"] if inv else 0
+    conn.close()
+
+    return {
+        "product": {
+            "inventory_id": inventory_id,
+            "name": label,
+            "sku": (inv["sku"] if inv else None),
+            "on_hand": on_hand or 0,
+            "stock_cost": round((on_hand or 0) * (inv["cost_price"] or 0), 2) if inv else 0.0,
+        },
+        "range": {"from": start.isoformat(), "to": end.isoformat(),
+                  "days": span, "bucket": bucket},
+        "totals": totals,
+        "previous": {**previous,
+                     "from": (prev_end - timedelta(days=span - 1)).isoformat(),
+                     "to": prev_end.isoformat()},
+        "change": {
+            "units_pct": _change_pct(totals["units"], previous["units"]),
+            "profit_pct": _change_pct(totals["profit"], previous["profit"]),
+            "avg_price_pct": _change_pct(totals["avg_price"] or 0, previous["avg_price"]),
+        },
+        "buckets": series,
+        "avg_days_to_sell": round(dts, 1) if dts is not None else None,
+        "sales": [{
+            "id": r["id"], "date": r["sale_date"], "quantity": r["quantity_sold"],
+            "sale_price": round(r["sale_price"], 2),
+            "cost_price": round(r["cost_price"], 2),
+            "fees": round(r["fees"] or 0, 2),
+            "platform": r["platform"], "order_ref": r["order_ref"],
+            "profit": round(_sale_profit(r), 2),
+        } for r in rows],
+    }
 
 # ── Inventory intelligence ────────────────────────────────────────────────────
 

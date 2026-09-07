@@ -69,3 +69,62 @@ def test_reports_is_exported_and_the_old_names_are_not():
     assert "loadReports, summaryPrevMonth, summaryNextMonth," in JS
     assert "loadAnalytics," not in JS
     assert "loadSummary" not in JS
+
+
+# ── Clicking a product opens its own history ─────────────────────────────────
+# The all-time table says which products made money. Getting from there to
+# whether one still is has to be a click on the row you are already looking at.
+
+def test_a_product_row_opens_that_product(pytestconfig):
+    from jsdom import run_app
+    import shutil
+    if shutil.which("node") is None:
+        import pytest
+        pytest.skip("node is needed to execute app.js")
+
+    profit = {
+        "totals": {"profit": 100.0, "roi_pct": 50.0, "margin_pct": 30.0,
+                   "sell_through_pct": 40.0, "avg_days_to_sell": 12.0,
+                   "revenue": 300.0, "units_sold": 5},
+        # A name carrying markup, because these come from eBay listing titles
+        # and retailer emails and were interpolated into the row raw.
+        "best": [{"name": '<img src=x onerror=alert(1)>', "inventory_id": 9,
+                  "units": 5, "revenue": 300.0, "profit": 100.0,
+                  "roi_pct": 50.0, "margin_pct": 30.0}],
+        "worst": [],
+        "trend": [],
+    }
+    inv = {"valuation": {"units": 3, "cost_value": 10.0, "retail_value": 20.0,
+                         "potential_profit": 10.0},
+           "dead_stock": [], "dead_stock_value": 0.0, "aging_days": 60,
+           "low_stock": [], "low_stock_threshold": 3}
+    # The real /api/summary shape — the receipt above the tables reads most of
+    # these, and a partial fixture only proves the renderer throws.
+    summary = {"year": 2026, "month": 8, "revenue": 5414.57, "cogs": 2654.04,
+               "fees_total": 236.25, "shipping_out": 156.33, "gross_profit": 2367.95,
+               "net_profit": 2441.94, "bot_income": 815.0, "expenses_total": 741.01,
+               "expenses_by_cat": [{"category": "Other", "total": 242.1}],
+               "inv_in": 4455.35, "inv_in_units": 56, "preorder_spend": 394.0,
+               "pending_count": 4, "pending_value": 1139.7,
+               "sales_count": 16, "units_sold": 49}
+    fy = {"fy_label": "FY26", "revenue": 5414.57, "gross_profit": 2367.95,
+          "net_profit": 2441.94, "bot_income": 815.0, "expenses_total": 741.01}
+
+    out = run_app("loadReports", {
+        "/api/summary": summary, "/api/summary/fy": fy,
+        "/api/stats": None, "/api/analytics/profit": profit,
+        "/api/analytics/inventory": inv,
+    }, ["reports-content", "summary-month-label"])
+    html = out["reports-content"]
+
+    # the row is the way in, and it knows which product it is
+    assert "App.openProductPerformance(9," in html
+    # …and the name is escaped rather than injected
+    assert "<img src=x" not in html
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html
+
+
+def test_the_performance_panel_is_reachable_from_the_app_surface():
+    for fn in ("openProductPerformance", "setPerfRange"):
+        assert f"function {fn}" in JS or f"async function {fn}" in JS, fn
+        assert f"{fn}," in JS, f"{fn} is not exported, so the row would be dead"
