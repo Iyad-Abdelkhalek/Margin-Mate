@@ -124,6 +124,12 @@ def run_app(call, payloads, keep, timeout=120):
             for (const name of {json.dumps(calls)}) await App[name]();
           }} catch (e) {{ threw = String(e); }}
           console.log(JSON.stringify({{ written, threw }}));
+          // Exit rather than fall off the end. toast() schedules a 3200ms
+          // setTimeout to fade itself out, and node keeps the event loop alive
+          // for pending timers -- so every test whose code path raises a toast
+          // sat there for 3.2 seconds after its result had already been
+          // printed. Nothing is left to run once that line is out.
+          process.exit(0);
         }})();
     """)
     # encoding is explicit because Node writes UTF-8 and text=True would

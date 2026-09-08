@@ -57,7 +57,13 @@ def _run(pick, units_value, ignore="false"):
           documentElement: stub, head: stub,
         }};
         global.window = new Proxy({{}}, {{ get: () => stub, set: () => true }});
-        global.navigator = {{ serviceWorker: {{ register: () => Promise.resolve(), addEventListener() {{}} }} }};
+        // defineProperty, not assignment: Node 22 ships `navigator` as a
+        // GETTER-ONLY global, so `global.navigator = {{...}}` silently does
+        // nothing and app.js goes on reading Node's real one.
+        Object.defineProperty(globalThis, 'navigator', {{
+          configurable: true,
+          value: {{ serviceWorker: {{ register: () => Promise.resolve(), addEventListener() {{}} }} }},
+        }});
         global.localStorage = {{ getItem: () => null, setItem() {{}}, removeItem() {{}} }};
         global.location = {{ origin: 'http://localhost', href: 'http://localhost/', reload() {{}} }};
         global.setInterval = () => 0;
@@ -91,6 +97,10 @@ def _run(pick, units_value, ignore="false"):
           let threw = null;
           try {{ await App.resolveReview(7, {ignore}); }} catch (e) {{ threw = String(e); }}
           console.log(JSON.stringify({{ captured, threw }}));
+          // toast() sets a 3200ms fade timer and node waits for pending timers
+          // before exiting, so without this each test idled for 3.2 seconds
+          // after its result was already printed.
+          process.exit(0);
         }})();
     """)
     proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=120)
