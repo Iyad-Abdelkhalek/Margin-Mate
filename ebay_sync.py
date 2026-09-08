@@ -440,7 +440,8 @@ def _apply_bundle(db, cfg, item, key, targets):
 
 
 def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore=False,
-                      fetch_order=None, units_per_sale=1, targets=None):
+                      fetch_order=None, units_per_sale=1, targets=None,
+                      shipping_cost=None):
     """Act on one queued line: map it to inventory, or drop it for good.
 
     Mapping re-fetches the order so the sale gets its real date, buyer and
@@ -512,10 +513,11 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
                 "deposit_amount": round(line_total + postage, 2),
                 "shipping_charged": postage,
                 "fees": _estimated_fees(item, cfg),
-                # Not posted yet, so what it will cost to post is unknown. 0
-                # would read as free postage and overstate the profit by the
-                # whole amount -- the same care upsert_ebay_sale already takes.
-                "shipping_cost": None,
+                # Usually still unknown here -- the goods have not arrived, so
+                # they cannot have been posted. 0 would read as free postage and
+                # overstate the profit by the whole amount, so it stays NULL
+                # unless the seller has actually said what it cost.
+                "shipping_cost": shipping_cost,
                 "platform": "eBay",
                 "status": "presold",
                 "notes": note,
@@ -541,6 +543,13 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
         return {"error": f"eBay returned nothing for order {order_id}"}
 
     report = apply_order(db, order, cfg)
+    # apply_order walks every line on the order, so the postage for THIS one
+    # cannot travel inside it. Set afterwards, against the line's own id --
+    # and only this line, because two items in one parcel are one postage
+    # charge, and writing it against both would bill it twice.
+    if shipping_cost is not None:
+        line_id = (item.get("ref") or "").split(":")[-1]
+        db.set_ebay_sale_shipping_cost(order_id, line_id, shipping_cost)
     db.resolve_review_item(item_id, "resolved")
     return report
 

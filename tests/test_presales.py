@@ -312,12 +312,31 @@ def test_the_arrival_date_can_be_set_by_the_caller(db):
 
 
 def test_the_ui_sends_a_local_date_not_a_utc_one():
+    """Marking arrived is two functions now — the dialog that asks what postage
+    cost, and the call that acts on it — so the date logic lives in the second
+    one. It is the same invariant: the browser stamps the date, not the server.
+    """
     import pathlib
     js = (pathlib.Path(__file__).resolve().parent.parent / "static" / "js" / "app.js"
           ).read_text(encoding="utf-8")
-    block = js[js.index("async function markPresaleArrived"):]
+    block = js[js.index("async function _doPresaleArrived"):]
     assert "getTimezoneOffset()" in block[:900]
-    assert "{ sale_date: local }" in block[:900]
+    assert "sale_date: local" in block[:900]
+
+
+def test_arrival_asks_what_it_cost_to_post():
+    """The goods are in your hands for the first time, so what posting them
+    costs is a real number for the first time. A confirm() box had nowhere to
+    ask it, which is why the postage stayed unknown forever."""
+    import pathlib
+    js = (pathlib.Path(__file__).resolve().parent.parent / "static" / "js" / "app.js"
+          ).read_text(encoding="utf-8")
+    ask = js[js.index("function markPresaleArrived"):js.index("async function _doPresaleArrived")]
+    assert 'id="pa-ship"' in ask, "nothing asks for the postage"
+    act = js[js.index("async function _doPresaleArrived"):]
+    # Blank must reach the server as null, not as a zero that reads as free post
+    assert 'raw === "" ? null' in act[:600]
+    assert "shipping_cost" in act[:900]
 
 
 # ── Window sizing and validation (carried over from the old inventory-driven

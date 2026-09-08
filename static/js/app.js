@@ -3570,11 +3570,39 @@ const App = (() => {
       · ${fmtMoney(Math.max(totalSale - paid, 0))} still owed`;
   }
 
-  async function markPresaleArrived(id) {
+  // Arriving is the moment the postage becomes knowable: the goods are in your
+  // hands, so they can be posted, so what posting them cost is a real number
+  // for the first time. Asking here is the point of letting a presale carry an
+  // unknown postage at all -- a confirm() box had nowhere to ask it.
+  function markPresaleArrived(id) {
     const p = _presales.find(x => x.id === id) || {};
-    if (!confirm(`Mark "${p.product_name || "this presale"}" as arrived?\n\n`
-                 + `The order's stock comes into inventory and ${p.quantity} unit(s) `
-                 + `are sold to ${p.customer} at ${fmtMoney(p.sale_price)} each.`)) return;
+    const qty = p.quantity || 1;
+    showModal("Mark arrived", `
+      <p style="margin:0 0 14px;font-size:13.5px;color:var(--t2)">
+        <strong>${esc(p.product_name || "This presale")}</strong> lands: the order's stock
+        comes into inventory and ${qty} unit${qty === 1 ? "" : "s"}
+        ${p.customer ? `sold to ${esc(p.customer)} ` : ""}at ${fmtMoney(p.sale_price)} each
+        become a real sale.</p>
+      <div class="form-group" style="max-width:230px">
+        <label class="label">Postage cost</label>
+        <input id="pa-ship" class="input input-full" type="number" min="0" step="0.01"
+               value="${p.shipping_cost == null ? "" : p.shipping_cost}"
+               placeholder="leave blank if not posted yet" />
+        <p style="font-size:11px;color:var(--t3);margin:6px 0 0">
+          What it costs <em>you</em> to post, not what the buyer paid. Blank stays
+          unknown &mdash; a 0 here would read as free postage and overstate the profit.</p>
+      </div>
+      <div class="form-actions" style="margin-top:16px">
+        <button class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="App._doPresaleArrived(${id})">Mark arrived</button>
+      </div>`);
+  }
+
+  async function _doPresaleArrived(id) {
+    const el = document.getElementById("pa-ship");
+    const raw = el ? el.value.trim() : "";
+    const shipping_cost = raw === "" ? null : parseFloat(raw);
+    _hideModal();
     return _once(`presale-arrived-${id}`, async () => {
       try {
         // Send the date from here: the server stamps UTC, which is still
@@ -3582,7 +3610,8 @@ const App = (() => {
         const today = new Date();
         const local = new Date(today.getTime() - today.getTimezoneOffset() * 60000)
           .toISOString().slice(0, 10);
-        const r = await api.post(`/api/presales/${id}/arrived`, { sale_date: local });
+        const r = await api.post(`/api/presales/${id}/arrived`,
+                                 { sale_date: local, shipping_cost });
         toast(`Arrived — sold ${r.quantity} at ${fmtMoney(r.unit_cost)} cost each`, "success");
         loadPresales(); loadInventory(); loadSalesTab(); loadStats(); loadOrders();
         _refreshToday();
@@ -4704,6 +4733,15 @@ const App = (() => {
                  value="${r.pack_hint || 1}" oninput="App._reviewUnitsChanged(${r.id}, ${r.quantity || 1})"
                  title="How many of YOUR units ONE listing contains. A 5-pack is 1 here on eBay but 5 of yours." />
         </div>
+        <!-- What posting it cost YOU, which is not what the buyer paid and not
+             something eBay can tell us. Left blank it stays unknown rather than
+             becoming a zero that reads as free postage. -->
+        <div class="form-group" style="max-width:170px">
+          <label class="label" style="font-size:11px">Postage cost</label>
+          <input id="rv-ship-${r.id}" class="input input-full" type="number" min="0" step="0.01"
+                 placeholder="${r.shipped ? "what it cost to post" : "known once it ships"}"
+                 title="What it cost you to post this. Leave blank if you do not know yet — blank stays unknown, 0 would read as free postage." />
+        </div>
       </div>
       <div id="rv-extra-${r.id}"></div>
       <div style="margin:-2px 0 8px">
@@ -4874,10 +4912,17 @@ const App = (() => {
     // at first -- silently threw the sale away for good.
     try {
       const one = picks[0] || {};
+      // "" is not 0. Blank means the postage is not known yet and has to stay
+      // NULL; a typed 0 is a real answer -- a free satchel -- and is kept.
+      const shipEl = document.getElementById(`rv-ship-${id}`);
+      const shipRaw = shipEl ? shipEl.value.trim() : "";
+      const ship = shipRaw === "" ? null : parseFloat(shipRaw);
       const body = ignore ? { ignore: true }
         : picks.length > 1 ? { targets: picks }
-        : one.order_id ? { order_id: one.order_id, units_per_sale: one.units_per_sale }
-        : { inventory_id: one.inventory_id, units_per_sale: one.units_per_sale };
+        : one.order_id ? { order_id: one.order_id, units_per_sale: one.units_per_sale,
+                           shipping_cost: ship }
+        : { inventory_id: one.inventory_id, units_per_sale: one.units_per_sale,
+            shipping_cost: ship };
       const r = await api.post(`/api/review-items/${id}`, body);
       if (r.error) throw new Error(r.error);
       toast(r.dismissed ? "Dismissed - won't be asked again"

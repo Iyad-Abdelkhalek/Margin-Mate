@@ -59,6 +59,16 @@ said 13.4%. Promoted Listings is always added on top from your configured ad rat
 it separately and reports it in neither the fee nor the payout. The ad rate is **GST-exclusive**, so
 it carries an extra 10% the final value fee does not.
 
+**Keeps what postage cost you apart from what the buyer paid.** They are two different numbers and
+only one is revenue. eBay reports what the buyer paid and cannot know what the satchel cost, so
+`shipping_cost` stays NULL — not 0, which would read as free postage and overstate the profit by the
+whole amount. You supply it at the point it becomes knowable: for stock in hand that is when you
+match the sale, so the matching queue has a postage field; for a presale it cannot be, because the
+goods have not arrived and so cannot have been posted, and marking one arrived asks for it then. A
+blank stays unknown and a typed 0 is kept as a real 0, since a free satchel is an answer. Two items
+in one order ship in one parcel, so the postage is written against the line you entered it on rather
+than both.
+
 **Costs inventory FIFO.** Stock is held as dated cost batches, so selling three units drains the
 oldest lots first and the profit figure reflects what those specific units actually cost. Deleting a
 sale returns the exact lots it consumed.

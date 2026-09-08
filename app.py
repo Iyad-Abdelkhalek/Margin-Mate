@@ -670,7 +670,10 @@ def api_update_presale(presale_id):
 def api_presale_arrived(presale_id):
     """The goods landed: stock comes in and the presold units become a sale."""
     data = request.json or {}
-    result, err = database.mark_presale_arrived(presale_id, data.get("sale_date"))
+    raw_ship = data.get("shipping_cost")
+    result, err = database.mark_presale_arrived(
+        presale_id, data.get("sale_date"),
+        shipping_cost=None if raw_ship in (None, "") else float(raw_ship))
     if err:
         return jsonify({"error": err}), 400
     return jsonify(result)
@@ -1882,13 +1885,18 @@ def api_resolve_review_item(item_id):
     # single-target branches, which cannot express more than one.
     targets = [t for t in (data.get("targets") or [])
                if t and (t.get("order_id") or t.get("inventory_id"))]
+    # Blank means "not known yet" and must stay NULL; a typed 0 is a real
+    # answer (a free satchel) and is kept as one.
+    raw_ship = data.get("shipping_cost")
+    ship = None if raw_ship in (None, "") else float(raw_ship)
     if len(targets) > 1:
         result = ebay_sync.apply_review_item(database, cfg, item_id, targets=targets)
         return (jsonify(result), 400) if result.get("error") else jsonify(result)
     if data.get("order_id"):
         return jsonify(ebay_sync.apply_review_item(
             database, cfg, item_id, order_id=int(data["order_id"]),
-            units_per_sale=int(data.get("units_per_sale") or 1)))
+            units_per_sale=int(data.get("units_per_sale") or 1),
+            shipping_cost=ship))
     if data.get("ignore") or not data.get("inventory_id"):
         return jsonify(ebay_sync.apply_review_item(database, cfg, item_id, ignore=True))
     cfg["ebay"] = _ensure_ebay_token(cfg.get("ebay", {}))
@@ -1896,7 +1904,8 @@ def api_resolve_review_item(item_id):
         return jsonify({"error": "eBay needs reconnecting"}), 401
     result = ebay_sync.apply_review_item(
         database, cfg, item_id, inventory_id=int(data["inventory_id"]),
-        units_per_sale=int(data.get("units_per_sale") or 1))
+        units_per_sale=int(data.get("units_per_sale") or 1),
+        shipping_cost=ship)
     return (jsonify(result), 502) if result.get("error") else jsonify(result)
 
 

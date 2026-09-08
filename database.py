@@ -1589,7 +1589,14 @@ def get_presales(status=None):
     return out
 
 
-def mark_presale_arrived(presale_id, sale_date=None):
+def _postage_on_arrival(given, held):
+    """The postage a landing presale should carry. None stays None."""
+    if given is not None:
+        return float(given)
+    return None if held is None else float(held)
+
+
+def mark_presale_arrived(presale_id, sale_date=None, shipping_cost=None):
     """The goods landed: bring them into stock, then sell the presold units.
 
     A bundled presale fulfils as a whole — you ship a bundle as one thing, so
@@ -1676,7 +1683,13 @@ def mark_presale_arrived(presale_id, sale_date=None):
              sale_date or _today(),
              presale.get("customer"), presale.get("notes"),
              presale.get("platform"),
-             float(presale.get("shipping_cost") or 0),
+             # What posting it cost, said now if the caller knows and otherwise
+             # whatever the presale already held. `or 0` used to sit here, which
+             # turned the presale's deliberate "not known yet" into a confident
+             # zero at the exact moment the goods became a sale -- free postage,
+             # and profit overstated by the whole amount, on every presale that
+             # ever landed.
+             _postage_on_arrival(shipping_cost, presale.get("shipping_cost")),
              float(presale.get("fees") or 0),
              # Carried across, or the postage the buyer paid would be revenue
              # the presale knew about and the sale silently dropped.
@@ -3561,6 +3574,24 @@ def find_inventory_for_ebay(sku=None, listing_id=None, title=None):
         conn.close()
 
 
+def set_ebay_sale_shipping_cost(order_id, line_item_id, shipping_cost):
+    """What posting one eBay line cost, set after the fact.
+
+    Matching a queued line re-applies the whole order, so the postage cannot
+    ride along inside that -- the sale is found again afterwards by the pair
+    that identifies it. None clears it back to "not yet known" rather than
+    writing a zero that would read as free postage.
+    """
+    conn = get_conn()
+    cur = conn.execute(
+        "UPDATE sales SET shipping_cost = ? WHERE ebay_order_id = ? AND ebay_line_item_id = ?",
+        (None if shipping_cost is None else float(shipping_cost), order_id, line_item_id))
+    conn.commit()
+    n = cur.rowcount
+    conn.close()
+    return n
+
+
 _EBAY_SALE_UPDATABLE = ("status", "provisional", "fees", "fees_estimated",
                         "tracking_number", "carrier", "sale_price", "quantity_sold",
                         "shipping_charged")
@@ -3573,8 +3604,9 @@ def upsert_ebay_sale(data: dict):
     manual sale does, so FIFO behaves identically -- and is deliberately NOT
     re-taken on update, or every re-sync would drain the stock again.
 
-    shipping_cost is never passed: NULL means "not yet known", while 0 would
-    read as free postage and quietly inflate profit.
+    shipping_cost defaults to NULL, meaning "not yet known" -- 0 would read as
+    free postage and quietly inflate profit. A caller who actually knows what
+    posting it cost may pass it, and then it is kept, including a real 0.
     """
     conn = get_conn()
     row = conn.execute(
@@ -3614,8 +3646,8 @@ def upsert_ebay_sale(data: dict):
               "tracking_number", "carrier", "shipping_charged")}
     # record_sale coerces a missing shipping_cost to 0, which would read as free
     # postage. What the BUYER paid is not what posting it cost us, and eBay
-    # cannot tell us that -- so it is unknown until the user says otherwise.
-    extra["shipping_cost"] = None
+    # cannot tell us that -- so it is unknown unless the seller has said.
+    extra["shipping_cost"] = data.get("shipping_cost")
     conn = get_conn()
     conn.execute(f"UPDATE sales SET {', '.join(f'{k} = ?' for k in extra)} WHERE id = ?",
                  list(extra.values()) + [sale_id])

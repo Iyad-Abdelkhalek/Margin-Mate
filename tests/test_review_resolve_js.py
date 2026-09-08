@@ -115,20 +115,25 @@ def test_matching_to_an_order_posts_the_order_and_units():
     assert len(out["captured"]) == 1, "no request was sent — the match was silently dropped"
     call = out["captured"][0]
     assert call["url"] == "/api/review-items/7"
-    assert call["body"] == {"order_id": 42, "units_per_sale": 3}
+    # shipping_cost rides along: the slab asks what posting it cost, and an
+    # untouched field has to arrive as null. A 0 would read as free postage.
+    assert call["body"] == {"order_id": 42, "units_per_sale": 3,
+                            "shipping_cost": None}
 
 
 def test_matching_to_inventory_posts_the_inventory_id_and_units():
     out = _run("inv:9", "5")
     assert out["threw"] is None, f"resolveReview threw: {out['threw']}"
     assert out["captured"], "no request was sent — the match was silently dropped"
-    assert out["captured"][0]["body"] == {"inventory_id": 9, "units_per_sale": 5}
+    assert out["captured"][0]["body"] == {"inventory_id": 9, "units_per_sale": 5,
+                                          "shipping_cost": None}
 
 
 def test_units_defaults_to_one_when_the_input_is_blank():
     out = _run("order:42", "")
     assert out["captured"], "no request was sent — the match was silently dropped"
-    assert out["captured"][0]["body"] == {"order_id": 42, "units_per_sale": 1}
+    assert out["captured"][0]["body"] == {"order_id": 42, "units_per_sale": 1,
+                                          "shipping_cost": None}
 
 
 def test_dismissing_still_works():
