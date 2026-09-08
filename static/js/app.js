@@ -2926,12 +2926,14 @@ const App = (() => {
       ]);
       _presaleCandidates = cand.items || [];
       _presaleGroups = cand.groups || [];
+      _presaleDupes = cand.possible_duplicates || [];
       _presaleWindow = cand.window_business_days || 40;
       _presales = list || [];
       const sub = document.getElementById("presale-sub");
       if (sub) sub.textContent =
         `Orders that have shipped or land within ${_presaleWindow} business days — presell them before they arrive.`;
       _renderPresaleStats();
+      _renderPresaleDupes();
       _renderPresaleCandidates();
       _renderPresaleList();
     } catch (e) { toast(e.message, "error"); }
@@ -2951,11 +2953,6 @@ const App = (() => {
   // and italicise the rest of the line.
   const _discordEsc = s => String(s || "").replace(/([\\*_~`|>])/g, "\\$1");
 
-  function _discordDate(iso) {
-    const d = new Date(iso);
-    return isNaN(d) ? null
-      : d.toLocaleDateString(_money.locale, { day: "numeric", month: "short" });
-  }
 
   function _presaleDiscordText() {
     // Same rule the rest of the screen follows: a product with nothing
@@ -2964,18 +2961,13 @@ const App = (() => {
     const ready = (_presaleGroups || []).filter(g => (g.available || 0) > 0);
     if (!ready.length) return null;
 
-    const units = ready.reduce((n, g) => n + g.available, 0);
-    const lines = ready.map(g => {
-      const when = g.overdue ? "arriving now"
-        : g.earliest_arrival ? `lands ${_discordDate(g.earliest_arrival)}`
-        : "date TBC";
-      return `**${_discordEsc(g.product_name || "Unnamed")}**\n${g.available} available · ${when}`;
-    });
-    const today = new Date().toLocaleDateString(_money.locale,
-      { day: "numeric", month: "short" });
-    return `## Presales open\n\n${lines.join("\n\n")}\n\n`
-         + `-# ${units} unit${units === 1 ? "" : "s"} across ${ready.length} `
-         + `product${ready.length === 1 ? "" : "s"} · updated ${today}`;
+    // The seller's own posting format: WTS, then one line per product with how
+    // many are going. No price -- that is settled in DMs, and the only figure
+    // the ledger holds is what THEY paid, which is the one number that must
+    // never reach a buyer. No arrival date either: a date in writing is a
+    // promise the supplier has not made to you.
+    const lines = ready.map(g => `${_discordEsc(g.product_name || "Unnamed")} x${g.available}`);
+    return `WTS\n\n${lines.join("\n")}`;
   }
 
   async function copyPresalesForDiscord() {
@@ -3006,6 +2998,49 @@ const App = (() => {
                 style="font-family:var(--mono);font-size:12.5px"></textarea>`);
     const box = document.getElementById("discord-post");
     if (box) { box.value = text; box.focus(); box.select(); }
+  }
+
+  let _presaleDupes = [];
+
+  // Asked, never assumed. Similarity genuinely cannot decide this: the two Mini
+  // Tin wordings on this ledger score 88, while Poster Collection against Tech
+  // Sticker Collection -- different products -- scores 93. Acting on the score
+  // would combine the wrong pair and advertise stock that does not exist.
+  // Either answer is remembered, so a pair is only ever asked about once.
+  function _renderPresaleDupes() {
+    const el = document.getElementById("presale-dupes");
+    if (!el) return;
+    if (!_presaleDupes.length) { el.innerHTML = ""; return; }
+    el.innerHTML = _presaleDupes.map((d, i) => `
+      <div class="dupe-ask" data-i="${i}">
+        <div class="dupe-ask-q">
+          <span class="dupe-ask-lbl">Same product?</span>
+          <span class="dupe-ask-names">
+            <b>${esc(d.a)}</b> <span class="muted">&times;${d.a_available}</span>
+            <span class="dupe-ask-plus">+</span>
+            <b>${esc(d.b)}</b> <span class="muted">&times;${d.b_available}</span>
+          </span>
+        </div>
+        <div class="dupe-ask-btns">
+          <button class="btn btn-ghost btn-sm" onclick="App.resolvePresaleDupe(${i}, true)"
+            >Yes, combine</button>
+          <button class="btn btn-ghost btn-sm" onclick="App.resolvePresaleDupe(${i}, false)"
+            >Different</button>
+        </div>
+      </div>`).join("");
+  }
+
+  async function resolvePresaleDupe(i, same) {
+    const d = _presaleDupes[i];
+    if (!d) return;
+    try {
+      const r = await api.post("/api/presales/same-product",
+                               { a: d.a, b: d.b, same: !!same });
+      if (r.error) throw new Error(r.error);
+      toast(same ? "Combined — they count as one product now"
+                 : "Noted — you will not be asked about those two again", "success");
+      loadPresales();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   function _renderPresaleStats() {
@@ -7169,8 +7204,8 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     openTool, closeUtil, checkKmartStock,
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
     loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
-    copyPresalesForDiscord,
-    markPresaleArrived, setExpectedArrival, _presellFeesEdited,
+    copyPresalesForDiscord, resolvePresaleDupe,
+    markPresaleArrived, _doPresaleArrived, setExpectedArrival, _presellFeesEdited,
     toggleBundlePick, clearBundlePick, openBundleModal, _bundleCalc, _bundleFeesEdited,
     loadBotIncome, openBotIncomeModal, toggleBotPaid, deleteBotIncome,
     openBotPasteModal, previewBotPaste, importBotPaste, removeBotPasteJob,

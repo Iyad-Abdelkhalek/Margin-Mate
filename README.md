@@ -80,11 +80,22 @@ after the fact — which is what you need when a fee or a postage cost only beco
 
 The Presales page totals what is still free to sell at what it cost — the goods are bought over the
 counter, so the order's own amount is their retail price and there is no RRP column to read instead.
-**Copy for Discord** puts that same list on the clipboard as a message for a selling channel: the
-product, how many are free, when it lands. Not the merchant, and never the money — `unit_cost` is
-what *you* paid, and the people reading that post are the ones you are selling to. Product names are
-escaped, because a card called *Charizard ex \*Special Illustration\** would otherwise eat its own
-asterisks and italicise the rest of the post.
+**Copy for Discord** puts that same list on the clipboard in the seller's own posting format — `WTS`,
+then one line per product as `name xN`. No price: that is settled in DMs, and the only figure the
+ledger holds is what *you* paid, which is the one number that must never reach a buyer. No merchant
+either, since it names the shop they could buy it from themselves, and no arrival date, because a
+date in writing is a promise the supplier has not made to you. Product names are escaped: a card
+called *Charizard ex \*Special Illustration\** would otherwise eat its own asterisks and italicise
+the rest of the post.
+
+Two retailers word one product differently — Kmart's *30th Celebration Mini Tin - Assorted* and JB's
+*30th Celebration: Mini Tin (Assorted Styles)* are fifteen units of one thing — and candidates come
+from orders, which have no inventory row to key on. The app asks rather than guesses, because on real
+data similarity gets this backwards: those two Mini Tins score **88**, while *Poster Collection*
+against *Tech Sticker Collection* — genuinely different products — scores **93**. Any threshold that
+catches the real pair merges the wrong one first, and on a selling post that advertises stock you do
+not have. Confirmed pairs fold together everywhere; either answer is remembered, and it is the same
+store the inventory de-duplicator uses, so a decision made once counts in both places.
 
 **Lists on eBay.** Builds and publishes listings through the eBay Sell API — categories, item
 aspects, photos, business policies, and optional AI-written descriptions via your own Claude key.
@@ -257,7 +268,7 @@ confident.
 python -m pytest -q
 ```
 
-1,160 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
+1,212 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
 `tests/fixtures/emails/`, scrubbed of personal details before being committed, and the eBay order
 fixtures under `tests/fixtures/ebay/` are scrubbed API payloads.
 

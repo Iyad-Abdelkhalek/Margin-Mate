@@ -3676,3 +3676,31 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
   .perf-kpis { grid-template-columns: repeat(2, 1fr); }
   .perf-head { flex-direction: column; }
 }
+
+/* ── "Are these the same product?" ──────────────────────────────────────────
+   Two retailers word one tin differently and it lists as two minor lines. The
+   app cannot settle it — on real data a genuinely different pair scores higher
+   than the real duplicate — so it asks, once, and remembers either answer. */
+.dupe-ask {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--yellow);
+  border-radius: var(--radius);
+  padding: 11px 14px;
+  margin-bottom: 8px;
+}
+.dupe-ask-q { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.dupe-ask-lbl {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--yellow); flex: none;
+}
+.dupe-ask-names { font-size: 12.5px; color: var(--t2); line-height: 1.6; }
+.dupe-ask-names b { color: var(--text); font-weight: 600; }
+.dupe-ask-plus { color: var(--t4); margin: 0 4px; }
+.dupe-ask-btns { display: flex; gap: 6px; flex: none; }
+
+@media (max-width: 700px) {
+  .dupe-ask { flex-direction: column; align-items: stretch; }
+}

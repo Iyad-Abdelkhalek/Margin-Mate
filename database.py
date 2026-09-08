@@ -1243,10 +1243,119 @@ def group_presale_candidates(items):
         g["undated"] = g["undated"] or not arrival
 
     out = list(groups.values())
+    # Then fold together the wordings the user has confirmed are one product.
+    out = _fold_confirmed_duplicates(out)
     # Most sellable first; an undated pile sinks rather than leading.
     out.sort(key=lambda g: (-g["available"], g["product_name"].lower()))
     return out
 
+
+
+def _fold_confirmed_duplicates(groups):
+    """Merge groups the user has already said are the same product.
+
+    Candidates are built from ORDERS, which have no inventory row to key on --
+    that is the whole point of preselling, the stock does not exist yet -- so
+    the only identity available is the wording each retailer used. Kmart's
+    "30th Celebration Mini Tin - Assorted" and JB's "30th Celebration: Mini Tin
+    (Assorted Styles)" are one thing you can sell fifteen of, and as two rows
+    they read as two minor lines.
+
+    Only CONFIRMED pairs are folded. Similarity cannot decide this and it is not
+    close: on this ledger the two Mini Tin wordings score 88, while "Poster
+    Collection" against "Tech Sticker Collection" -- genuinely different
+    products -- scores 93. Folding on a score would merge the wrong pair and
+    advertise stock that does not exist, which on a selling post means taking an
+    order you cannot fill.
+    """
+    from inventory_dedupe import pair_key
+
+    verdicts = get_dedupe_verdicts()
+    same = {k for k, v in verdicts.items() if v.get("same")}
+    if not same or len(groups) < 2:
+        return groups
+
+    # Union-find over the groups, so A=B and B=C puts all three together.
+    parent = list(range(len(groups)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a in range(len(groups)):
+        for b in range(a + 1, len(groups)):
+            if pair_key(groups[a]["product_name"], groups[b]["product_name"]) in same:
+                parent[find(b)] = find(a)
+
+    merged = {}
+    for i, g in enumerate(groups):
+        root = find(i)
+        keep = merged.get(root)
+        if keep is None:
+            merged[root] = dict(g)
+            continue
+        keep["quantity"] += g["quantity"]
+        keep["presold"] += g["presold"]
+        keep["available"] += g["available"]
+        keep["orders"].extend(g["orders"])
+        for m in g["merchants"]:
+            if m not in keep["merchants"]:
+                keep["merchants"].append(m)
+        if g["earliest_arrival"] and (keep["earliest_arrival"] is None
+                                      or g["earliest_arrival"] < keep["earliest_arrival"]):
+            keep["earliest_arrival"] = g["earliest_arrival"]
+        if g["soonest_business_days"] is not None and (
+                keep["soonest_business_days"] is None
+                or g["soonest_business_days"] < keep["soonest_business_days"]):
+            keep["soonest_business_days"] = g["soonest_business_days"]
+        keep["overdue"] = keep["overdue"] or g["overdue"]
+        keep["undated"] = keep["undated"] or g["undated"]
+        # The wording carrying the most units wins the label: it is the one the
+        # seller sees most of, and picking by name length would hand the title
+        # to whichever retailer is wordiest.
+        if g["available"] > keep["available"] - g["available"]:
+            keep["product_name"] = g["product_name"]
+
+    out = list(merged.values())
+    out.sort(key=lambda g: (-g["available"], g["product_name"].lower()))
+    return out
+
+
+def presale_duplicate_suggestions(groups, limit=3):
+    """Pairs of candidate groups that MIGHT be one product, for the user to
+    settle. Suggestions only -- see _fold_confirmed_duplicates for why nothing
+    here may act on its own.
+
+    A pair already decided either way is never offered again, so answering
+    "different" makes the prompt go away for good rather than every sync.
+
+    Capped low on purpose. Ten products make forty-five pairs and a third of
+    them score over the threshold, which would bury the page it sits on under
+    questions. The best few are asked, and answering one brings up the next.
+    """
+    try:
+        from rapidfuzz import fuzz
+        from inventory_dedupe import MIN_PAIR_SCORE, pair_key
+        from product_matcher import normalise
+    except ImportError:                       # rapidfuzz is optional at runtime
+        return []
+
+    decided = set(get_dedupe_verdicts())
+    out = []
+    for a in range(len(groups)):
+        for b in range(a + 1, len(groups)):
+            na, nb = groups[a]["product_name"], groups[b]["product_name"]
+            if pair_key(na, nb) in decided:
+                continue
+            score = fuzz.token_set_ratio(normalise(na), normalise(nb))
+            if score >= MIN_PAIR_SCORE:
+                out.append({"a": na, "b": nb, "score": int(score),
+                            "a_available": groups[a]["available"],
+                            "b_available": groups[b]["available"]})
+    out.sort(key=lambda p: -p["score"])
+    return out[:limit]
 
 def get_presale_candidates(cfg=None, today=None):
     """Orders you could presell against: already shipped, or landing soon.

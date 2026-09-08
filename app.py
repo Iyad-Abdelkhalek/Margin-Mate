@@ -602,13 +602,36 @@ def api_presale_candidates():
     """Orders you can presell against: shipped, or landing inside the window."""
     cfg = load_config()
     items = database.get_presale_candidates(cfg)
+    # One row per product: what you can presell is a property of the product,
+    # not of the order it happens to have arrived on.
+    groups = database.group_presale_candidates(items)
     return jsonify({
         "window_business_days": database.presale_window_days(cfg),
         "items": items,
-        # One row per product: what you can presell is a property of the
-        # product, not of the order it happens to have arrived on.
-        "groups": database.group_presale_candidates(items),
+        "groups": groups,
+        # Wordings that might be one product. Offered, never applied: on this
+        # data similarity ranks a genuinely different pair ABOVE the real
+        # duplicate, so only the user can settle it.
+        "possible_duplicates": database.presale_duplicate_suggestions(groups),
     })
+
+
+@app.route("/api/presales/same-product", methods=["POST"])
+def api_presale_same_product():
+    """Record that two candidate wordings are (or are not) one product.
+
+    Written to the same store the inventory de-duplicator uses, so a decision
+    made here also stops those two rows being offered as a pair there.
+    """
+    import inventory_dedupe
+    data = request.json or {}
+    a, b = (data.get("a") or "").strip(), (data.get("b") or "").strip()
+    if not a or not b:
+        return jsonify({"error": "two product names are required"}), 400
+    database.save_dedupe_verdict(
+        inventory_dedupe.pair_key(a, b), bool(data.get("same")), 1.0, "user",
+        "confirmed on the presales screen")
+    return jsonify({"success": True})
 
 
 @app.route("/api/orders/<int:order_id>/expected-arrival", methods=["PUT"])
