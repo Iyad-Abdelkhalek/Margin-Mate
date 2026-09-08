@@ -1,8 +1,20 @@
+# Builds the Windows desktop bundle.
+#
+# This used to run on every push to main, and that is what filled the account's
+# 500 MB of Actions storage. A PyInstaller onedir of Margin Mate is ~112 MB on
+# disk and ~57 MB once upload-artifact zips it, so nine pushes fills the whole
+# allowance — and at 30 days' retention none of them aged out before the next
+# one landed.
+#
+# A commit is not a release. The build now runs when a version is tagged, or
+# when you ask for one, which is the only time anybody actually downloads it.
+# To cut a build: `git tag v1.2.3 && git push origin v1.2.3`, or press Run
+# workflow in the Actions tab.
 name: Build
 
 on:
   push:
-    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
@@ -29,4 +41,10 @@ jobs:
         with:
           name: MarginMate-Windows
           path: dist/MarginMate/
-          retention-days: 30
+          # Long enough to download the build you just cut, not long enough for
+          # a year of them to accumulate. A tagged build is reproducible from
+          # its tag, so nothing is lost when this expires.
+          retention-days: 7
+          # Default is 6. The bundle is mostly compressible Python and DLLs, so
+          # the extra CPU on a build that now runs a few times a year is free.
+          compression-level: 9
