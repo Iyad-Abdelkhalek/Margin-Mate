@@ -571,6 +571,41 @@ def _repair_truncated_kmart_names(msg, order_number, database_mod=None):
     return fixed
 
 
+def _looks_like_an_order(rec) -> bool:
+    """Whether a parsed record is an order at all, rather than a newsletter.
+
+    Parsers are chosen by SENDER, so the one that reads BIG W receipts is handed
+    every catalogue BIG W sends too. Those parse "successfully" — a status falls
+    out of the subject line — and then arrive carrying nothing: 265 copies of
+    "Deals? We've got a catalogue full" in the fetcher, each asking to be
+    reviewed by hand, and a parse-failure log that was 192 rows of marketing
+    across five retailers.
+
+    An order has at least one of the three things that make it one: a number, a
+    line item, or a total. A message with none of them is not a parse that
+    failed. It is not an order.
+    """
+    return bool(rec.order_number or rec.items or rec.total)
+
+
+def _sender_search_terms(merchant_cfg) -> list:
+    """Every FROM substring worth searching for one merchant.
+
+    A relayed mailbox carries the retailer's domain with underscores instead of
+    dots, so the configured pattern matches nothing. Deduped and order-stable so
+    the same message is not fetched twice when both spellings are present.
+    """
+    from retailer_parsers import sender_variants
+
+    out, seen = [], set()
+    for pattern in merchant_cfg.get("sender_patterns", []):
+        for term in sender_variants(pattern):
+            if term not in seen:
+                seen.add(term)
+                out.append(term)
+    return out
+
+
 class MerchantParser:
     name = "Unknown"
 
@@ -860,7 +895,10 @@ class EmailChecker:
             parser = PARSERS.get(merchant_name.lower())
             if not parser:
                 continue
-            for pattern in merchant_cfg.get("sender_patterns", []):
+            # Every spelling the sender can arrive under, including the one an
+            # iCloud relay rewrites it to — searching only the configured
+            # domain finds nothing at all in a relayed mailbox.
+            for pattern in _sender_search_terms(merchant_cfg):
                 try:
                     _, data = mail.search(None, f'(FROM "{pattern}" SINCE {since})')
                 except Exception:
@@ -987,13 +1025,82 @@ class EmailChecker:
     def _imap_date(ymd):
         return datetime.strptime(ymd[:10], "%Y-%m-%d").strftime("%d-%b-%Y")
 
+    @staticmethod
+    def _seq_of(response_part):
+        """The sequence number a FETCH response line belongs to.
+
+        A batched FETCH answers with b'123 (BODY[HEADER.FIELDS (...)] {456}'
+        followed by the headers, and the number at the front is the only thing
+        tying the two together.
+        """
+        try:
+            return response_part.split(b" ", 1)[0].decode()
+        except Exception:
+            return None
+
+    def _headers_in_window(self, mail, date_clause, batch=200):
+        """Every message in the date range, as (seq, header-only Message).
+
+        Fetched headers-first on purpose. Deciding the sender server-side does
+        not work: an order forwarded by iCloud Hide My Email arrives from
+        noreply_bigw_at_bigw_com_au_<hash>@icloud.com, and Gmail's FROM search
+        matches neither "bigw.com.au" nor "bigw_com_au" against it — only the
+        display name, which is not something the config knows. Every real order
+        was invisible while 226 newsletters sent direct from the retailer came
+        through, which is exactly backwards.
+
+        So the sender is judged here, by the same parsers that will read the
+        message, against the same headers they match on. It also means the full
+        body is only ever downloaded for something that is actually an order —
+        the old path pulled all 226 in full just to discard them.
+        """
+        try:
+            _, data = mail.search(None, f"({date_clause.strip()})" if date_clause.strip() else "ALL")
+        except Exception as e:
+            logger.warning("mailbox search failed: %s", e)
+            return []
+        seqs = data[0].split() if data and data[0] else []
+        out = []
+        for i in range(0, len(seqs), batch):
+            chunk = seqs[i:i + batch]
+            try:
+                _, resp = mail.fetch(b",".join(chunk),
+                                     "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            except Exception as e:
+                logger.warning("header fetch failed for a batch: %s", e)
+                continue
+            for part in resp or []:
+                if not isinstance(part, tuple) or len(part) < 2:
+                    continue
+                seq = self._seq_of(part[0])
+                if seq is None:
+                    continue
+                try:
+                    out.append((seq, email.message_from_bytes(part[1])))
+                except Exception:
+                    continue
+        return out
+
+    def _merchant_key(self, parser):
+        """The config's spelling of this parser's merchant.
+
+        email_uid is built from it, and a uid that changes shape would make
+        every already-imported order look new again.
+        """
+        wanted = (getattr(parser, "merchant", "") or "").lower()
+        for name in self.merchants:
+            if name.lower() == wanted:
+                return name
+        return getattr(parser, "merchant", "") or "Unknown"
+
     def _collect_account(self, account, merchant_filter, since, before):
         host = account.get("host", "imap.gmail.com")
         port = int(account.get("port", 993))
         ctx = ssl.create_default_context()
         mail = imaplib.IMAP4_SSL(host, port, ssl_context=ctx)
         mail.login(account.get("username", ""), account.get("password", ""))
-        mail.select("INBOX")
+        # Read-only: fetching for review must not mark a mailbox as read.
+        mail.select("INBOX", readonly=True)
 
         criteria = []
         if since:
@@ -1002,31 +1109,30 @@ class EmailChecker:
             # IMAP BEFORE is exclusive, so +1 day includes the chosen 'to' date.
             end = datetime.strptime(before[:10], "%Y-%m-%d") + timedelta(days=1)
             criteria.append(f"BEFORE {end.strftime('%d-%b-%Y')}")
-        date_clause = (" " + " ".join(criteria)) if criteria else ""
+        date_clause = " ".join(criteria)
 
         out = []
         try:
-            for merchant_name, merchant_cfg in self.merchants.items():
+            for seq, head in self._headers_in_window(mail, date_clause):
+                parser = rp.find_parser(head)
+                if parser is None:
+                    continue
+                merchant_name = self._merchant_key(parser)
                 if merchant_filter and merchant_name.lower() != merchant_filter.lower():
                     continue
-                for pattern in merchant_cfg.get("sender_patterns", []):
-                    try:
-                        _, data = mail.search(None, f'(FROM "{pattern}"{date_clause})')
-                    except Exception:
+                if not self.merchants.get(merchant_name, {}).get("enabled", True):
+                    continue
+                try:
+                    _, msg_data = mail.fetch(seq.encode(), "(RFC822)")
+                    if not msg_data or not msg_data[0]:
                         continue
-                    if not data or not data[0]:
-                        continue
-                    for uid_bytes in data[0].split():
-                        try:
-                            _, msg_data = mail.fetch(uid_bytes, "(RFC822)")
-                            if not msg_data or not msg_data[0]:
-                                continue
-                            msg = email.message_from_bytes(msg_data[0][1])
-                            cand = self._build_candidate(msg, uid_bytes.decode(), merchant_name)
-                            if cand:
-                                out.append(cand)
-                        except Exception:
-                            continue
+                    msg = email.message_from_bytes(msg_data[0][1])
+                    cand = self._build_candidate(msg, seq, merchant_name)
+                    if cand:
+                        out.append(cand)
+                except Exception as e:
+                    logger.warning("could not read message %s: %s", seq, e)
+                    continue
         finally:
             try:
                 mail.close()
@@ -1047,7 +1153,7 @@ class EmailChecker:
         if parser_v2 is None:
             return None
         rec = parser_v2.parse(msg)
-        if rec.status is None:
+        if rec.status is None or not _looks_like_an_order(rec):
             return None
 
         order = {
@@ -1138,6 +1244,12 @@ class EmailChecker:
                 rec.status is not None, rec.merchant, email_uid, rec.status,
                 rec.order_number, len(rec.items), rec.needs_review,
             )
+            if not _looks_like_an_order(rec):
+                # Checked before the failure log, because a catalogue is not a
+                # receipt that went wrong. Logging it buries the handful of real
+                # parse failures worth looking at.
+                logger.debug("not an order, skipping: %s", subject[:80])
+                return False
             if rec.needs_review:
                 database.record_parse_failure(
                     email_uid, rec.merchant, subject, from_hdr, date_hdr, rec.review_reasons)

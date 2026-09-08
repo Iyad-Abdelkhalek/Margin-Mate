@@ -260,6 +260,28 @@ Adding a retailer means writing a parser class in `retailer_parsers.py`, registe
 matters — the generic Shopify parser is deliberately last so store-specific parsers win), adding the
 sender domain to `config.json`, and dropping a scrubbed fixture in with tests.
 
+**The server is never asked about the sender.** The mailbox is searched by date, every message's
+FROM and SUBJECT headers are fetched in batches, and the parsers decide locally which messages are
+theirs — the body is downloaded only once one has been recognised.
+
+That is not the obvious design, and the reason is iCloud Hide My Email. It does not forward from the
+retailer's address; it mints one per sender and folds the original into the local part with the dots
+turned into underscores, so `noreply_bigw@bigw.com.au` arrives as
+`noreply_bigw_at_bigw_com_au_<hash>@icloud.com`. Gmail tokenises rather than substring-matching, and
+matches *neither* spelling against that — measured on a real mailbox, `FROM "bigw.com.au"` returned
+226 messages, every one a newsletter sent direct from the retailer, and none of the 11 actual orders
+sitting in the same inbox. Only the display name matched, and display names are not something the
+config knows. No server-side sender clause can be relied on, so none is used.
+
+`sender_variants()` still adds the underscore spelling to each configured domain for `matches()`,
+which is what recognises the relayed message once its headers are in hand.
+
+A retailer's markup is not a contract, and BIG W has two live item layouts — an older table row with
+the product code in its first cell, and a current one that stacks everything into a single cell and
+keeps the code only in the product URL. Both readers run and the fuller result wins. Replacing one
+with the other only changes which orders import as a total with no line items, which is worse than a
+failure because it looks like a success.
+
 `docs/superpowers/` holds the design specs and implementation plans for the larger features.
 
 ### Layout

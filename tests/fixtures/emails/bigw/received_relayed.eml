@@ -1,0 +1,456 @@
+Delivered-To: customer@example.com
+Received: by 2002:a05:7022:ec8a:b0:141:8e61:562 with SMTP id qk10csp3653314dlb;
+        Mon, 31 Aug 2026 20:40:03 -0700 (PDT)
+X-Forwarded-Encrypted: REDACTED
+X-Received: by 2002:a05:622a:1906:b0:52e:2d4e:8ef5 with SMTP id d75a77b69052e-53021977566mr65812221cf.0.1788234002587;
+        Mon, 31 Aug 2026 20:40:02 -0700 (PDT)
+ARC-Seal: i=2; a=rsa-sha256; t=1788234002; cv=pass;
+        d=google.com; s=arc-20260327;
+        b=REDACTED
+ARC-Message-Signature: i=2; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc-20260327;
+        h=feedback-id:mime-version:subject:message-id:to:reply-to:from:date
+         :dkim-signature:dkim-signature:original-recipient;
+        bh=DkDrgivsD6SaolLaBj0UZACPQWpacfQU+eqZljHbZnU=;
+        fh=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=;
+        b=REDACTED;
+        dara=google.com
+ARC-Authentication-Results: i=2; mx.google.com;
+       dkim=fail header.i=@bigw.com.au header.s=5qgyp6l5y6ikfc6jz2fx2uojuyvucmhy header.b=5yGj2+kd;
+       dkim=fail header.i=@amazonses.com header.s=hsbnp7p3ensaochzwyq5wwmceodymuwv header.b=fzfIuClT;
+       arc=pass (i=1 spf=pass spfdomain=us-west-2.amazonses.com dkim=pass dkdomain=bigw.com.au dkim=pass dkdomain=amazonses.com dmarc=pass fromdomain=bigw.com.au);
+       spf=pass (google.com: domain of customer@example.com designates 2a01:b747:3005:204::6f as permitted sender) smtp.mailfrom=customer@example.com;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=icloud.com
+Return-Path: <customer@example.com>
+Received: from outbound.ci.icloud.com (ci-2004k-snip6-8.eps.apple.com. [2a01:b747:3005:204::6f])
+        by mx.google.com with ESMTPS id d75a77b69052e-52ff4888963si100027251cf.387.2026.08.31.20.40.01
+        for <customer@example.com>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Mon, 31 Aug 2026 20:40:02 -0700 (PDT)
+Received-SPF: pass (google.com: domain of customer@example.com designates 2a01:b747:3005:204::6f as permitted sender) client-ip=2a01:b747:3005:204::6f;
+Authentication-Results: mx.google.com;
+       dkim=fail header.i=@bigw.com.au header.s=5qgyp6l5y6ikfc6jz2fx2uojuyvucmhy header.b=5yGj2+kd;
+       dkim=fail header.i=@amazonses.com header.s=hsbnp7p3ensaochzwyq5wwmceodymuwv header.b=fzfIuClT;
+       arc=pass (i=1 spf=pass spfdomain=us-west-2.amazonses.com dkim=pass dkdomain=bigw.com.au dkim=pass dkdomain=amazonses.com dmarc=pass fromdomain=bigw.com.au);
+       spf=pass (google.com: domain of customer@example.com designates 2a01:b747:3005:204::6f as permitted sender) smtp.mailfrom=customer@example.com;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=icloud.com
+Received: from outbound.ci.icloud.com (unknown [127.0.0.2])
+	by p00-icloudmta-asmtp-us-central-1k-10-percent-0 (Postfix) with ESMTPS id 5151D18000B4
+	for <customer@example.com>; Tue, 01 Sep 2026 03:39:59 +0000 (UTC)
+X-ICL-RepId: REDACTED
+X-ICL-Out-Info: REDACTED
+ARC-Seal: i=1; a=rsa-sha256; cv=none; d=icloud.com; s=arc-0513; b=REDACTED
+ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=icloud.com; s=arc-0513; h=from:to:subject:message-id:date:mime-version:content-type:dkim-signature; bh=DkDrgivsD6SaolLaBj0UZACPQWpacfQU+eqZljHbZnU=; b=REDACTED
+ARC-Authentication-Results: i=1; arc.icloud.com; arc=none; dmarc=pass header.from=bigw.com.au; dkim=pass header.d=bigw.com.au header.i=@bigw.com.au header.b=5yGj2+kd; dkim=pass header.d=amazonses.com header.i=@amazonses.com header.b=fzfIuClT; spf=pass (spf.icloud.com: domain of 010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000@us-west-2.amazonses.com designates 54.240.27.223 as permitted sender) smtp.mailfrom=010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000@us-west-2.amazonses.com
+Received: from unknown (unknown [10.168.160.104])
+	by p00-icloudmta-asmtp-us-central-1k-10-percent-0 (Postfix) with SMTP id E4AA1180010D
+	for <customer@example.com>; Tue, 01 Sep 2026 03:39:58 +0000 (UTC)
+Received: from p00-icloudmta-smtpin-us-central-1n-100-percent-17 by p135-mailgateway-smtp-7479fcbd44-49nct (mailgateway 2632B98)
+	with SMTP id dbdfdefe-26d8-4407-aa52-3c0c5f2946dd 
+	for <customer@example.com>; Tue, 1 Sep 2026 03:39:58 GMT
+X-Apple-Action: FORWARD/customer@example.com
+Original-Recipient: rfc822;customer@example.com
+x-apple-request-uuid: REDACTED
+Received: from a27-223.smtp-out.us-west-2.amazonses.com (a27-223.smtp-out.us-west-2.amazonses.com [54.240.27.223])
+	by p00-icloudmta-smtpin-us-central-1n-100-percent-17 (Postfix) with ESMTPS id 28B60C000A9
+	for <customer@example.com>; Tue, 01 Sep 2026 03:39:55 +0000 (UTC)
+X-ICL-Info: REDACTED
+X-ICL-Score: 2.33303302423
+Authentication-Results: bimi.icloud.com; bimi=none
+X-ARC-Info: policy=fail; arc=none; r1=-20; r2=0
+Authentication-Results: arc.icloud.com; arc=none
+Authentication-Results: dmarc.icloud.com; dmarc=pass header.from=bigw.com.au
+X-DMARC-Policy: v=DMARC1; p=reject; fo=1; rua=mailto:dmarc_rua@emaildefense.proofpoint.com; ruf=mailto:dmarc_ruf@emaildefense.proofpoint.com
+X-DMARC-Info: pass=pass; dmarc-policy=reject; s=r0; d=r1; pdomain=bigw.com.au
+Authentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=bigw.com.au header.i=@bigw.com.au header.b=5yGj2+kd
+Authentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=amazonses.com header.i=@amazonses.com header.b=fzfIuClT
+Received-SPF: pass (spf.icloud.com: domain of 010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000@us-west-2.amazonses.com designates 54.240.27.223 as permitted sender) receiver=spf.icloud.com; client-ip=54.240.27.223; helo=a27-223.smtp-out.us-west-2.amazonses.com; envelope-from=010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000@us-west-2.amazonses.com
+Authentication-Results: spf.icloud.com; spf=pass (spf.icloud.com: domain of 010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000@us-west-2.amazonses.com designates 54.240.27.223 as permitted sender) smtp.mailfrom=010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000@us-west-2.amazonses.com
+DKIM-Signature: v=1; a=rsa-sha256; q=dns/txt; c=relaxed/simple;
+	s=5qgyp6l5y6ikfc6jz2fx2uojuyvucmhy; d=bigw.com.au; t=1788233994;
+	h=Date:From:Reply-To:To:Message-ID:Subject:MIME-Version:Content-Type;
+	bh=y31xN5d2N7q8uE03UqMEZ3NeVi9/SXevLuDZXEop1HQ=;
+	b=REDACTED
+DKIM-Signature: v=1; a=rsa-sha256; q=dns/txt; c=relaxed/simple;
+	s=hsbnp7p3ensaochzwyq5wwmceodymuwv; d=amazonses.com; t=1788233994;
+	h=Date:From:Reply-To:To:Message-ID:Subject:MIME-Version:Content-Type:Feedback-ID;
+	bh=y31xN5d2N7q8uE03UqMEZ3NeVi9/SXevLuDZXEop1HQ=;
+	b=REDACTED
+Date: Tue, 1 Sep 2026 03:39:54 +0000
+From: BIG W <noreply_bigw_at_bigw_com_au_aaaaaaaaaaaaaa_00000000@icloud.com>
+Reply-To: "noreply_bigw_at_bigw_com_au_aaaaaaaaaaaaaa_00000000@icloud.com" <noreply_bigw_at_bigw_com_au_aaaaaaaaaaaaaa_00000000@icloud.com>
+To: Hide My Email <customer@example.com>
+Message-ID: <010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000@us-west-2.amazonses.com>
+Subject: =?UTF-8?Q?=EF=BB=BFBIG_W:_Your_Home_Delivery_order?=
+ =?UTF-8?Q?_has_been_received_AUBW620209893=0A?=
+MIME-Version: 1.0
+Content-Type: multipart/mixed; 
+	boundary="----=_Part_8890_1204214972.1788233991604"
+Feedback-ID: ::1.us-west-2.zak7qk8wHHG/8kSosm2869YVDXvrx9LckYXKuEpWvjM=:AmazonSES
+X-SES-Outgoing: 2026.09.01-54.240.27.223
+X-Authority-Info: v=2.4 cv=G60R0tk5 c=1 sm=1 tr=0 ts=6a96490c b=1
+ cx=c_apl:c_pps a=YfqVoVI6GolAMcrEsg4j5A==:117 a=YfqVoVI6GolAMcrEsg4j5A==:17
+ a=-WuuwyhMX8mCSkia:21 a=VdqzKS8jKosA:10 a=Hgn-wnRn1-cA:10 a=5KLPUuaC_9wA:10
+ a=qV7GRSsNvlQA:10 a=YFHz6ByJM4cA:10 a=A4EqBspgoKYA:10 a=yGDK0zOrAAAA:8
+ a=EilJf4YjAAAA:8 a=MTWLlAmGAAAA:8 a=v3ZZPjhaAAAA:8 a=fUCBYkh8TkFCWmfPG-oA:9
+ a=Y_V6RYSipF5UHZoS:21 a=_W_S_7VecoQA:10 a=QEXdDO2ut3YA:10
+ a=OPmgxP7xmjlWNqIDUikv:22 a=VPOl5Nvjx4fYlTN3POrX:22 a=LnnjNAE8mTPnxUYhbRhc:22
+ a=qrbbOMiuv7Yq6ugByEVC:22 cc=ntf
+X-Proofpoint-ORIG-GUID: WXFoDqyAb5g4RwXQqpstHfSOnYPjvKx3
+X-Proofpoint-Spam-Details-Enc: REDACTED
+X-Proofpoint-GUID: WXFoDqyAb5g4RwXQqpstHfSOnYPjvKx3
+X-JNJ: REDACTED
+X-ICLOUD-HME: p=customer@example.com; d=; f=customer@example.com; r=to; s=noreply_bigw@bigw.com.au
+X-Authority-Info-Out: v=2.4 cv=F/5at6hN c=1 sm=1 tr=0 ts=6a96490f
+ cx=c_apl:c_pps:t_out a=T0mU/zd77MEem+zjWCBf6Q==:117
+ a=YfqVoVI6GolAMcrEsg4j5A==:17 a=-WuuwyhMX8mCSkia:21 a=O41D42fwxcIA:10
+ a=VdqzKS8jKosA:10 a=Hgn-wnRn1-cA:10 a=5KLPUuaC_9wA:10 a=WFvD4bZU1dUA:10
+ a=x7bEGLp0ZPQA:10 a=6ir2TMi0lb0A:10 a=qV7GRSsNvlQA:10 a=YFHz6ByJM4cA:10
+ a=A4EqBspgoKYA:10 a=VkNPw1HP01LnGYTKEx00:22 a=yGDK0zOrAAAA:8 a=EilJf4YjAAAA:8
+ a=MTWLlAmGAAAA:8 a=v3ZZPjhaAAAA:8 a=fUCBYkh8TkFCWmfPG-oA:9
+ a=Y_V6RYSipF5UHZoS:21 a=_W_S_7VecoQA:10 a=QEXdDO2ut3YA:10
+ a=OPmgxP7xmjlWNqIDUikv:22 a=N9KRjU9OHRYwWbBpH0u4:22 a=VPOl5Nvjx4fYlTN3POrX:22
+ a=LnnjNAE8mTPnxUYhbRhc:22 a=qrbbOMiuv7Yq6ugByEVC:22 cc=ntf
+X-JNJ: REDACTED
+
+------=_Part_8890_1204214972.1788233991604
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+
+
+
+
+
+
+
+<!DOCTYPE html>
+<html lang=3D"en">
+  <head>
+    <meta charset=3D"utf-8">
+    <meta http-equiv=3D"X-UA-Compatible" content=3D"IE=3Dedge">
+    <meta name=3D"viewport" content=3D"width=3Ddevice-width, initial-scale=
+=3D1">
+    <title>Order Acknowledgement: Thank you for your order (AUBW620209893)<=
+/title>
+
+    <style>
+      @font-face {
+        font-family: 'GT Big Walsheim';
+        font-weight: normal;
+        font-style: normal;
+        font-display: swap;
+        src: url('https://www.bigw.com.au/static/fonts/GT-Big-Walsheim/GT-B=
+ig-Walsheim-Regular.woff2') format('woff2');
+      }
+
+      @font-face {
+        font-family: 'GT Big Walsheim';
+        font-weight: bold;
+        font-style: normal;
+        font-display: swap;
+        src: url('https://www.bigw.com.au/static/fonts/GT-Big-Walsheim/GT-B=
+ig-Walsheim-Bold.woff2') format('woff2');
+      }
+    </style>
+  </head>
+
+  <body style=3D"font-family: 'GT Big Walsheim', 'Helvetica', sans-serif; f=
+ont-size: 16px; line-height: 150%; letter-spacing: 0.2px; margin: 0; paddin=
+g: 0; background-color: #f1f1f1;">
+    <table style=3D"max-width: 600px; margin: 0px auto; background-color: w=
+hite; border-collapse: collapse;">
+      <tbody>
+        <tr>
+          <td style=3D"padding: 0px;">
+
+            <div id=3D"TOP_LOGO" style=3D"margin: 0px auto 30px auto; text-=
+align: center;">
+              <img src=3D"https://www.bigw.com.au/medias/sys_master/images/=
+images/hd7/h4b/120900098818078.png" alt=3D"Big W logo" style=3D"width: 30%;=
+ max-width: 120px; max-height: 100px;">
+            </div>
+
+            <div id=3D"TOP_BANNER" style=3D"margin: 0px 5% 50px 5%;">
+              <img src=3D"https://www.bigw.com.au/medias/sys_master/images/=
+images/h94/h90/120900099080222.png" alt=3D"Your order has been received" st=
+yle=3D"width: 100%;">
+            </div>
+
+            <div id=3D"INTRODUCTION" style=3D"margin: 0% 5%;">
+              <p style=3D"font-size: 16px; line-height: 150%; letter-spacin=
+g: 0.25px;">
+                Hi Jordan,<br>
+                <br>
+                Thank you for shopping at BIG W! We have now received your =
+order.
+                Your order number is: <strong>AUBW620209893</strong><br>
+                                  <br>
+                  Your pre-order items will be dispatched as per our advert=
+ised release date, found in the items section below.
+                              </p>
+            <hr style=3D"border: none; border-top: solid #c2c2c2; height: 0=
+px; margin: 32px 0px;">
+            </div>
+
+            <div id=3D"ORDER_DETAILS" style=3D"margin: 0% 5%;">
+              <p style=3D"font-size: 24px; font-weight: bold;">Order detail=
+s</p>
+              <div style=3D"line-height: 150%; margin-bottom: 16px; padding=
+-right: 8px; width: 48%; float: left; min-width: 200px;">
+                <b>Order number:</b><br>
+                <span style=3D"font-size: 14px;">AUBW620209893</span>
+              </div>
+              <div style=3D"line-height: 150%; margin-bottom: 16px; padding=
+-right: 8px; width: 48%; float: left; min-width: 200px;">
+                <b>Order date:</b><br>
+                <span style=3D"font-size: 14px;">01 Sep 2026</span>
+              </div>
+              <br style=3D"clear: both;">
+              <div style=3D"line-height: 150%; margin-bottom: 16px; padding=
+-right: 8px; width: 48%; float: left; min-width: 200px;">
+                <b>Purchaser's name:</b><br>
+                <div style=3D"font-size: 14px; line-height: 130%; margin-to=
+p: 4px;">
+                  Jordan Resident
+                  <br>+61400000000                </div>
+              </div>
+              <div style=3D"line-height: 150%; margin-bottom: 16px; padding=
+-right: 8px; width: 48%; float: left; min-width: 200px; font-size: 14px;">
+                <span style=3D"font-size: 16px; font-weight: bold;">Payment=
+ method:</span><br>
+                                                                           =
+ VISA  xxxxxxxxxxxx0000
+                                        <br>
+                                                                           =
+                                                                           =
+                        </div>
+              <br style=3D"clear: both;">
+              <p style=3D"line-height: 150%;">To track your order and view =
+all order details, please visit <a href=3D"https://jw8pfgrk.r.us-west-2.aws=
+track.me/L0/https:%2F%2Fwww.bigw.com.au%2Fmy-account/1/010101a05b0d4fb3-6d8=
+c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000/i5m3vEKMP_7QtV7zLRSd-3xxKJc=3D474"=
+ style=3D"color: #0046C8">My Account</a>.</p>
+              <hr style=3D"border: none; border-top: solid #c2c2c2; height:=
+ 0px; margin: 32px 0px;">
+            </div>
+
+                          <div id=3D"DELIVERY_DETAILS" style=3D"margin: 0% =
+5% 30px 5%;">
+                <p style=3D"font-size: 24px; font-weight: bold;">Delivery d=
+etails</p>
+                                <div style=3D"line-height: 150%; margin-bot=
+tom: 16px; padding-right: 8px; width: 48%; float: left; min-width: 200px;">
+                  <b>Delivery address:</b><br>
+                  <div style=3D"font-size: 14px; line-height: 130%; margin-=
+top: 4px;">
+                    1 Example Street,<br>                                    =
+    EXAMPLETOWN,<br>
+                    Victoria 3000,<br>
+                    Australia
+                  </div>
+                </div>
+                <div style=3D"line-height: 150%; margin-bottom: 16px; paddi=
+ng-right: 8px; width: 48%; float: left; min-width: 200px;">
+                  <b>Billing details:</b><br>
+                  <div style=3D"font-size: 14px; line-height: 130%; margin-=
+top: 4px;">
+                                          Jordan Resident
+                                        <br>
+                    1 Example Street,<br>                                    =
+    EXAMPLETOWN,<br>
+                    Victoria 3000,<br>
+                    Australia
+                  </div>
+                </div>
+                <br style=3D"clear: both;">
+              </div>
+           =20
+            <div id=3D"YOUR_ITEMS" style=3D"padding: 16px 5%; background-co=
+lor: #f7f7f7; font-size: 14px;">
+              <p style=3D"font-size: 24px; font-weight: bold;">Your items</=
+p>
+              <table style=3D"width: 100%; line-height: 175%; letter-spacin=
+g: 0.4px; margin-bottom: 20px;">
+                <tbody>
+                                                                           =
+                                                                           =
+                                                                           =
+                                            =20
+                    <tr>
+                      <td style=3D"width: 120px; vertical-align: top;">
+                        <img src=3D"http://www.bigw.com.au/medias/sys_maste=
+r/images/images/hae/h2e/154986807066654.jpg" alt=3D"6087705" style=3D"width=
+: 108px; height: 108px;">
+                      </td>
+                      <td style=3D"vertical-align: top; padding-bottom: 20p=
+x;">
+                        <a href=3D"https://jw8pfgrk.r.us-west-2.awstrack.me=
+/L0/https:%2F%2Fwww.bigw.com.au%2Fproduct%2Fpokemon-tcg-30th-celebration-el=
+ite-trainer-box%2Fp%2F6087705/1/010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a=
+87f6fb7c2f-000000/49l_8wlOQrS8U5ypasLN9X6rwI8=3D474" style=3D"font-size: 16=
+px; font-weight: bold; color: black; text-decoration: none;">Pokemon TCG: 3=
+0th Celebration Elite Trainer Box</a><br>
+                                                Sold & shipped by BIG W<br>
+                                                $100.00<br>
+                                                                           =
+                 <br>
+                                                  <span style=3D"font-size:=
+ 12px; color: #333333;">Release Date: 16.09.2026</span><br>
+                          <br>
+                                                Qty: 3<br>
+                        Sub total:  $300.00                       </td>
+                    </tr>
+                                  </tbody>
+              </table>
+              <p style=3D"font-weight: bold;">Order total</p>
+              <hr style=3D"border: none; border-top: solid #c2c2c2; height:=
+ 0px; margin: 16px 0px;">
+              <table style=3D"font-size: 14px; font-weight: bold; text-alig=
+n: right; width: 100%; line-height: 200%;">
+                <tfoot>
+                  <tr>
+                    <td>Items Subtotal:</td>
+                    <td style=3D"width: 80px;">$300.00</td>
+                  </tr>
+                  <tr>
+                    <td>
+                                              Delivery fee:
+                                          </td>
+                    <td style=3D"width: 80px;">
+                                              Free
+                                          </td>
+                  </tr>
+                                                                <tr>
+                          <td style=3D"vertical-align: top; color: #333333;=
+">Free Delivery Over $59 for eligible products - Metro Customers:</td>
+                          <td style=3D"vertical-align: top; color: #333333;=
+ width: 80px;">-$0.00</td>
+                        </tr>
+                                                                           =
+                                                 <tr>
+                    <td>Order total:</td>
+                    <td style=3D"width: 80px;">$300.00</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <div id=3D"WHATS_NEXT" style=3D"margin: 20px 5%;">
+              <p style=3D"font-size: 24px; font-weight: bold;">What's next<=
+/p>
+                              <table>
+                  <tbody>
+                    <tr>
+                      <td><img src=3D"https://www.bigw.com.au/medias/sys_ma=
+ster/images/images/h6d/h40/120900099342366.png" alt=3D"Step 1: Buy" style=
+=3D"width: 100%;"></td>
+                      <td><img src=3D"https://www.bigw.com.au/medias/sys_ma=
+ster/images/images/h52/h85/120900099407902.png" alt=3D"Step 2: On the way" =
+style=3D"width: 100%;"></td>
+                      <td><img src=3D"https://www.bigw.com.au/medias/sys_ma=
+ster/images/images/h39/hb7/120900099440670.png" alt=3D"Step 3: Delivered" s=
+tyle=3D"width: 100%;"></td>
+                    </tr>
+                    <tr>
+                      <td style=3D"font-size: 16px; line-height: 150%; widt=
+h: 33%; padding: 8px; vertical-align: top;"><b>Buy</b> online and receive y=
+our order confirmation.</td>
+                      <td style=3D"font-size: 16px; line-height: 150%; widt=
+h: 33%; padding: 8px; vertical-align: top;"><b>On the way</b> and we'll upd=
+ate you on arrival.</td>
+                      <td style=3D"font-size: 16px; line-height: 150%; widt=
+h: 33%; padding: 8px; vertical-align: top;"><b>Delivered</b> and ready to e=
+njoy!</td>
+                    </tr>
+                  </tbody>
+                </table>
+                          </div>
+
+            <div id=3D"QUICK_LINKS" style=3D"padding: 20px 20px; background=
+-color: #f7f7f7; font-size: 14px; display: flex; flex-wrap: wrap;">
+              <div style=3D"min-width: 200px; flex: 1 0 40%; margin: 10px 1=
+6px; padding: 16px 10px; background-color: white; border-radius: 12px;">
+                <table>
+                  <tbody>
+                    <tr>
+                      <td><img src=3D"https://www.bigw.com.au/medias/sys_ma=
+ster/images/images/h31/h56/120900099309598.png" alt=3D"Sign in to your acco=
+unt" style=3D"width: 24px; height: 24px; padding-right: 4px;"></td>
+                      <td style=3D"line-height: 150%;">
+                        <b>Manage account &amp; order</b>
+                        <br>
+                        <a href=3D"https://jw8pfgrk.r.us-west-2.awstrack.me=
+/L0/https:%2F%2Fwww.bigw.com.au%2Fmy-account/2/010101a05b0d4fb3-6d8c60f2-7f=
+fe-4791-867c-8a87f6fb7c2f-000000/jkxwr_Rdo9yi8lnn45W0v5PB37o=3D474" style=
+=3D"color: #0046C8">Sign in</a> to your account
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div style=3D"min-width: 200px; flex: 1 0 40%; margin: 10px 1=
+6px; padding: 16px 10px; background-color: white; border-radius: 12px;">
+                <table style=3D"width: 100%;">
+                  <tbody>
+                    <tr>
+                      <td><img src=3D"https://www.bigw.com.au/medias/sys_ma=
+ster/images/images/h8e/h45/120900098981918.png" alt=3D"FAQs" style=3D"width=
+: 24px; height: 24px; padding-right: 4px;"></td>
+                      <td style=3D"line-height: 150%;">
+                        <b>Got questions? We've got answers</b>
+                        <br>
+                        Visit our <a href=3D"https://jw8pfgrk.r.us-west-2.a=
+wstrack.me/L0/https:%2F%2Fwww.bigw.com.au%2Fhelp%2Ffaqs/1/010101a05b0d4fb3-=
+6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000/XvOAdTUyZi6jNjwzBqcm0qmbhjk=3D4=
+74" style=3D"color: #0046C8">FAQs</a>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div id=3D"FOOTER" style=3D"margin: 30px 5%; font-size: 14px; l=
+ine-height: 20px;">
+              <p>You have received this service message because you have pl=
+aced an order with BIG W, using the email address <span style=3D"color: #66=
+6666;">customer@example.com</span></p>
+<p>As set out in the&nbsp;<a style=3D"color: #0046C8;" href=3D"https://jw8p=
+fgrk.r.us-west-2.awstrack.me/L0/https:%2F%2Fwww.bigw.com.au%2Fhelp%2Fterms-=
+and-conditions/1/010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-0000=
+00/u6jvn4ld3R7o8kvUhaDxPARw9yg=3D474">BIG W Online, App and Marketplace Ter=
+ms &amp; Conditions</a>, you are not able to unsubscribe from non-promotion=
+al communications (like this email) that we need to be able to send you. If=
+ you wish to stop receiving non=E2=80=91promotional communications, you wil=
+l need to close your account by contacting the BIG W Customer Hub&nbsp;via =
+Contact us page.</p>
+<p>Please do not respond to this email.</p>
+<p>Woolworths Group Limited trading as BIG W, ABN 88 000 014 675, 1 Woolwor=
+ths Way, Bella Vista, NSW 2153.</p>
+<p><a style=3D"color: #0046C8;" href=3D"https://jw8pfgrk.r.us-west-2.awstra=
+ck.me/L0/https:%2F%2Fwww.bigw.com.au%2Fhelp%2Fterms-and-conditions/2/010101=
+a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000/thHFgyTd7Di6nhR11jAz=
+5_mAq1Q=3D474">Terms and Conditions</a> |&nbsp;<a style=3D"color: #0046C8;"=
+ href=3D"https://jw8pfgrk.r.us-west-2.awstrack.me/L0/https:%2F%2Fwww.woolwo=
+rthsgroup.com.au%2Fau%2Fen%2Fprivacy%2Fpolicy-documents%2Fprivacy-policy.ht=
+ml/1/010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000/Mr-h6EXHJ=
+BAYeZrdNru3govW5QQ=3D474">Privacy</a> |&nbsp;<a style=3D"color: #0046C8;" h=
+ref=3D"https://jw8pfgrk.r.us-west-2.awstrack.me/L0/https:%2F%2Fwww.bigw.com=
+.au%2Fhelp%2Fcontact-us/1/010101a05b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb=
+7c2f-000000/f8jdIV7xcF3KtNGbvk4_xyMKzVg=3D474">Contact us</a></p>
+
+            </div>
+
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  <img alt=3D"" src=3D"https://jw8pfgrk.r.us-west-2.awstrack.me/I0/010101a0=
+5b0d4fb3-6d8c60f2-7ffe-4791-867c-8a87f6fb7c2f-000000/vhrG98FOir2MLgOg1s2kzh=
+UFLww=3D474" style=3D"display: none; width: 1px; height: 1px;">
+</body>
+</html>
+
+
+
+------=_Part_8890_1204214972.1788233991604--

@@ -149,6 +149,29 @@ def register(cls):
     return cls
 
 
+def sender_variants(pattern: str) -> tuple:
+    """A configured sender domain, plus the spellings a relay rewrites it to.
+
+    iCloud Hide My Email does not forward from the retailer's address. It mints
+    one address per sender and folds the original into the local part, with the
+    dots turned into underscores:
+
+        noreply_bigw@bigw.com.au
+        -> noreply_bigw_at_bigw_com_au_aaaaaaaaaaaaaa_00000000@icloud.com
+
+    So "bigw.com.au" appears nowhere in the From header. The IMAP search finds
+    nothing, and the parser that would have handled the mail perfectly is never
+    offered it. The symptom is silence of the worst kind: a scan reporting
+    hundreds of messages read and no orders found, with nothing to say which
+    step dropped them.
+
+    Both spellings are kept rather than only the underscore one, because a
+    mailbox usually holds both — older orders sent direct, newer ones relayed.
+    """
+    dotted = pattern.replace(".", "_")
+    return (pattern,) if dotted == pattern else (pattern, dotted)
+
+
 class BaseRetailerParser:
     merchant = "Unknown"
     sender_domains = ()      # e.g. ("amazon.com.au",)
@@ -162,7 +185,7 @@ class BaseRetailerParser:
 
     def matches(self, from_addr: str, subject: str) -> bool:
         fa = from_addr.lower()
-        return any(d in fa for d in self.sender_domains)
+        return any(v in fa for d in self.sender_domains for v in sender_variants(d))
 
     def parse(self, msg) -> OrderRecord:
         raise NotImplementedError
@@ -523,6 +546,9 @@ class BigWParser(BaseRetailerParser):
     _CANCEL_TOTAL_RE = re.compile(r"\bTotal:\s*\$?([\d,]+\.\d{2})")
     _SHIPPIT_RE = re.compile(r"app\.shippit\.com/tracking/([A-Za-z0-9]+)")
     _AWSTRACK_RE = re.compile(r"awstrack\.me/L0/(.+?)/\d+/")
+    # In the current template the product code is only in the URL:
+    # /product/pokemon-tcg-30th-celebration-elite-trainer-box/p/6087705/
+    _SKU_IN_URL_RE = re.compile(r"/p/(\d{4,9})(?:/|$)")
 
     def parse(self, msg) -> OrderRecord:
         rec = OrderRecord(merchant=self.merchant)
@@ -566,6 +592,77 @@ class BigWParser(BaseRetailerParser):
         return rec
 
     def _extract_items(self, html: str) -> list:
+        """BIG W has two templates in the wild, so both readers run.
+
+        The older one lays each item out as a table row of four-plus cells with
+        the product code in the first. The current one uses two cells, stacks
+        the name, price, release date and quantity into one of them, and keeps
+        the code only in the product URL. Neither reader finds anything in the
+        other's markup, so replacing one with the other just moves which orders
+        come through with a total and no line items — a $300 purchase of nothing
+        in particular, which cannot be costed per unit and so cannot be sold
+        from.
+
+        The fuller result wins: more items first, then more of them priced. A
+        reader that half-matches the wrong template loses to the one that
+        actually understands it, rather than shadowing it.
+        """
+        tabular = self._extract_items_tabular(html)
+        linked = self._extract_items_linked(html)
+        return max((tabular, linked),
+                   key=lambda got: (len(got),
+                                    sum(1 for i in got if i.unit_price is not None)))
+
+    def _extract_items_linked(self, html: str) -> list:
+        """The current template: one product link per item, code in the URL."""
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "lxml")
+        items, seen = [], set()
+
+        for a in soup.find_all("a", href=True):
+            href = urllib.parse.unquote(str(a["href"]))
+            if "bigw.com.au/product/" not in href:
+                continue
+            name = _clean(re.sub(r"\s+", " ", a.get_text(" ", strip=True)))
+            if not name or len(name) < 4:
+                continue
+
+            m = self._SKU_IN_URL_RE.search(href)
+            sku = m.group(1) if m else None
+            # The same product is linked from both its picture and its title,
+            # so dedupe on whichever identity the row actually carries.
+            key = sku or name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+
+            cell = a.find_parent("td") or a.find_parent("tr")
+            blob = _clean(re.sub(r"\s+", " ", cell.get_text(" ", strip=True))) if cell else name
+
+            # "$100.00 ... Sub total: $300.00" — the FIRST price is the unit
+            # one. Taking the last or the largest would read the line total as
+            # the unit price and treble the cost basis on a quantity of three.
+            prices = re.findall(r"\$([\d,]+\.\d{2})", blob)
+            qty_m = re.search(r"\bQty:?\s*(\d{1,3})\b", blob, re.I)
+
+            # The picture sits in the cell BESIDE the link, so the row is the
+            # smallest thing guaranteed to hold both. Worth chasing: the
+            # retailer's own photo is the right product by construction.
+            row = a.find_parent("tr")
+            img = a.find("img") or (cell.find("img") if cell else None) \
+                or (row.find("img") if row else None)
+
+            items.append(OrderItem(
+                name=name,
+                sku=sku,
+                quantity=int(qty_m.group(1)) if qty_m else 1,
+                unit_price=float(prices[0].replace(",", "")) if prices else None,
+                image_url=str(img["src"]) if img and img.get("src") else None,
+            ))
+        return items
+
+    def _extract_items_tabular(self, html: str) -> list:
+        """The older template: a wide table row with the code in the first cell."""
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "lxml")
         items, seen = [], set()
