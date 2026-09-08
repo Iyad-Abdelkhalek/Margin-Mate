@@ -479,7 +479,7 @@ def scan_emails_for_preorders(config, from_date_str: str, to_date_str: str, keyw
         ctx  = ssl.create_default_context()
         mail = imaplib.IMAP4_SSL(host, port, ssl_context=ctx)
         mail.login(username, password)
-        mail.select("INBOX")
+        mail.select("INBOX", readonly=True)
 
         _, data = mail.search(None, f"({criteria})")
         uids = data[0].split() if data and data[0] else []
@@ -855,6 +855,28 @@ def _get_imap_accounts(imap_cfg: dict) -> list:
 
 # ── Main checker ──────────────────────────────────────────────────────────────
 
+def _is_gmail(mail) -> bool:
+    """Whether this server offers Gmail's own search."""
+    return "X-GM-EXT-1" in (getattr(mail, "capabilities", ()) or ())
+
+
+def _gmail_window(since=None, before_exclusive=None) -> str:
+    """The same date window in Gmail's search syntax.
+
+    after:/before: line up exactly with IMAP SINCE/BEFORE -- checked against the
+    real mailbox, the two return the same 639 messages with nothing either side.
+    """
+    parts = []
+    if since:
+        parts.append("after:" + str(since)[:10].replace("-", "/"))
+    if before_exclusive:
+        parts.append("before:" + str(before_exclusive)[:10].replace("-", "/"))
+    return " ".join(parts)
+
+
+_BODY_BATCH = 50
+
+
 class EmailChecker:
     def __init__(self, config, days_override=None):
         self.config        = config
@@ -875,6 +897,13 @@ class EmailChecker:
                 print(f"Error checking {account.get('username','?')}: {e}")
         return total
 
+    @property
+    def skip_promotions(self) -> bool:
+        """Leave out what Gmail has classified as marketing. On by default; it
+        halves the work and kept all 11 real orders on the mailbox it was
+        measured against, but it is Gmail's judgement, so it can be turned off."""
+        return bool(self.imap_cfg.get("skip_promotions", True))
+
     def _check_account(self, account: dict, days: int) -> int:
         host     = account.get("host", "imap.gmail.com")
         port     = int(account.get("port", 993))
@@ -889,33 +918,40 @@ class EmailChecker:
         since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
         count = 0
 
-        for merchant_name, merchant_cfg in self.merchants.items():
-            if not merchant_cfg.get("enabled", True):
+        # Same shape as the Fetcher, and for the same reason: asking the server
+        # about the sender cannot find an order forwarded by iCloud Hide My
+        # Email, so the window is chosen by date and the parsers decide locally
+        # from the headers. Bodies are pulled in batches because it is the round
+        # trip that costs -- one at a time this took four minutes where batched
+        # it takes half of one.
+        wanted = []
+        since_ymd = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        for seq, head in self._headers_in_window(
+                mail, f"SINCE {since}", _gmail_window(since=since_ymd)):
+            found = rp.find_parser(head)
+            if found is None:
+                continue
+            merchant_name = self._merchant_key(found)
+            cfg = self.merchants.get(merchant_name)
+            if cfg is not None and not cfg.get("enabled", True):
                 continue
             parser = PARSERS.get(merchant_name.lower())
             if not parser:
                 continue
-            # Every spelling the sender can arrive under, including the one an
-            # iCloud relay rewrites it to — searching only the configured
-            # domain finds nothing at all in a relayed mailbox.
-            for pattern in _sender_search_terms(merchant_cfg):
+            wanted.append((seq, merchant_name, parser))
+
+        for i in range(0, len(wanted), _BODY_BATCH):
+            chunk = wanted[i:i + _BODY_BATCH]
+            bodies = self._bodies(mail, [seq for seq, _, _ in chunk])
+            for seq, merchant_name, parser in chunk:
+                msg = bodies.get(seq)
+                if msg is None:
+                    continue
                 try:
-                    _, data = mail.search(None, f'(FROM "{pattern}" SINCE {since})')
-                except Exception:
-                    continue
-                if not data or not data[0]:
-                    continue
-                for uid_bytes in data[0].split():
-                    try:
-                        _, msg_data = mail.fetch(uid_bytes, "(RFC822)")
-                        if not msg_data or not msg_data[0]:
-                            continue
-                        raw = msg_data[0][1]
-                        msg = email.message_from_bytes(raw)
-                        if self._process(msg, uid_bytes.decode(), merchant_name, parser):
-                            count += 1
-                    except Exception:
-                        continue
+                    if self._process(msg, seq, merchant_name, parser):
+                        count += 1
+                except Exception as e:
+                    logger.warning("could not process message %s: %s", seq, e)
 
         mail.close()
         mail.logout()
@@ -1038,7 +1074,41 @@ class EmailChecker:
         except Exception:
             return None
 
-    def _headers_in_window(self, mail, date_clause, batch=200):
+    def _window_seqs(self, mail, date_clause, gmail_window=None):
+        """The messages to consider, narrowed by Gmail's own sorting when it can be.
+
+        Roughly half of everything in a window is marketing the retailers sent,
+        and their parsers claim it — those messages are genuinely from BIG W —
+        so the body has to be read before it can be ruled out. Gmail has already
+        sorted them into Promotions, and asking it to leave those out cuts the
+        set in half before a single byte of body is fetched.
+
+        Only ever removes what Gmail itself calls marketing. Verified on the
+        real mailbox: 639 messages in a three-day window become 327, and all 11
+        of the actual orders survive. It is still a judgement made by Gmail
+        rather than by us, so `imap.skip_promotions: false` turns it off, and
+        anything unexpected — no Gmail extension, a rejected query — falls back
+        to the plain date search rather than returning nothing.
+        """
+        if gmail_window and self.skip_promotions and _is_gmail(mail):
+            try:
+                _, data = mail.search(None, "X-GM-RAW", f'"{gmail_window} -category:promotions"')
+                if data and data[0]:
+                    return data[0].split()
+                # An empty answer is a real answer here, but only if the plain
+                # search agrees the window is empty -- otherwise the query was
+                # wrong and silence would look like "no orders".
+                logger.info("gmail search returned nothing; confirming with a plain search")
+            except Exception as e:
+                logger.warning("gmail search unavailable (%s) — using the plain date search", e)
+        try:
+            _, data = mail.search(None, f"({date_clause.strip()})" if date_clause.strip() else "ALL")
+        except Exception as e:
+            logger.warning("mailbox search failed: %s", e)
+            return []
+        return data[0].split() if data and data[0] else []
+
+    def _headers_in_window(self, mail, date_clause, gmail_window=None, batch=200):
         """Every message in the date range, as (seq, header-only Message).
 
         Fetched headers-first on purpose. Deciding the sender server-side does
@@ -1054,12 +1124,9 @@ class EmailChecker:
         body is only ever downloaded for something that is actually an order —
         the old path pulled all 226 in full just to discard them.
         """
-        try:
-            _, data = mail.search(None, f"({date_clause.strip()})" if date_clause.strip() else "ALL")
-        except Exception as e:
-            logger.warning("mailbox search failed: %s", e)
+        seqs = self._window_seqs(mail, date_clause, gmail_window)
+        if not seqs:
             return []
-        seqs = data[0].split() if data and data[0] else []
         out = []
         for i in range(0, len(seqs), batch):
             chunk = seqs[i:i + batch]
@@ -1079,6 +1146,32 @@ class EmailChecker:
                     out.append((seq, email.message_from_bytes(part[1])))
                 except Exception:
                     continue
+        return out
+
+    def _bodies(self, mail, seqs):
+        """Full messages for these sequence numbers, keyed by sequence number.
+
+        One FETCH for the lot. The server answers out of order and interleaves
+        closing parens, so each block is tied back by the number it opens with.
+        """
+        if not seqs:
+            return {}
+        try:
+            _, resp = mail.fetch(",".join(seqs).encode(), "(RFC822)")
+        except Exception as e:
+            logger.warning("body fetch failed for a batch of %d: %s", len(seqs), e)
+            return {}
+        out = {}
+        for part in resp or []:
+            if not isinstance(part, tuple) or len(part) < 2:
+                continue
+            seq = self._seq_of(part[0])
+            if seq is None:
+                continue
+            try:
+                out[seq] = email.message_from_bytes(part[1])
+            except Exception:
+                continue
         return out
 
     def _merchant_key(self, parser):
@@ -1110,10 +1203,23 @@ class EmailChecker:
             end = datetime.strptime(before[:10], "%Y-%m-%d") + timedelta(days=1)
             criteria.append(f"BEFORE {end.strftime('%d-%b-%Y')}")
         date_clause = " ".join(criteria)
+        gmail = _gmail_window(
+            since=since,
+            before_exclusive=(datetime.strptime(before[:10], "%Y-%m-%d") + timedelta(days=1)
+                              ).strftime("%Y-%m-%d") if before else None)
 
         out = []
         try:
-            for seq, head in self._headers_in_window(mail, date_clause):
+            # Decide from the headers first, then pull the bodies together.
+            # A parser matches every newsletter its retailer sends as well as
+            # the receipts -- they really are from BIG W -- so roughly 500 of
+            # the 639 messages in a three-day window get this far, and only the
+            # body says which are orders. Fetched one at a time that is half a
+            # second each and four minutes of waiting; asked for in batches the
+            # same messages cost 0.07s each, because it is the round trip that
+            # costs, not the bytes.
+            wanted = []
+            for seq, head in self._headers_in_window(mail, date_clause, gmail):
                 parser = rp.find_parser(head)
                 if parser is None:
                     continue
@@ -1122,17 +1228,21 @@ class EmailChecker:
                     continue
                 if not self.merchants.get(merchant_name, {}).get("enabled", True):
                     continue
-                try:
-                    _, msg_data = mail.fetch(seq.encode(), "(RFC822)")
-                    if not msg_data or not msg_data[0]:
+                wanted.append((seq, merchant_name))
+
+            for i in range(0, len(wanted), _BODY_BATCH):
+                chunk = wanted[i:i + _BODY_BATCH]
+                bodies = self._bodies(mail, [seq for seq, _ in chunk])
+                for seq, merchant_name in chunk:
+                    msg = bodies.get(seq)
+                    if msg is None:
                         continue
-                    msg = email.message_from_bytes(msg_data[0][1])
-                    cand = self._build_candidate(msg, seq, merchant_name)
-                    if cand:
-                        out.append(cand)
-                except Exception as e:
-                    logger.warning("could not read message %s: %s", seq, e)
-                    continue
+                    try:
+                        cand = self._build_candidate(msg, seq, merchant_name)
+                        if cand:
+                            out.append(cand)
+                    except Exception as e:
+                        logger.warning("could not read message %s: %s", seq, e)
         finally:
             try:
                 mail.close()

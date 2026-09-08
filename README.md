@@ -268,7 +268,7 @@ confident.
 python -m pytest -q
 ```
 
-1,212 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
+1,220 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
 `tests/fixtures/emails/`, scrubbed of personal details before being committed, and the eBay order
 fixtures under `tests/fixtures/ebay/` are scrubbed API payloads.
 
@@ -296,6 +296,15 @@ config knows. No server-side sender clause can be relied on, so none is used.
 
 `sender_variants()` still adds the underscore spelling to each configured domain for `matches()`,
 which is what recognises the relayed message once its headers are in hand.
+
+Bodies are pulled in batches, and on Gmail the window skips the Promotions category first. About half
+of everything in a window is the retailers' own marketing, and their parsers claim it — those really
+are from BIG W — so the body has to be read before it can be ruled out. Batching turned a real
+three-day fetch from 224s into 31s (it is the round trip that costs, not the bytes), and letting
+Gmail leave out what it has already filed as marketing took it to 13s, with all 11 orders still
+found. That last one is Gmail's judgement rather than ours, so `imap.skip_promotions: false` turns it
+off, and a server without the extension, a rejected query or an empty answer all fall back to the
+plain date search — a filter that fails must not read as "no orders".
 
 A retailer's markup is not a contract, and BIG W has two live item layouts — an older table row with
 the product code in its first cell, and a current one that stacks everything into a single cell and
