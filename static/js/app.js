@@ -4666,6 +4666,10 @@ const App = (() => {
   // The <option> markup per queued line, kept so an extra bundle pick offers the
   // same choices as the first without rebuilding the suggestion list.
   const _reviewOpts = {};
+  // Which incoming group each option stands for, keyed by the order id its
+  // value carries. One option can cover several orders of the same product, and
+  // resolving it has to know which ones.
+  const _reviewIncoming = {};
   // How many extra product rows each queued line has grown.
   const _reviewExtra = {};
 
@@ -4720,8 +4724,18 @@ const App = (() => {
     // Grouped, so a long list stays readable and it is obvious which choice
     // records a sale now (stock) and which only remembers the mapping
     // (arriving). Ranked best-first inside each group.
-    const inc = (r.incoming || []).map(s =>
-      `<option value="order:${s.id}">${esc(s.name)} — ${esc(s.merchant || "")} · ${s.remaining} left · ${s.score}</option>`).join("");
+    // One option per PRODUCT. Nine Elite Trainer Boxes bought as three separate
+    // BigW orders were three identical lines with nothing to tell them apart;
+    // they are one sellable pile, and the orders behind it are this screen's
+    // business, not yours. Said out loud when there is more than one, so the
+    // single line is never mistaken for a single order.
+    const incMap = (_reviewIncoming[r.id] = {});
+    const inc = (r.incoming || []).map(s => {
+      (s.orders || []).forEach(o => { incMap[o.id] = s; });
+      incMap[s.id] = s;
+      const spread = (s.orders || []).length > 1 ? ` across ${s.orders.length} orders` : "";
+      return `<option value="order:${s.id}">${esc(s.name)} — ${esc(s.merchant || "")} · ${s.remaining} left${spread} · ${s.score}</option>`;
+    }).join("");
     const inv = (r.suggestions || []).map(s =>
       `<option value="inv:${s.id}">${esc(s.name)} · ${s.quantity} on hand · ${s.score}</option>`).join("");
     const opts =
@@ -4945,6 +4959,43 @@ const App = (() => {
     return picks;
   }
 
+  // A chosen option is one PRODUCT, which may sit across several orders. The
+  // presale rows underneath are still per order -- that is what carries the
+  // cost basis and the arrival date -- so the sale is allocated here, taking
+  // from the earliest-arriving order first and only spilling into the next
+  // when the first cannot cover it. Same rule the Presales tab commits stock
+  // by, so the buyer gets what lands soonest.
+  //
+  // Run at submit rather than inside _reviewPicks so the "records N units"
+  // summary keeps counting products: a spill is one product, not two.
+  function _expandPicks(id, picks) {
+    const sold = (_reviewItems.find(r => r.id === id) || {}).quantity || 1;
+    const out = [];
+    for (const p of picks) {
+      const group = p.order_id ? (_reviewIncoming[id] || {})[p.order_id] : null;
+      const orders = (group && group.orders) || [];
+      if (!p.order_id || orders.length < 2) { out.push(p); continue; }
+      const per = p.units_per_sale || 1;
+      let need = sold * per;
+      const first = out.length;
+      for (const o of orders) {
+        if (need <= 0) break;
+        const take = Math.min(need, o.remaining || 0);
+        if (take <= 0) continue;
+        out.push({ order_id: o.id, quantity: take, units_per_sale: per });
+        need -= take;
+      }
+      // Asked for more than the whole pile holds. Put the excess on the first
+      // line rather than quietly recording fewer units than were sold: an
+      // oversell is the server's to refuse, and it says so in plain terms.
+      if (need > 0) {
+        if (out.length > first) out[first].quantity += need;
+        else out.push({ order_id: orders[0].id, quantity: need, units_per_sale: per });
+      }
+    }
+    return out;
+  }
+
   async function resolveReview(id, ignore) {
     const picks = ignore ? [] : _reviewPicks(id);
     if (!ignore && !picks.length) {
@@ -4967,8 +5018,13 @@ const App = (() => {
       const shipEl = document.getElementById(`rv-ship-${id}`);
       const shipRaw = shipEl ? shipEl.value.trim() : "";
       const ship = shipRaw === "" ? null : parseFloat(shipRaw);
+      const targets = ignore ? [] : _expandPicks(id, picks);
+      // One product spread over several orders is not a bundle of several
+      // products, and saying "3 products" about one would be a lie about what
+      // was just recorded.
+      const spread = picks.length === 1 && targets.length > 1;
       const body = ignore ? { ignore: true }
-        : picks.length > 1 ? { targets: picks }
+        : targets.length > 1 ? { targets }
         : one.order_id ? { order_id: one.order_id, units_per_sale: one.units_per_sale,
                            shipping_cost: ship }
         : { inventory_id: one.inventory_id, units_per_sale: one.units_per_sale,
@@ -4976,7 +5032,7 @@ const App = (() => {
       const r = await api.post(`/api/review-items/${id}`, body);
       if (r.error) throw new Error(r.error);
       toast(r.dismissed ? "Dismissed - won't be asked again"
-            : r.bundle ? `Split across ${r.bundle} products — ${r.presold} units in Presales`
+            : r.bundle ? `Split across ${r.bundle} ${spread ? "orders" : "products"} — ${r.presold} units in Presales`
             : r.presold ? `Presold ${r.presold} - shows in Presales until the order lands`
             : "Matched and recorded", "success");
       _reviewItems = _reviewItems.filter(x => x.id !== id);

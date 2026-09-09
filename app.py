@@ -1828,6 +1828,52 @@ def _incoming_for_review():
             if (o.get("status") or "") in ("preorder", "confirmed", "shipped")]
 
 
+def _group_incoming(rows):
+    """One option per product, not per order.
+
+    Nine Elite Trainer Boxes bought as three separate BigW orders showed up as
+    three identical lines in the match dropdown: same name, same merchant, same
+    "3 left", same score, and nothing on the row to tell them apart. Of 21
+    options only 16 were distinct products. Grouped, they read as one pile of
+    nine, which is the question the screen is actually asking -- what was this
+    sale, not which purchase order should wear it.
+
+    The orders stay inside the group, earliest-arriving first, because the
+    answer still has to resolve to real ones: a presale row carries a single
+    order_id, and the sale is allocated across them in that order -- the same
+    rule the Presales tab commits stock by, so the buyer gets what lands
+    soonest. That allocation is the whole reason the total on the label is
+    honest. Advertising nine while a pick could only ever draw on three would
+    be worse than the three lines it replaces.
+
+    Merchant is part of the key. Every repeat on this ledger is same-shop, and
+    a group spanning shops could not name one in its label without lying.
+    """
+    groups = {}
+    for r in rows:
+        key = (" ".join((r["name"] or "").lower().split()), (r["merchant"] or "").lower())
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {"name": r["name"], "merchant": r["merchant"],
+                               "status": r["status"], "remaining": 0,
+                               "score": r["score"], "orders": []}
+        g["remaining"] += r["remaining"]
+        g["score"] = max(g["score"], r["score"])
+        g["orders"].append({"id": r["id"], "remaining": r["remaining"],
+                            "expected_arrival": r.get("expected_arrival")})
+
+    out = []
+    for g in groups.values():
+        # Undated last rather than first: an empty date sorts before every real
+        # one, which would hand the sale to the order nobody can put a day on.
+        g["orders"].sort(key=lambda o: (o["expected_arrival"] is None,
+                                        o["expected_arrival"] or "", o["id"]))
+        g["id"] = g["orders"][0]["id"]
+        out.append(g)
+    out.sort(key=lambda g: (-g["score"], (g["name"] or "").lower()))
+    return out
+
+
 @app.route("/api/review-items", methods=["GET"])
 def api_review_items():
     """Queued lines, each with inventory suggestions ranked by title similarity.
@@ -1878,8 +1924,9 @@ def api_review_items():
                 ratio = max(ratio, 0.9)
             incoming.append({"id": o["id"], "name": o.get("item_description") or "",
                              "merchant": o.get("merchant"), "status": o.get("status"),
+                             "expected_arrival": o.get("expected_arrival"),
                              "remaining": left, "score": round(ratio, 3)})
-        incoming.sort(key=lambda x: -x["score"])
+        incoming = _group_incoming(incoming)
         payload = {}
         try:
             payload = _json.loads(r.get("payload") or "{}")
