@@ -516,6 +516,63 @@ _QTY_UNKNOWN_NOTE = ("Quantity not shown by EB Games — the deposit exceeds the
                      "before marking it Arrived.")
 
 
+def _same_product(a, b):
+    """Whether two EB Games wordings name the same thing.
+
+    Normalised equality, plus one being a PREFIX of the other -- the two views
+    disagree about the platform suffix, listing "XBOX Series X 25th Anniversary
+    Limited Edition Console" against "... Console - Xbox Series X", and an exact
+    match therefore lost its invoice and its quantity.
+
+    A prefix, not a substring. "[OP-19] Booster" IS inside "[OP-19] Hangsell
+    Booster" but is not a prefix of it, and those are two different products on
+    one order -- merging them would drop 24 units.
+    """
+    a, b = _norm_name(a), _norm_name(b)
+    if not a or not b:
+        return False
+    return a == b or a.startswith(b) or b.startswith(a)
+
+
+def _invoice_for(name, invoices):
+    """The invoice href for a product, tolerating the platform suffix."""
+    key = _norm_name(name)
+    if key in invoices:
+        return invoices[key]
+    for other, href in invoices.items():
+        if _same_product(key, other):
+            return href
+    return None
+
+
+def _merge_views(open_rows, listing_rows):
+    """Every open preorder from either view. Neither one is complete.
+
+    The Open Preorders filter is the better source and stays first: it carries
+    the release date, the RRP and the deposit, and it lists preorders the
+    default view leaves out entirely (5 of 7, when this was built).
+
+    But it is not exhaustive either. Three orders placed on 9 September 2026 --
+    Pokemon GO Plus +, and two Switch 2 Zelda 40th Anniversary items, $1,014.85
+    between them -- sat in the default listing marked Pending Release and were
+    absent from the filtered view completely: not merely unparsed, their names
+    were nowhere in that page's HTML. All three were Click & Collect and a day
+    old.
+
+    So trusting either view alone loses real preorders, in one direction or the
+    other, and the only safe reading is the union. A preorder that shows up
+    twice is a duplicate to fold; one that shows up nowhere is money the ledger
+    never hears about.
+    """
+    rows = [dict(r) for r in open_rows]
+    for extra in listing_rows:
+        name = extra.get("product_name")
+        if any(_same_product(name, r.get("product_name")) for r in rows):
+            continue
+        rows.append({k: v for k, v in extra.items() if k != "_href"})
+    return rows
+
+
 def _fill_from_invoices(rows, invoices, fetch):
     """Second pass: the listing carries no quantity, the invoice does.
 
@@ -533,7 +590,7 @@ def _fill_from_invoices(rows, invoices, fetch):
     """
     seen = {}
     for row in rows:
-        href = invoices.get(_norm_name(row["product_name"]))
+        href = _invoice_for(row["product_name"], invoices)
         if not href:
             continue
         try:
@@ -577,19 +634,23 @@ def get_open_preorders(cfg: dict) -> list:
                 )
 
             # product -> invoice href, from the default ("All") listing
+            listing_rows = parse_preorders(listing)
             invoices = {}
-            for row in parse_preorders(listing):
+            for row in listing_rows:
                 if row.get("_href"):
                     invoices.setdefault(_norm_name(row["product_name"]), row["_href"])
 
             try:
                 page.click(OPEN_PREORDER_RADIO, timeout=10000)
                 page.wait_for_timeout(2500)
-                rows = parse_open_preorders(page.content())
+                open_rows = parse_open_preorders(page.content())
             except Exception as e:
                 logger.warning("Open Preorders filter unavailable (%s) — using listing", e)
-                rows = [{k: v for k, v in r.items() if k != "_href"}
-                        for r in parse_preorders(listing)]
+                open_rows = []
+
+            # Both views, not whichever one we trust today. An empty filtered
+            # view leaves this exactly as the old fallback: the listing alone.
+            rows = _merge_views(open_rows, listing_rows)
 
             _fill_from_invoices(rows, invoices, lambda h: _goto(
                 page, BASE + h if h.startswith("/") else h))
