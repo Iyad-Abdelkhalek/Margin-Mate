@@ -451,11 +451,39 @@ def _goto(page, url: str) -> str:
     """
     page.goto(url, wait_until="domcontentloaded", timeout=60000)
     for _ in range(20):
-        if "just a moment" not in (page.title() or "").lower():
-            break
+        try:
+            if "just a moment" not in (page.title() or "").lower():
+                break
+        except Exception:
+            # "Execution context was destroyed, most likely because of a
+            # navigation": Cloudflare redirected out from under the poll. That
+            # is the challenge CLEARING -- the thing we are waiting for -- and
+            # letting it escape aborted the whole sync and reported zero
+            # preorders, which reads as the user's orders having vanished. Seen
+            # for real on 2026-09-10, on the first navigation of a run.
+            pass
         time.sleep(1)
-    page.wait_for_timeout(1200)
-    html = page.content()
+    # This was a flat 1.2s sleep on every navigation: five navigations, six of
+    # the sync's thirteen seconds, spent waiting on pages that had already
+    # arrived. The wait is for Cloudflare's redirect to fire, not for the page
+    # to render -- the site is server-rendered, so there is nothing to hydrate.
+    # networkidle returns as soon as nothing is in flight, and the old sleep
+    # survives as the cap, so a page that really is still working gets exactly
+    # the time it always got. A timeout here is the normal outcome on a quiet
+    # page, not a failure.
+    try:
+        page.wait_for_load_state("networkidle", timeout=1200)
+    except Exception:
+        pass
+    # Same hazard one line later: a redirect landing between the poll and the
+    # read destroys the context again. Read it once more before giving up --
+    # and if it is still moving, say so, rather than returning an empty page
+    # that every parser below would read as "no preorders".
+    try:
+        html = page.content()
+    except Exception:
+        time.sleep(1)
+        html = page.content()
     if is_challenge(html):
         raise EbGamesError(
             "Cloudflare blocked the request — EB Games needs a visible Chrome "
@@ -486,6 +514,39 @@ def _norm_name(s):
 _QTY_UNKNOWN_NOTE = ("Quantity not shown by EB Games — the deposit exceeds the unit "
                      "price, so this is likely a multi-unit order. Set the quantity "
                      "before marking it Arrived.")
+
+
+def _fill_from_invoices(rows, invoices, fetch):
+    """Second pass: the listing carries no quantity, the invoice does.
+
+    Without this a 12-unit order records as one unit at twelve times the true
+    unit cost, so it is not optional -- but each page load goes through
+    Cloudflare and costs about a second and a half, and one invoice can hold
+    several products. This account has exactly that, both [OP-19] lines sitting
+    on transaction 10230F6B4D4003B1, and the invoice was being opened once per
+    product to read two rows off the same table. Fetch each one once.
+
+    `fetch` takes the href and returns HTML, so the allocation logic can be
+    exercised without a browser. A fetch that raises is not remembered: caching
+    the failure would let every later product on that order read an empty page
+    as a valid, product-less invoice and silently lose its quantity.
+    """
+    seen = {}
+    for row in rows:
+        href = invoices.get(_norm_name(row["product_name"]))
+        if not href:
+            continue
+        try:
+            if href not in seen:
+                seen[href] = fetch(href)
+            extra = parse_order_detail(seen[href], row["product_name"])
+            for key, value in extra.items():
+                if value is not None:
+                    row[key] = value
+            row["order_number"] = row.get("order_number") or _transaction_id(href)
+        except Exception as e:                # one bad invoice != a failed sync
+            logger.warning("EB Games invoice fetch failed for %s: %s", href, e)
+    return rows
 
 
 def get_open_preorders(cfg: dict) -> list:
@@ -530,18 +591,8 @@ def get_open_preorders(cfg: dict) -> list:
                 rows = [{k: v for k, v in r.items() if k != "_href"}
                         for r in parse_preorders(listing)]
 
-            for row in rows:
-                href = invoices.get(_norm_name(row["product_name"]))
-                if href:
-                    try:
-                        detail = _goto(page, BASE + href if href.startswith("/") else href)
-                        extra = parse_order_detail(detail, row["product_name"])
-                        for key, value in extra.items():
-                            if value is not None:
-                                row[key] = value
-                        row["order_number"] = row.get("order_number") or _transaction_id(href)
-                    except Exception as e:            # one bad invoice != failed sync
-                        logger.warning("EB Games invoice fetch failed for %s: %s", href, e)
+            _fill_from_invoices(rows, invoices, lambda h: _goto(
+                page, BASE + h if h.startswith("/") else h))
         finally:
             browser.close()
 

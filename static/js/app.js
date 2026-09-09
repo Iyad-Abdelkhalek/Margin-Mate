@@ -6514,7 +6514,19 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
+  // The sync drives a real Chrome through Cloudflare, so it takes seconds, not
+  // milliseconds. Nothing marked the button busy, so a run that looked frozen
+  // invited a second click -- and two Playwright sessions then drove the same
+  // page at once, which is how "it isn't working" gets built out of something
+  // that was only slow. One run at a time, and it says so while it goes.
+  let _ebgSyncing = false;
+
   async function syncEbGames() {
+    if (_ebgSyncing) { toast("Already syncing — EB Games takes a few seconds", "info"); return; }
+    _ebgSyncing = true;
+    const buttons = [...document.querySelectorAll('[onclick*="syncEbGames"]')];
+    const was = buttons.map(b => b.textContent);
+    buttons.forEach(b => { b.disabled = true; b.textContent = "Syncing…"; });
     toast("Syncing EB Games pre-orders…", "info");
     try {
       const r = await api.post("/api/preorders/sync-ebgames", {});
@@ -6526,6 +6538,10 @@ const App = (() => {
       toast(`EB Games: ${bits.join(", ")}`, "success");
       loadPreorders();
     } catch (e) { toast(e.message, "error"); }
+    finally {
+      _ebgSyncing = false;
+      buttons.forEach((b, i) => { b.disabled = false; b.textContent = was[i]; });
+    }
   }
 
   // ── Tracking timeline ──────────────────────────────────────────
