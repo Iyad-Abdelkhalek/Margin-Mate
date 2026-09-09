@@ -2958,14 +2958,29 @@ const App = (() => {
     // Same rule the rest of the screen follows: a product with nothing
     // uncommitted is not for sale, and listing it takes an order you cannot
     // fill.
-    const ready = (_presaleGroups || []).filter(g => (g.available || 0) > 0);
+    // Soonest to land leads, so the post reads down as a release calendar --
+    // on screen these are ordered by how many are free, which is the seller's
+    // question, not the buyer's. A pile with no date sinks to the bottom
+    // rather than sorting as though it landed in the year 0, and same-day
+    // products fall back to the name so the order is stable between copies.
+    // Dates are ISO here, which is why comparing them as text is safe -- the
+    // same reason the grouping in database.py picks the earliest with `<`.
+    const ready = (_presaleGroups || [])
+      .filter(g => (g.available || 0) > 0)
+      .sort((a, b) => {
+        const A = a.earliest_arrival || "", B = b.earliest_arrival || "";
+        if (!A !== !B) return A ? -1 : 1;
+        if (A !== B) return A < B ? -1 : 1;
+        return String(a.product_name || "").localeCompare(String(b.product_name || ""));
+      });
     if (!ready.length) return null;
 
     // The seller's own posting format: WTS, then one line per product with how
     // many are going. No price -- that is settled in DMs, and the only figure
     // the ledger holds is what THEY paid, which is the one number that must
     // never reach a buyer. No arrival date either: a date in writing is a
-    // promise the supplier has not made to you.
+    // promise the supplier has not made to you. Ordering by it is as far as
+    // the date gets -- it decides the sequence, it never reaches the text.
     const lines = ready.map(g => `${_discordEsc(g.product_name || "Unnamed")} x${g.available}`);
     return `WTS\n\n${lines.join("\n")}`;
   }

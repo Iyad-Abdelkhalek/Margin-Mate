@@ -108,6 +108,52 @@ def test_a_single_unit_still_reads_as_x1():
     assert "Only one x1" in _post([_group("Only one", 1)])
 
 
+def _names(post):
+    """Just the product names, in the order they were posted."""
+    return [ln.rsplit(" x", 1)[0] for ln in post.splitlines()[2:]]
+
+
+def test_it_is_ordered_by_when_the_stock_lands():
+    """Soonest first, so the post reads down as a release calendar. The screen
+    orders these by how many are free -- the seller's question -- and the
+    counts here run the opposite way to the dates to prove the post is not
+    just echoing that order."""
+    post = _post([_group("Third", 9, earliest_arrival="2026-11-02"),
+                  _group("First", 1, earliest_arrival="2026-09-16"),
+                  _group("Second", 5, earliest_arrival="2026-10-01")])
+    assert _names(post) == ["First", "Second", "Third"]
+
+
+def test_stock_that_is_already_late_leads_the_list():
+    """An overdue order is the one closest to being in your hands, so sorting
+    on the date it was due puts it where a buyer would expect it."""
+    post = _post([_group("Due later", 2, earliest_arrival="2026-10-01"),
+                  _group("Already late", 2, overdue=True, earliest_arrival="2026-01-01")])
+    assert _names(post) == ["Already late", "Due later"]
+
+
+def test_a_pile_with_no_date_sinks_to_the_bottom():
+    """A missing date must not sort as though the stock landed in the year 0
+    and lead the post -- it is the one pile nobody can be promised."""
+    post = _post([_group("No date", 4, earliest_arrival=None, undated=True),
+                  _group("Lands soon", 1, earliest_arrival="2026-09-16")])
+    assert _names(post) == ["Lands soon", "No date"]
+
+
+def test_products_landing_the_same_day_are_ordered_by_name():
+    """So copying the list twice in a row gives the same post both times."""
+    post = _post([_group("Zapdos Tin", 2, earliest_arrival="2026-09-16"),
+                  _group("Articuno Tin", 2, earliest_arrival="2026-09-16")])
+    assert _names(post) == ["Articuno Tin", "Zapdos Tin"]
+
+
+def test_sorting_by_the_date_does_not_put_the_date_in_the_post():
+    """It decides the sequence and gets no further than that."""
+    post = _post([_group("A", 1, earliest_arrival="2026-09-16"),
+                  _group("B", 1, earliest_arrival="2026-11-02")])
+    assert post.splitlines() == ["WTS", "", "A x1", "B x1"]
+
+
 def test_nothing_ready_copies_nothing_at_all():
     """Rather than a bare WTS with an empty list under it, which would be
     posted once by accident."""
