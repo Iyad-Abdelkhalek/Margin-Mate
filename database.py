@@ -3719,7 +3719,7 @@ def upsert_ebay_sale(data: dict):
     """
     conn = get_conn()
     row = conn.execute(
-        "SELECT id FROM sales WHERE ebay_order_id = ? AND ebay_line_item_id = ?",
+        "SELECT id, quantity_sold FROM sales WHERE ebay_order_id = ? AND ebay_line_item_id = ?",
         (data["ebay_order_id"], data["ebay_line_item_id"])).fetchone()
     conn.close()
 
@@ -3727,6 +3727,18 @@ def upsert_ebay_sale(data: dict):
         sets = {k: data[k] for k in _EBAY_SALE_UPDATABLE if k in data}
         if not sets:
             return False
+        # sale_price arrives as the LINE TOTAL here, exactly as it does on
+        # insert -- but insert goes through record_sale, which divides it by the
+        # quantity before storing, because the column means price PER UNIT.
+        # This path wrote it in undivided, so every re-sync after the first
+        # multiplied the sale by its own quantity. A single-unit sale hid it
+        # perfectly ($900 over 1 is $900), which is why it survived: it only
+        # shows on a multi-unit line, and then it is enormous. Fifteen units of
+        # a $900 order came back reading $13,500.
+        if "sale_price" in sets:
+            qty = int(sets.get("quantity_sold") or row["quantity_sold"] or 1)
+            sets["sale_price"] = (round(float(sets["sale_price"] or 0) / qty, 4)
+                                  if qty > 0 else 0)
         conn = get_conn()
         conn.execute(f"UPDATE sales SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
                      list(sets.values()) + [row["id"]])
