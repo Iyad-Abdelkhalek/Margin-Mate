@@ -448,6 +448,59 @@ class TestJBHifiConfirmed:
         assert rec.estimated_delivery == "2026-06-27"
 
 
+class TestJBHifiTwoShipments:
+    """JB splits an order across shipments and prints one "x <qty>" block per
+    shipment, so two of the same product arrive as two blocks of "x 1" under a
+    "Shipment #2:" heading -- never one block of "x 2".
+
+    Reading only the first block recorded one unit out of two. Both $279.98
+    PS5 controller orders on 10 September 2026 were $134.00 x 1 twice, and the
+    second controller was never tracked: not in the stock count, not sellable
+    as a presale, and not in the cost basis.
+
+    The give-away is that the order total does not reconcile. $134.00 plus
+    $11.98 delivery is $145.98, not $279.98 -- two units plus delivery is.
+    """
+
+    @pytest.fixture(scope="class")
+    def rec(self):
+        return rp.parse_order_email(load("jbhifi/confirmed_two_shipments.eml"))
+
+    def test_both_shipments_are_read(self, rec):
+        assert len(rec.items) == 2
+
+    def test_the_units_add_up_to_what_was_bought(self, rec):
+        """The order's quantity is the sum of its lines, so this is the number
+        that decides how many units the ledger believes you own."""
+        assert sum(i.quantity for i in rec.items) == 2
+
+    def test_each_line_keeps_its_own_price(self, rec):
+        """Not the order total, and not the subtotal -- the price of one unit,
+        which is what the FIFO cost basis is built from."""
+        assert [i.unit_price for i in rec.items] == [134.00, 134.00]
+
+    def test_the_lines_reconcile_with_the_order_total(self, rec):
+        """$134.00 x 2 plus $11.98 delivery. At one line it came to $145.98
+        against a $279.98 order and nothing complained."""
+        assert rec.total == 279.98
+        goods = sum(i.quantity * i.unit_price for i in rec.items)
+        assert round(rec.total - goods, 2) == 11.98
+
+    def test_it_is_still_one_product(self, rec):
+        assert all(i.name.startswith("PS5 PlayStation 5 DualSense") for i in rec.items)
+
+    def test_the_release_date_still_lands(self, rec):
+        assert rec.estimated_delivery == "2026-11-19"
+
+    def test_a_single_shipment_order_is_unchanged(self):
+        """The common case, and the one that hid this: at one line per order
+        reading the first is reading all of them."""
+        one = rp.parse_order_email(load("jbhifi/confirmed.eml"))
+        assert len(one.items) == 1
+        assert one.items[0].quantity == 1
+        assert one.items[0].unit_price == 19.00
+
+
 class TestJBHifiShipped:
     @pytest.fixture(scope="class")
     def rec(self):

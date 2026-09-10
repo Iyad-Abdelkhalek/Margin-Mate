@@ -767,20 +767,35 @@ class JBHifiParser(BaseRetailerParser):
         if m:
             rec.total = float(m.group(1).replace(",", ""))
 
-        # Line item (present on the confirmation; invoice/cancel emails have none)
-        im = self._ITEM_RE.search(text)
-        if im and rec.status != "cancelled":
+        # EVERY line item, not just the first (present on the confirmation;
+        # invoice/cancel emails have none).
+        #
+        # JB splits an order across shipments and prints one "x <qty>" block per
+        # shipment, so two of the same product arrive as two blocks of "x 1"
+        # under a "Shipment #2:" heading rather than one block of "x 2". Reading
+        # only the first recorded one controller out of two: both $279.98 orders
+        # on 10 Sept 2026 were $134.00 x 1 twice, and the second unit was never
+        # tracked. The quantity on the order is the sum of the lines, so finding
+        # them all is what makes it right.
+        matches = list(self._ITEM_RE.finditer(text)) if rec.status != "cancelled" else []
+        items = []
+        for i, im in enumerate(matches):
             name = re.sub(r"\s+", " ", im.group(1)).strip()
             qty = int(im.group(2))
-            price_m = re.search(r"\$([\d,]+\.\d{2})", text[im.end():])
+            # Bounded by where the next line starts, so an item printed without
+            # a price of its own cannot quietly claim the following item's.
+            stop = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+            price_m = re.search(r"\$([\d,]+\.\d{2})", text[im.end():stop])
             # JB prints the LINE total beside each item, not the unit price —
             # invisible at qty 1, but a 10-pack recorded $240 as the unit cost.
             line_total = float(price_m.group(1).replace(",", "")) if price_m else None
-            rec.items = [OrderItem(
+            items.append(OrderItem(
                 name=name,
                 quantity=qty,
                 unit_price=round(line_total / qty, 2) if line_total and qty else line_total,
-            )]
+            ))
+        if items:
+            rec.items = items
 
         # Tracking (shipped): the consignment format resolves carrier + URL.
         if rec.status == "shipped" and self._TRACKING_RE is not None:

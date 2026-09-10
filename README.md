@@ -268,7 +268,7 @@ confident.
 python -m pytest -q
 ```
 
-1,277 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
+1,284 tests. Parsers are fixture-driven — every retailer has real `.eml` samples under
 `tests/fixtures/emails/`, scrubbed of personal details before being committed, and the eBay order
 fixtures under `tests/fixtures/ebay/` are scrubbed API payloads.
 
