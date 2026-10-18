@@ -65,6 +65,29 @@ def buyer_name(order_or_line):
     return name or None
 
 
+_TZ = "Australia/Melbourne"
+
+
+def local_date(stamp, tz=None):
+    """eBay's UTC timestamp as the seller's own calendar date.
+
+    eBay stamps orders in UTC, and cutting that at 10 characters dated every
+    sale made between midnight and 10 or 11am Melbourne time to the day before
+    -- which, at a month's end, files it in the wrong month's profit.
+    """
+    if not stamp:
+        return None
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try:
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return stamp[:10] or None
+    if when.tzinfo is None:
+        return when.date().isoformat()
+    return when.astimezone(ZoneInfo(tz or _TZ)).date().isoformat()
+
+
 def sold_on(item):
     """The date the BUYER bought it, from the queued line's stored order block.
 
@@ -73,7 +96,7 @@ def sold_on(item):
     got round to them rather than by when they paid.
     """
     when = ((_payload_of(item).get("_order") or {}).get("creationDate") or "")
-    return when[:10] or None
+    return local_date(when)
 
 
 def _payload_of(item):
@@ -264,6 +287,13 @@ def pack_size_hint(title):
     return n if 1 < n <= 100 else None
 
 
+def _is_single(db, line, cfg):
+    import ebay_singles
+    ebay = (cfg or {}).get("ebay") or {}
+    path = ebay_singles.category_of(db, line.get("legacyItemId"), ebay) if ebay.get("client_id") else None
+    return ebay_singles.is_single(line.get("title"), path, cfg)
+
+
 def apply_order(db, order, cfg=None):
     """Record or update every line of one eBay order.
 
@@ -276,7 +306,10 @@ def apply_order(db, order, cfg=None):
     order_id = order.get("orderId")
     state, postcode = buyer_address(order)
     track_no, carrier = tracking(order)
-    sale_date = (order.get("creationDate") or "")[:10]
+    sale_date = local_date(order.get("creationDate"),
+                           ((cfg or {}).get("preferences") or {}).get("timezone")) or ""
+    global _TZ
+    _TZ = ((cfg or {}).get("preferences") or {}).get("timezone") or _TZ
     report = {"recorded": 0, "updated": 0, "review": 0, "reversed": 0}
     dismissed = db.dismissed_refs()
 
@@ -308,6 +341,26 @@ def apply_order(db, order, cfg=None):
         if is_reversed(order):
             if db.reverse_ebay_sale(order_id, line_id):
                 report["reversed"] += 1
+            continue
+
+        start = ((cfg or {}).get("ebay") or {}).get("ledger_start")
+        if start and sale_date and sale_date < start:
+            # Sold before the ledger begins: its stock was never recorded, so
+            # there is nothing for it to settle against. Remembered as skipped.
+            db.dismiss_review_line("ebay", ref, f"sold before {start} — not tracked",
+                                   title=line.get("title"), listing_id=line.get("legacyItemId"),
+                                   quantity=qty, sale_price=gross)
+            report["before_start"] = report.get("before_start", 0) + 1
+            continue
+
+        if ((cfg or {}).get("ebay") or {}).get("skip_singles", True) and _is_single(db, line, cfg):
+            # A single card came from no order the ledger knows, so it would
+            # only ever sit in the queue. Skipped -- and remembered as
+            # dismissed, so the next sync never asks about it again.
+            db.dismiss_review_line("ebay", ref, "single card — not tracked",
+                                   title=line.get("title"), listing_id=line.get("legacyItemId"),
+                                   quantity=qty, sale_price=gross)
+            report["singles"] = report.get("singles", 0) + 1
             continue
 
         inv_id = db.find_inventory_for_ebay(
@@ -542,6 +595,9 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
     if not order:
         return {"error": f"eBay returned nothing for order {order_id}"}
 
+    # This line's share of its order's eBay label, worked out while the line is
+    # still waiting: once apply_order records it, it would count twice.
+    from_label = db.label_postage_share(item.get("ref"))
     report = apply_order(db, order, cfg)
     # apply_order walks every line on the order, so the postage for THIS one
     # cannot travel inside it. Set afterwards, against the line's own id --
@@ -550,8 +606,82 @@ def apply_review_item(db, cfg, item_id, inventory_id=None, order_id=None, ignore
     if shipping_cost is not None:
         line_id = (item.get("ref") or "").split(":")[-1]
         db.set_ebay_sale_shipping_cost(order_id, line_id, shipping_cost)
+        # Kept as the label's figure when it was left as offered, so a label
+        # voided later can still correct it; anything typed over it is the
+        # seller's own and stays.
+        if from_label is not None and abs(from_label - float(shipping_cost)) < 0.005:
+            db.mark_label_postage(order_id, line_id)
     db.resolve_review_item(item_id, "resolved")
     return report
+
+
+def label_postage(transactions):
+    """What postage labels bought through eBay cost, per order.
+
+    Each SHIPPING_LABEL transaction is a charge (DEBIT) for a label bought for
+    an order, or a credit back for one that was voided; netting them gives what
+    posting that order really cost. The order is on the transaction itself, or
+    failing that among its references.
+    """
+    out = {}
+    for t in transactions or []:
+        if (t.get("transactionType") or "") != "SHIPPING_LABEL":
+            continue
+        if (t.get("transactionStatus") or "").upper() == "FAILED":
+            continue
+        oid = t.get("orderId") or next(
+            (r.get("referenceId") for r in t.get("references") or []
+             if r.get("referenceType") == "ORDER_ID"), None)
+        if not oid:
+            continue
+        try:
+            value = abs(float((t.get("amount") or {}).get("value") or 0))
+        except (TypeError, ValueError):
+            continue
+        sign = -1 if (t.get("bookingEntry") or "DEBIT").upper() == "CREDIT" else 1
+        out[oid] = out.get(oid, 0.0) + sign * value
+    return {k: round(v, 2) for k, v in out.items()}
+
+
+def sync_label_postage(db, cfg, fetch_labels=None, now=None):
+    """Fill in postage from labels bought through eBay. Never raises.
+
+    Reads back to the oldest sale still missing its postage (and always the
+    last five weeks, where a label may yet be voided). Needs the finances scope,
+    which a connection made before this existed lacks; that is reported as
+    needing a reconnect rather than tried and failed.
+    """
+    import ebay_api
+    from datetime import datetime, timedelta, timezone
+    ebay = cfg.get("ebay", {})
+    if not ebay_api.has_scope(ebay.get("granted_scope"), ebay_api.FINANCES_SCOPE):
+        return {"skipped": "reconnect eBay to read postage labels"}
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(days=35)
+    oldest = db.earliest_unknown_postage_sale()
+    if oldest:
+        since = min(since, datetime.fromisoformat(oldest).replace(tzinfo=timezone.utc)
+                    - timedelta(days=3))
+    since = max(since, now - timedelta(days=365))
+    try:
+        txns = (fetch_labels or _default_fetch_labels)(ebay, since, now)
+        by_order = label_postage(txns)
+        db.save_label_postage(by_order)
+        result = db.apply_label_postage(by_order)
+    except Exception as e:                # noqa: BLE001 - reported, not raised
+        logger.warning("eBay postage labels failed: %s", e)
+        db.set_ebay_sync_state(labels_error=str(e))
+        return {"error": str(e)}
+    db.set_ebay_sync_state(labels_checked_at=now.isoformat(), labels_error="")
+    result["labels"] = len(txns)
+    return result
+
+
+def _default_fetch_labels(ebay, since, until):
+    import ebay_api
+    return ebay_api.get_transactions(ebay["access_token"], ebay.get("environment", "sandbox"),
+                                     "SHIPPING_LABEL", since, until,
+                                     ebay.get("marketplace", "EBAY_AU"))
 
 
 def _default_fetch_order(ebay, order_id):
@@ -561,7 +691,7 @@ def _default_fetch_order(ebay, order_id):
                               order_id=order_id)
 
 
-def run_sync(db, cfg, fetch=None):
+def run_sync(db, cfg, fetch=None, fetch_labels=None):
     """One sync pass. `fetch` is injectable so tests never touch the network.
 
     The cursor advances only on a clean pass. Moving it after a partial failure
@@ -581,11 +711,11 @@ def run_sync(db, cfg, fetch=None):
         db.set_ebay_sync_state(last_error=str(e))
         return {"error": str(e)}
 
-    totals = {"recorded": 0, "updated": 0, "review": 0, "reversed": 0}
+    totals = {"recorded": 0, "updated": 0, "review": 0, "reversed": 0, "singles": 0}
     high = None
     for o in orders:
         for k, v in apply_order(db, o, cfg).items():
-            totals[k] += v
+            totals[k] = totals.get(k, 0) + v
         mod = o.get("lastModifiedDate")
         if mod and (high is None or mod > high):
             high = mod
@@ -599,6 +729,8 @@ def run_sync(db, cfg, fetch=None):
     db.set_ebay_sync_state(last_success_at=datetime.now(timezone.utc).isoformat(),
                            last_error="")
     totals["orders"] = len(orders)
+    # After the orders, so a sale recorded on this pass gets its postage too.
+    totals["postage"] = sync_label_postage(db, cfg, fetch_labels)
     return totals
 
 

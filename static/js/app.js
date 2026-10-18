@@ -574,9 +574,13 @@ const App = (() => {
     const stale = !s.auto || hours > 24;
     const auto = s.auto ? `checking every ${s.interval_minutes} min`
                         : `automatic checks are off`;
+    // Postage from labels bought through eBay needs a permission older
+    // connections never granted, and nothing else would say why it stays blank.
+    const labels = s.postage_labels ? (s.labels_error ? ` · postage labels failed: ${esc(s.labels_error)}` : "")
+      : ` · <button class="linkish" onclick="App.connectEbay()">reconnect eBay</button> to fill postage from your eBay labels`;
     return `<span class="lane-note${stale ? " warn" : ""}" id="today-sync-note">${
       when ? `Synced ${when}` : "Never synced"} · ${auto}${
-      s.last_error ? ` · last attempt failed: ${esc(s.last_error)}` : ""}</span>`;
+      s.last_error ? ` · last attempt failed: ${esc(s.last_error)}` : ""}${labels}</span>`;
   }
 
   function _renderTodayQueue(presales, orders) {
@@ -698,10 +702,38 @@ const App = (() => {
         : ""}</div>`,
     });
 
+    // 5. Shipped three weeks ago and nothing has said it landed. Some parcels
+    //    cannot be followed -- a courier that turns lookups away, tracking
+    //    emailed to another inbox, a code the courier has since expired -- so
+    //    rather than leave them "on the way" for ever, they come here for you
+    //    to say whether they arrived.
+    const OVERDUE_DAYS = 21;
+    const overdue = (orders || [])
+      .filter(o => String(o.status || "").toLowerCase() === "shipped")
+      .map(o => ({ o, days: -(daysUntil(String(o.shipped_date || o.order_date || "").slice(0, 10)) ?? 0) }))
+      .filter(x => x.days > OVERDUE_DAYS)
+      .sort((a, b) => b.days - a.days);
+    const stalled = _lane({
+      key: "overdue", count: overdue.length,
+      title: "Shipped, never confirmed",
+      why: `On its way for more than ${OVERDUE_DAYS} days with no delivery from the courier. If it arrived, mark it &mdash; that puts it into stock.`,
+      doneTitle: "Nothing overdue",
+      doneWhy: `Every parcel shipped in the last ${OVERDUE_DAYS} days or has been confirmed delivered.`,
+      link: ["orders", "Orders"],
+      body: `<div class="qlist">${overdue.map(({ o, days }) => `<div class="qrow">
+          <div class="qrow-main">
+            <span class="qrow-title">${esc(o.item_description || o.order_number || "Order")}</span>
+            <span class="qrow-meta">${esc(o.merchant || "")} #${esc(o.order_number || "")}${
+              o.carrier ? ` &middot; ${esc(o.carrier)}` : ""} &middot; <span class="red">shipped ${days}d ago</span></span>
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="App.markOrderArrived(${Number(o.id)})">Mark arrived</button>
+        </div>`).join("")}</div>`,
+    });
+
     // Only the lanes you can actually clear reach the sidebar badge. Landing
     // soon is a calendar, not work, and counting it would mean the number never
     // got to zero.
-    const actionable = _reviewItems.length + groups.length;
+    const actionable = _reviewItems.length + groups.length + overdue.length;
     const badge = document.getElementById("nav-count-today");
     if (badge) { badge.hidden = !actionable; badge.textContent = actionable; }
 
@@ -713,7 +745,16 @@ const App = (() => {
            <p>Every sold listing is matched, nothing is sitting unsold, and no order is in transit.</p>
            <button class="btn btn-primary btn-sm" onclick="App.switchSection('money')">See the money</button>
          </div>`
-      : "") + matching + presell + waiting + landing;
+      : "") + matching + stalled + presell + waiting + landing;
+  }
+
+  async function markOrderArrived(id) {
+    if (!confirm("Mark this order as arrived? Its goods go into stock.")) return;
+    try {
+      await api.put(`/api/orders/${id}`, { status: "delivered" });
+      toast("Marked arrived — it is in stock now", "success");
+      loadToday();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   // The matching queue renders in two places now — inline on Today, and in the
@@ -1222,6 +1263,38 @@ const App = (() => {
 
   // ── Inventory ──────────────────────────────────────────────────
   let _invShowOutOfStock = false;
+  let _invQuery = "";
+
+  // Lower case, accents off: "pokemon" finds "Pokémon".
+  function _fold(s) {
+    return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  // Whether a product matches what was typed. Every word has to match --
+  // "mega booster" is both -- and a word matches the name or the retailer,
+  // or the initials of the name's words, because resellers say ETB, UPC and
+  // BB far more than Elite Trainer Box, Ultra-Premium Collection and Booster
+  // Bundle.
+  function _invMatches(item, query) {
+    const words = _fold(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const name = _fold(item.product_name);
+    const hay = `${name} ${_fold(item.retailer)}`;
+    const initials = name.split(/[^a-z0-9]+/).filter(Boolean).map(w => w[0]).join("");
+    return words.every(w => hay.includes(w) || (w.length >= 2 && /^[a-z]+$/.test(w) && initials.includes(w)));
+  }
+
+  function _invSearch(value) {
+    _invQuery = value || "";
+    _renderInventoryList();
+  }
+
+  function _invSearchKey(e) {
+    if (e.key === "Escape" && e.target.value) {
+      e.target.value = "";
+      _invSearch("");
+    }
+  }
 
   function switchInvSubtab() {
     const btn = document.getElementById("inv-action-btn");
@@ -1362,11 +1435,26 @@ const App = (() => {
   function _renderInventoryList() {
     const el = document.getElementById("inventory-list");
     if (!el) return;
-    const visible = _invShowOutOfStock ? _inventory : _inventory.filter(i => i.quantity > 0);
-    const outOfStockCount = _inventory.filter(i => i.quantity <= 0).length;
+    const matching = _inventory.filter(i => _invMatches(i, _invQuery));
+    const visible = _invShowOutOfStock ? matching : matching.filter(i => i.quantity > 0);
+    const outOfStockCount = matching.filter(i => i.quantity <= 0).length;
+    const searching = !!_invQuery.trim();
+    const count = document.getElementById("inv-search-count");
+    if (count) count.textContent = searching
+      ? `${visible.length} of ${(_invShowOutOfStock ? _inventory : _inventory.filter(i => i.quantity > 0)).length}` : "";
 
     if (!_inventory.length) {
       el.innerHTML = emptyState("📦", "No inventory yet", "Items are added automatically when orders are marked delivered, or add one manually.", { label: "+ Add Item", onclick: "App.openInventoryModal()" });
+      return;
+    }
+    if (searching && !visible.length) {
+      // Say why nothing shows: sold out is a different answer from not stocked.
+      el.innerHTML = outOfStockCount
+        ? emptyState("🔍", `Nothing in stock matches "${_invQuery.trim()}"`,
+            `${outOfStockCount} out-of-stock product${outOfStockCount === 1 ? " matches" : "s match"}.`,
+            { label: "Show out of stock", onclick: "App._toggleOutOfStock()" })
+        : emptyState("🔍", `Nothing matches "${_invQuery.trim()}"`,
+            "Try fewer words, or part of the name.");
       return;
     }
     if (!visible.length) {
@@ -1430,6 +1518,8 @@ const App = (() => {
         </div>
         <div class="ic-actions">
           ${qty > 0 ? `<button class="btn-sell" onclick="App.openSaleModal(${item.id})">Sell</button>` : ""}
+          ${qty > 0 ? `<button class="btn-opened" title="Opened it yourself: write it off as a loss"
+                  onclick="App.openWriteOff(${item.id})">Opened</button>` : ""}
           <!-- Every product, not only the ten the best/worst tables happen to
                list. "Is this one still worth buying" is a question you ask of
                the thing in front of you. -->
@@ -1584,6 +1674,72 @@ const App = (() => {
     } else { el.textContent = ""; }
   }
 
+  // Opened it yourself. The units leave stock at what they actually cost --
+  // the oldest lots first, as a sale would take them -- and that cost is
+  // booked as a "Stock write-off" expense, so the loss shows in the profit
+  // instead of the stock quietly shrinking. Deleting the product, the only
+  // way to do this before, lost the cost entirely.
+  function openWriteOff(id) {
+    const item = _inventory.find(i => i.id === id);
+    if (!item) return;
+    const max = item.quantity || 0;
+    showModal("Opened it yourself?", `<form id="wo-form">
+      <p style="margin:0 0 14px;color:var(--t2)"><strong style="color:var(--text)">${esc(item.product_name)}</strong>
+        <br><span style="font-size:12px;color:var(--t3)">${max} in stock</span></p>
+      <div class="form-group">
+        <label class="label">How many did you open?</label>
+        <input id="wo-qty" class="input input-full" type="number" min="1" max="${max}" step="1" value="1"
+               oninput="App._writeOffPreview(${id})" />
+      </div>
+      <p id="wo-preview" style="font-size:13px;color:var(--t3);margin:4px 0 16px">Working out what they cost…</p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App._hideModal()">Cancel</button>
+        <button type="submit" id="wo-submit" class="btn btn-danger">Write off as a loss</button>
+      </div>
+    </form>`);
+    document.getElementById("wo-form").onsubmit = async e => {
+      e.preventDefault();
+      const qty = parseInt(document.getElementById("wo-qty").value, 10);
+      const btn = document.getElementById("wo-submit");
+      btn.disabled = true;
+      try {
+        const r = await api.post(`/api/inventory/${id}/write-off`,
+                                 { quantity: qty, reason: "Opened", date: _localToday() });
+        _hideModal();
+        toast(`Wrote off ${r.written_off} × ${item.product_name} — ${fmtMoney(r.cost)} booked as a loss`, "success");
+        loadInventory(); loadStats();
+      } catch (err) {
+        toast(err.message, "error");
+        btn.disabled = false;
+      }
+    };
+    _writeOffPreview(id);
+  }
+
+  // The exact cost from the lots, asked of the server without writing it,
+  // so the button says what the profit is about to lose.
+  async function _writeOffPreview(id) {
+    const el = document.getElementById("wo-preview");
+    const qty = parseInt(document.getElementById("wo-qty")?.value, 10);
+    const btn = document.getElementById("wo-submit");
+    if (!el) return;
+    if (!qty || qty < 1) { el.textContent = "Enter how many."; if (btn) btn.disabled = true; return; }
+    try {
+      const r = await api.post(`/api/inventory/${id}/write-off`, { quantity: qty, preview: true });
+      el.innerHTML = `Takes ${qty} out of stock and books <strong class="red">${fmtMoney(r.cost)}</strong>
+        as a Stock write-off expense.`;
+      if (btn) btn.disabled = false;
+    } catch (err) {
+      el.innerHTML = `<span class="red">${esc(err.message)}</span>`;
+      if (btn) btn.disabled = true;
+    }
+  }
+
+  function _localToday() {
+    const d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  }
+
   async function deleteInventoryItem(id) {
     if (!confirm("Delete this item?")) return;
     try {
@@ -1594,9 +1750,65 @@ const App = (() => {
   }
 
   // ── Sales ──────────────────────────────────────────────────────
+  let _sales = [];
+  let _salesQuery = "";
+
   async function loadSalesTab() {
-    const sales = await api.get("/api/sales").catch(() => []);
-    renderSalesList("sales-list2", sales);
+    _sales = await api.get("/api/sales").catch(() => []);
+    _renderSales();
+  }
+
+  // Same rules as the inventory search -- every word must match, accents
+  // ignored, ETB/UPC/BB by initials -- over what a sale is looked up by: the
+  // product, where it sold, and the buyer or order number it was recorded
+  // under (eBay's order id lives in the ref, a hand-entered one in the notes).
+  function _saleMatches(sale, query) {
+    const words = _fold(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const name = _fold(sale.product_name);
+    const hay = [name, sale.platform, sale.order_ref, sale.ebay_order_id, sale.tracking_number, sale.notes]
+      .map(_fold).join(" ");
+    const initials = name.split(/[^a-z0-9]+/).filter(Boolean).map(w => w[0]).join("");
+    return words.every(w => hay.includes(w) || (w.length >= 2 && /^[a-z]+$/.test(w) && initials.includes(w)));
+  }
+
+  function _renderSales() {
+    const el = document.getElementById("sales-list2");
+    if (!el) return;
+    const q = _salesQuery.trim();
+    const shown = _sales.filter(s => _saleMatches(s, _salesQuery));
+    const count = document.getElementById("sales-search-count");
+    if (count) {
+      // Searching one product is usually asking how it did, so say that too.
+      const money = shown.reduce((a, s) => {
+        const revenue = (s.sale_price || 0) * (s.quantity_sold || 0) + (s.shipping_charged || 0);
+        a.revenue += revenue;
+        a.profit += revenue - (s.cost_price || 0) * (s.quantity_sold || 0) - (s.shipping_cost || 0) - (s.fees || 0);
+        return a;
+      }, { revenue: 0, profit: 0 });
+      count.textContent = q
+        ? `${shown.length} of ${_sales.length}` + (shown.length
+            ? ` · ${fmtMoney(money.revenue)} sold · ${money.profit >= 0 ? "+" : ""}${fmtMoney(money.profit)} profit` : "")
+        : "";
+    }
+    if (q && _sales.length && !shown.length) {
+      el.innerHTML = emptyState("🔍", `No sales match "${q}"`,
+        "Try fewer words, or part of the name, a buyer or an order number.");
+      return;
+    }
+    renderSalesList("sales-list2", shown);
+  }
+
+  function _salesSearch(value) {
+    _salesQuery = value || "";
+    _renderSales();
+  }
+
+  function _salesSearchKey(e) {
+    if (e.key === "Escape" && e.target.value) {
+      e.target.value = "";
+      _salesSearch("");
+    }
   }
 
   const PLATFORM_BADGE_CLS = {
@@ -1684,6 +1896,7 @@ const App = (() => {
         <p class="spread-legend">
           <span>cost ${fmtMoney(cost)}</span>
           ${(s.fees || 0) ? `<span class="yellow">fee ${fmtMoney(s.fees)}</span>` : ""}
+          ${s.shipping_cost != null ? `<span class="yellow"${s.postage_source === "ebay_label" ? ` title="From the postage label you bought through eBay"` : ""}>postage ${fmtMoney(s.shipping_cost)}</span>` : ""}
           <span class="${marginClass(margin)}">${(margin * 100).toFixed(0)}% margin</span>
         </p>
         <div class="ic-stats">
@@ -4195,24 +4408,32 @@ const App = (() => {
         "Nothing matched that date range and retailer. Widen the dates, or check the retailer is enabled in Settings.");
       return;
     }
-    // new (not-yet-imported, not flagged) candidates are ticked by default
+    // Rows that would change something, and parsed cleanly, are ticked by
+    // default. A row that changes nothing -- a personal store, a courier
+    // notice with no order to attach to -- cannot be ticked at all.
     _fetchCandidates.forEach((c, i) => {
       c._id = i;
-      if (c._selected === undefined) c._selected = !c.already_imported && !c.needs_review;
+      if (c._selected === undefined) c._selected = _fetchCanAdd(c) && !c.needs_review;
+      if (!_fetchCanAdd(c)) c._selected = false;
     });
 
     const rows = _fetchCandidates.map(c => {
       const badges = [];
-      if (c.already_imported) badges.push(`<span class="badge badge-cancelled">Already imported</span>`);
+      if (c.already_imported) badges.push(`<span class="badge badge-cancelled">Already in Margin Mate</span>`);
       if (c.needs_review) badges.push(`<span class="badge badge-shipped">Needs review</span>`);
-      const dim = c.already_imported ? ' style="opacity:.55"' : "";
+      const can = _fetchCanAdd(c);
+      const dim = can ? "" : ' style="opacity:.55"';
+      // What importing this row would do, in the scan's own terms -- a
+      // courier's notice updates an order, a membership is an expense.
+      const note = c.note && !c.already_imported
+        ? `<div class="fetch-row-note ${can ? "" : "muted"}">${esc(c.note)}</div>` : "";
       // Only worth showing when more than one mailbox is in play — otherwise
       // it's the same string on every row.
       const acct = _fetchMultiAccount && c.account
         ? ` · <span class="muted">${esc(c.account)}</span>` : "";
       return `<label class="fetch-row"${dim}>
         <input type="checkbox" class="fetch-cb" data-id="${c._id}" ${c._selected ? "checked" : ""}
-               onchange="App._onFetchSelect(${c._id}, this.checked)" />
+               ${can ? "" : "disabled"} onchange="App._onFetchSelect(${c._id}, this.checked)" />
         <span class="order-merchant-tag ${MERCHANT_TAG_CLS[c.merchant] || "m-def"}">${MERCHANT_ABBREV[c.merchant] || (c.merchant||"?").slice(0,3).toUpperCase()}</span>
         <div class="fetch-row-info">
           <div class="fetch-row-title">${esc(c.item_description || c.email_subject || "Untitled order")}</div>
@@ -4221,6 +4442,7 @@ const App = (() => {
             ${c.status || "?"}${c.quantity ? ` · qty ${c.quantity}` : ""}${c.order_date ? ` · ${fmtDate(c.order_date)}` : ""}${c.email_count > 1 ? ` · ${c.email_count} emails` : ""}${acct}
             ${badges.length ? " · " + badges.join(" ") : ""}
           </div>
+          ${note}
         </div>
         <div class="fetch-row-amt">${c.amount != null ? fmtMoney(c.amount) : "—"}</div>
       </label>`;
@@ -4246,14 +4468,23 @@ const App = (() => {
     _updateFetchCount();
   }
 
+  // Whether importing this row would change anything. Rows from an older
+  // server have no `selectable`, so fall back to "not imported yet".
+  function _fetchCanAdd(c) {
+    return c.selectable !== undefined ? !!c.selectable : !c.already_imported;
+  }
+
   function _fetchSelectAll(on) {
-    _fetchCandidates.forEach(c => c._selected = on);
-    document.querySelectorAll(".fetch-cb").forEach(cb => cb.checked = on);
+    _fetchCandidates.forEach(c => c._selected = on && _fetchCanAdd(c));
+    document.querySelectorAll(".fetch-cb").forEach(cb => {
+      const c = _fetchCandidates.find(x => x._id === Number(cb.dataset.id));
+      cb.checked = c ? c._selected : false;
+    });
     _updateFetchCount();
   }
 
   function _fetchSelectNew() {
-    _fetchCandidates.forEach(c => c._selected = !c.already_imported && !c.needs_review);
+    _fetchCandidates.forEach(c => c._selected = _fetchCanAdd(c) && !c.needs_review);
     document.querySelectorAll(".fetch-cb").forEach(cb => {
       const c = _fetchCandidates.find(x => x._id === Number(cb.dataset.id));
       cb.checked = c ? c._selected : false;
@@ -4270,14 +4501,16 @@ const App = (() => {
   }
 
   async function commitFetched() {
+    // Each row goes back with its emails' plans, and the server carries those
+    // out exactly as the inbox scan would.
     const chosen = _fetchCandidates.filter(c => c._selected)
-      .map(c => ({ order: c.order, items: c.items }));
+      .map(c => ({ plans: c.plans || [] }));
     if (!chosen.length) return;
     const btn = document.getElementById("fetch-add-btn");
     btn.disabled = true; btn.textContent = "Adding…";
     try {
       const r = await api.post("/api/fetcher/commit", { orders: chosen });
-      toast(`Added ${r.added} order${r.added === 1 ? "" : "s"}${r.skipped ? `, skipped ${r.skipped}` : ""}`, "success");
+      toast(`${r.added} change${r.added === 1 ? "" : "s"} made${r.skipped ? ` · ${r.skipped} already in Margin Mate` : ""}`, "success");
       // drop the imported ones from the list and refresh their flags
       _fetchCandidates = _fetchCandidates.filter(c => !c._selected);
       _fetchCandidates.forEach(c => c._id = undefined);
@@ -4330,6 +4563,8 @@ const App = (() => {
           chip.className = `email-chip ${s.status}`;
           chip.textContent = s.status === "running" ? "Checking…" : (s.message || s.status);
         }
+        const imp = document.getElementById("email-last-import");
+        if (imp) imp.textContent = _lastImportText(s);
         const icon = document.getElementById("sync-icon");
         if (icon) icon.classList.toggle("spin", s.status === "running");
         renderCheckInfo(s);
@@ -4345,6 +4580,32 @@ const App = (() => {
     _statusPoll = setInterval(update, 2000);
   }
 
+  // What the last check that brought something in did, and when. The scan
+  // also runs on its own every few minutes, so the latest check is often one
+  // that found nothing left -- this says what came in before it.
+  function _lastImportText(s) {
+    if (!s || !s.last_import_at) return "";
+    const d = new Date(s.last_import_at);
+    if (isNaN(d)) return "";
+    const time = d.toLocaleTimeString(_money.locale, { hour: "numeric", minute: "2-digit" });
+    const today = d.toDateString() === new Date().toDateString();
+    const when = today ? time : `${fmtDate(s.last_import_at)} ${time}`;
+    const n = s.last_import_count || 0;
+    return `Last import ${when} · ${n} change${n === 1 ? "" : "s"}`;
+  }
+
+  async function _refreshEmailChip() {
+    if (_statusPoll) return;                 // a check is already being watched
+    try {
+      const s = await api.get("/api/email/status");
+      if (s.status === "running") { pollEmailStatus(); return; }
+      const chip = document.getElementById("email-chip");
+      if (chip) { chip.className = `email-chip ${s.status}`; chip.textContent = s.message || s.status; }
+      const imp = document.getElementById("email-last-import");
+      if (imp) imp.textContent = _lastImportText(s);
+    } catch (e) { /* the next minute will try again */ }
+  }
+
   function renderCheckInfo(s) {
     const el = document.getElementById("email-check-info");
     if (!el) return;
@@ -4354,6 +4615,7 @@ const App = (() => {
     el.innerHTML = `
       <div class="check-row"><span class="check-key">Status</span><span class="check-val">${esc(s.status)}</span></div>
       <div class="check-row"><span class="check-key">Last check</span><span class="check-val">${last}</span></div>
+      <div class="check-row"><span class="check-key">Last import</span><span class="check-val">${esc(_lastImportText(s).replace(/^Last import /, "") || "Nothing yet")}</span></div>
       <div class="check-row"><span class="check-key">Message</span><span class="check-val">${esc(s.message)}</span></div>`;
   }
 
@@ -4613,20 +4875,29 @@ const App = (() => {
   async function connectEbay() {
     try {
       await saveEbaySettings();
-      const { url } = await api.get("/api/ebay/auth-url");
-      window.open(url, "_blank", "width=650,height=750,noopener");
-      toast("eBay login opened — authorise, then click Sync Orders", "info");
-      // Poll for connection every 3 seconds for up to 2 minutes
+      // "Connected" alone says nothing here: reconnecting starts out connected
+      // on the old token, so the old poll declared success in three seconds
+      // having seen nothing. Wait for this sign-in to land instead.
+      const before = (await api.get("/api/ebay/status").catch(() => ({}))).connected_at || "";
+      // The app window cannot open pop-ups, so the server opens eBay in the
+      // system browser; a plain browser tab falls back to opening it here.
+      const r = await api.post("/api/ebay/open-login", {}).catch(() => null);
+      if (!r || !r.opened) {
+        const { url } = await api.get("/api/ebay/auth-url");
+        window.open(url, "_blank");
+      }
+      toast("eBay sign-in opened in your browser — approve it there", "info");
       let tries = 0;
       const poll = setInterval(async () => {
         tries++;
         const s = await api.get("/api/ebay/status").catch(() => ({}));
-        if (s.connected) {
+        if (s.connected_at && s.connected_at !== before) {
           clearInterval(poll);
           loadEbaySettings();
+          loadEbaySyncStatus();
           toast("eBay connected!", "success");
         }
-        if (tries >= 40) clearInterval(poll);
+        if (tries >= 100) clearInterval(poll);    // five minutes
       }, 3000);
     } catch(e) { toast(e.message, "error"); }
   }
@@ -4804,7 +5075,9 @@ const App = (() => {
           <label class="label" style="font-size:11px">Postage cost</label>
           <input id="rv-ship-${r.id}" class="input input-full" type="number" min="0" step="0.01"
                  placeholder="${r.shipped ? "what it cost to post" : "known once it ships"}"
+                 value="${r.label_postage != null ? r.label_postage.toFixed(2) : ""}"
                  title="What it cost you to post this. Leave blank if you do not know yet — blank stays unknown, 0 would read as free postage." />
+          ${r.label_postage != null ? `<p style="font-size:11px;color:var(--t3);margin:4px 0 0">From your eBay postage label</p>` : ""}
         </div>
       </div>
       <div id="rv-extra-${r.id}"></div>
@@ -5081,6 +5354,8 @@ const App = (() => {
       // A dead refresh token is the one failure the user has to act on.
       set("ebay-reconnect-banner", el => el.style.display = st.needs_reconnect ? "" : "none");
       set("ebay-reconnect-reason", el => el.textContent = st.last_auth_error || "");
+      set("ebay-postage-banner", el => el.style.display =
+            st.connected && !st.needs_reconnect && !st.postage_labels ? "" : "none");
     } catch (e) { /* settings page may not be open */ }
   }
 
@@ -5140,7 +5415,7 @@ const App = (() => {
   }
 
 // ── Expenses ───────────────────────────────────────────────────
-  const EXPENSE_CATEGORIES = ["Shipping","Packaging","Platform Fees","Subscriptions","Equipment","Other"];
+  const EXPENSE_CATEGORIES = ["Shipping","Packaging","Platform Fees","Subscriptions","Whop","Proxies","Bots","Equipment","Stock write-off","Other"];
   let _expenses = [];
 
   async function loadExpenses() {
@@ -6483,24 +6758,38 @@ const App = (() => {
     } catch (e) { toast(e.message, "error"); }
   }
 
-  async function connectEbGames() {
+  async function connectEbGames(account) {
     // Opens the managed Chrome at the EB World login. The user signs in there;
     // we never see the password — only the browser profile keeps the session.
     try {
-      const r = await api.post("/api/ebgames/connect", {});
+      const r = await api.post("/api/ebgames/connect", account ? { account } : {});
       toast(r.message || "Chrome opened — sign in, then Sync", "success");
       refreshEbGamesStatus();
     } catch (e) { toast(e.message, "error"); }
   }
+
+  const _ebgState = a => a.connected
+    ? (a.chrome_running ? "Connected — Chrome is running." : "Connected — Chrome will start on next sync.")
+    : "Not connected yet — click Connect EB Games and sign in once.";
 
   async function refreshEbGamesStatus() {
     const el = document.getElementById("ebg-status");
     if (!el) return;
     try {
       const s = await api.get("/api/ebgames/status");
-      el.textContent = s.connected
-        ? (s.chrome_running ? "Connected — Chrome is running." : "Connected — Chrome will start on next sync.")
-        : "Not connected yet — click Connect EB Games and sign in once.";
+      const accounts = s.accounts || [];
+      if (accounts.length > 1) {
+        // Each account is its own Chrome profile, so each signs in on its own.
+        el.innerHTML = accounts.map(a => `
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+            <strong style="color:var(--t1)">${esc(a.name)}</strong>
+            <span style="flex:1">${esc(_ebgState(a))}</span>
+            <button class="btn btn-ghost btn-sm" data-account="${esc(a.name)}"
+                    onclick="App.connectEbGames(this.dataset.account)">Connect</button>
+          </div>`).join("");
+      } else {
+        el.textContent = _ebgState(s);
+      }
       const bg = document.getElementById("ebg-background");
       if (bg) bg.checked = !!s.background;
     } catch { el.textContent = ""; }
@@ -7080,21 +7369,51 @@ const App = (() => {
         o.value = m; o.textContent = m; sel.appendChild(o);
       });
     } catch (e) { /* leave "All retailers" */ }
+    await _loadRecapBackgrounds();
     recapPreview();
+  }
+
+  // The built-ins, then the user's own GIFs; the last pick is remembered.
+  async function _loadRecapBackgrounds(choose) {
+    const sel = document.getElementById("recap-bg");
+    if (!sel) return;
+    let list = [];
+    try { list = await api.get("/api/recap/backgrounds"); } catch (e) { /* keep whatever is there */ }
+    let saved = choose;
+    if (!saved) { try { saved = localStorage.getItem("recapBg"); } catch (e) { /* private window */ } }
+    const opt = b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`;
+    const mine = list.filter(b => b.kind === "gif");
+    sel.innerHTML = list.filter(b => b.kind !== "gif").map(opt).join("")
+      + (mine.length ? `<optgroup label="Your GIFs">${mine.map(opt).join("")}</optgroup>` : "");
+    // Nothing picked yet: the newest GIF they added, since adding one says that's the look they want.
+    sel.value = list.some(b => b.id === saved) ? saved : (mine[0]?.id || "synthwave");
+    _recapRemoveButton();
+  }
+
+  function _recapRemoveButton() {
+    const id = document.getElementById("recap-bg")?.value || "";
+    const btn = document.getElementById("recap-remove-gif");
+    if (btn) btn.style.display = id.startsWith("gif:") ? "" : "none";
   }
 
   function _recapQuery(extra = "") {
     const since = document.getElementById("recap-from")?.value || "";
     const before = document.getElementById("recap-to")?.value || since;
     const merchant = document.getElementById("recap-merchant")?.value || "";
+    const bg = document.getElementById("recap-bg")?.value || "";
+    const title = (document.getElementById("recap-title")?.value || "").trim();
     return `since=${encodeURIComponent(since)}&before=${encodeURIComponent(before)}`
-         + (merchant ? `&merchant=${encodeURIComponent(merchant)}` : "") + extra;
+         + (merchant ? `&merchant=${encodeURIComponent(merchant)}` : "")
+         + (bg ? `&bg=${encodeURIComponent(bg)}` : "")
+         + (title ? `&title=${encodeURIComponent(title)}` : "") + extra;
   }
 
   async function recapPreview() {
     const box = document.getElementById("recap-preview");
     const sum = document.getElementById("recap-summary");
     if (!box || !document.getElementById("recap-from")?.value) return;
+    _recapRemoveButton();
+    try { localStorage.setItem("recapBg", document.getElementById("recap-bg")?.value || ""); } catch (e) { /* fine */ }
     try {
       const s = await api.get("/api/recap/stats?" + _recapQuery());
       if (sum) {
@@ -7106,20 +7425,119 @@ const App = (() => {
              <span class="muted">· spend counts only what stuck</span>`
           : `<span class="muted">No orders on that date.</span>`;
       }
-      // Cache-bust so the image refreshes when the range changes.
-      box.innerHTML = `<img src="/api/recap.png?${_recapQuery("&t=" + Date.now())}"
-        alt="Drop recap" style="width:100%;max-width:900px;border-radius:12px;border:1px solid var(--b1)" />`;
+      // The first render of a drop looks its product pictures up on the web,
+      // which takes a few seconds, so say so rather than show nothing.
+      box.innerHTML = `<p class="muted" style="font-size:13px">Rendering the GIF…</p>`;
+      const img = new Image();
+      img.alt = "Cop recap";
+      img.style.cssText = "width:100%;max-width:900px;border-radius:12px;border:1px solid var(--b1)";
+      img.onload = () => { box.innerHTML = ""; box.appendChild(img); };
+      img.onerror = () => { box.innerHTML = `<p class="red" style="font-size:13px">Couldn't render the card.</p>`; };
+      img.src = "/api/recap.gif?" + _recapQuery("&t=" + Date.now());
     } catch (e) {
       if (sum) sum.innerHTML = `<span class="red">${esc(e.message)}</span>`;
       box.innerHTML = "";
     }
   }
 
-  function recapDownload() {
+  // Saved by the server into Downloads. Sending the desktop window to the
+  // file instead showed it full screen in place of the app, with no way back.
+  async function recapDownload(kind = "gif") {
     if (!document.getElementById("recap-from")?.value) {
       toast("Pick a drop date first", "error"); return;
     }
-    window.location.href = "/api/recap.png?" + _recapQuery("&download=1");
+    const out = document.getElementById("recap-posted");
+    try {
+      toast("Saving…", "info");
+      const r = await api.post(`/api/recap/save?` + _recapQuery(`&kind=${kind === "png" ? "png" : "gif"}`), {});
+      toast(`Saved to Downloads: ${r.name}`, "success");
+      if (out) {
+        out.innerHTML = `Saved to Downloads as <strong>${esc(r.name)}</strong>
+          <button class="btn btn-ghost btn-sm" style="width:auto;margin-left:8px"
+                  onclick="App.recapReveal(${esc(JSON.stringify(r.name))})">Show in Finder</button>`;
+      }
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function recapReveal(name) {
+    try { await api.post("/api/recap/reveal", { name }); }
+    catch (e) { toast(e.message, "error"); }
+  }
+
+  // A public link to the GIF: pasted into any Discord chat it plays inline,
+  // in any server -- no webhook, no admin rights needed.
+  async function recapGetLink() {
+    if (!document.getElementById("recap-from")?.value) { toast("Pick a drop date first", "error"); return; }
+    const btn = document.getElementById("recap-link-btn");
+    const out = document.getElementById("recap-posted");
+    const keep = document.getElementById("recap-keep")?.value || "forever";
+    if (btn) { btn.disabled = true; btn.textContent = "Uploading…"; }
+    try {
+      const r = await api.post("/api/recap/link?" + _recapQuery(`&keep=${keep}`), {});
+      let copied = false;
+      if (out) {
+        // Text, not a link: clicked inside the desktop window, a link would
+        // replace the app with the GIF, the same trap the old download fell into.
+        out.innerHTML = `<code style="user-select:all">${esc(r.url)}</code>
+          <button class="btn btn-ghost btn-sm" style="width:auto;margin-left:8px" onclick="App.recapCopyLink()">Copy</button>
+          <span class="muted"> · paste it in Discord${r.keep === "72h" ? " · works for 3 days" : ""}</span>`;
+        out.dataset.url = r.url;
+      }
+      try { await navigator.clipboard.writeText(r.url); copied = true; } catch (e) { /* the Copy button is there */ }
+      toast(copied ? "Link copied — paste it in Discord" : "Link ready — click Copy", "success");
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔗 Copy link for Discord"; }
+    }
+  }
+
+  async function recapCopyLink() {
+    const url = document.getElementById("recap-posted")?.dataset.url;
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); toast("Link copied", "success"); }
+    catch (e) { toast("Couldn't copy — select the link instead", "error"); }
+  }
+
+  async function recapAddGif() {
+    const input = document.getElementById("recap-gif-url");
+    const url = (input?.value || "").trim();
+    if (!url) { toast("Paste a link to a GIF first", "error"); return; }
+    try {
+      toast("Adding the GIF…", "info");
+      const r = await api.post("/api/recap/backgrounds", { url });
+      input.value = "";
+      await _loadRecapBackgrounds(r.id);
+      toast("GIF added", "success");
+      recapPreview();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function recapUploadGif(input) {
+    const file = input?.files?.[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const r = await fetch("/api/recap/backgrounds", { method: "POST", body: form });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      await _loadRecapBackgrounds(j.id);
+      toast("GIF added", "success");
+      recapPreview();
+    } catch (e) { toast(e.message, "error"); }
+    input.value = "";
+  }
+
+  async function recapRemoveGif() {
+    const id = document.getElementById("recap-bg")?.value || "";
+    if (!id.startsWith("gif:")) return;
+    try {
+      await api.del(`/api/recap/backgrounds/${encodeURIComponent(id)}`);
+      await _loadRecapBackgrounds("synthwave");
+      toast("GIF removed", "info");
+      recapPreview();
+    } catch (e) { toast(e.message, "error"); }
   }
 
   // ── Database sync (two machines, one ledger) ────────────────────
@@ -7258,6 +7676,9 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     // directly and left the money hero blank until you navigated away.
     switchTab("today");
     pollEmailStatus();
+    // The inbox is also checked on a schedule, with nobody pressing anything;
+    // look in once a minute so the sidebar says what those checks brought in.
+    setInterval(_refreshEmailChip, 60000);
     loadEbaySelling();              // so fee calcs work before visiting Settings
     // Set up inventory subtab button on first render
     const btn = document.getElementById("inv-action-btn");
@@ -7271,12 +7692,12 @@ Do it anyway? A backup of this machine's database is kept.`)) {
   return {
     installApp, dismissInstall,
     loadSyncStatus, syncPull, syncPush,
-    recapPreview, recapDownload,
+    recapPreview, recapDownload, recapAddGif, recapUploadGif, recapRemoveGif, recapGetLink, recapCopyLink, recapReveal,
     switchTab, switchSection, loadToday, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
     loadOrders, loadInventory, loadSalesTab,
     toggleOrder, openOrderModal, deleteOrder, duplicateOrder,
     _onOrderSelect, clearOrderSelection, deleteSelectedOrders, bulkUpdateOrderStatus,
-    openInventoryModal, deleteInventoryItem, switchInvSubtab, _pickSuggestion, _toggleOutOfStock,
+    openInventoryModal, deleteInventoryItem, _invSearch, _invSearchKey, _salesSearch, _salesSearchKey, openWriteOff, _writeOffPreview, _hideModal, switchInvSubtab, _pickSuggestion, _toggleOutOfStock,
     openDuplicatesModal, _scanDuplicates, mergeDuplicate, rejectDuplicate, swapDuplicate,
     openSaleModal, deleteSale, fulfillPresale, _doFulfill,
     loadEbaySyncStatus, saveEbaySyncSettings, jumpToSetting,
@@ -7310,7 +7731,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     loadListings, setListingFilter, openListingModal, saveListingDraft, publishListing, bulkPublishDrafts,
     endListing, deleteListing, generateListingDescription, addAspectRow, _applyListingTemplate,
     _lstCatInput, _pickCategory, _lstFilesSelected, saveAnthropicSettings,
-    connectEbGames, refreshEbGamesStatus, saveEbGamesBackground, syncEbGames,
+    connectEbGames, refreshEbGamesStatus, saveEbGamesBackground, syncEbGames, markOrderArrived,
     openPreorderPaymentModal, deletePreorderPayment, _payFill, _payCalc, _onFeesEdited, _onFeeDiscountChange,
     loadSubscriptions, openSubscriptionModal, advanceSubscription, deleteSubscription,
     saveDiscordSettings, testDiscord, runRemindersNow, refreshDiscordStatus,

@@ -32,16 +32,24 @@ def test_fetcher_uses_the_dry_run_then_commit_endpoints():
 
 
 def test_only_clean_new_candidates_are_preselected():
-    """Anything already imported or flagged for review starts unticked, so a
-    misparsed newsletter can't be imported by reflexively hitting Add."""
-    assert "c._selected = !c.already_imported && !c.needs_review;" in JS
+    """Anything already imported, changing nothing, or flagged for review starts
+    unticked, so a misparsed newsletter can't be imported by reflexively hitting
+    Add -- and a row that changes nothing can't be ticked at all."""
+    assert "c._selected = _fetchCanAdd(c) && !c.needs_review;" in JS
+    assert "if (!_fetchCanAdd(c)) c._selected = false;" in JS
     # and "Only new" reapplies exactly that rule
     block = JS[JS.index("function _fetchSelectNew"):]
-    assert "!c.already_imported && !c.needs_review" in block[:400]
+    assert "_fetchCanAdd(c) && !c.needs_review" in block[:400]
+    # a row that would change nothing has its checkbox disabled
+    assert '${can ? "" : "disabled"}' in JS
 
 
 def test_commit_sends_only_selected_candidates():
     block = JS[JS.index("async function commitFetched"):]
-    assert "_fetchCandidates.filter(c => c._selected)" in block[:400]
-    # posts the full payload captured at fetch time, so review == what's saved
-    assert "order: c.order, items: c.items" in block[:500]
+    assert "_fetchCandidates.filter(c => c._selected)" in block[:600]
+    # sends each row's plans, so the server does what the inbox scan would
+    assert "plans: c.plans || []" in block[:600]
+
+
+def test_each_row_says_what_importing_it_does():
+    assert "fetch-row-note" in JS and "c.note" in JS

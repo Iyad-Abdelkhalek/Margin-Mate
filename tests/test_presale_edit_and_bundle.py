@@ -360,7 +360,8 @@ def test_an_ebay_match_is_dated_when_the_buyer_bought_it(db):
     item["payload"] = _json.dumps(line)
     ebay_sync.apply_review_item(_BundleDB(db, item), {}, 1,
                                 targets=[{"order_id": a, "units_per_sale": 1}])
-    assert db.get_presales()[0]["sold_date"] == "2026-08-07"
+    # 14:36 UTC on the 7th is 00:36 on the 8th in Melbourne: the seller's date.
+    assert db.get_presales()[0]["sold_date"] == "2026-08-08"
 
 
 def test_a_bundle_dates_every_line_from_the_one_sale(db):

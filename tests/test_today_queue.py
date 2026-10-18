@@ -96,7 +96,7 @@ def test_the_four_lanes_are_there_and_count_what_they_hold():
                    orders=[{"id": 1, "status": "confirmed", "merchant": "Kmart",
                             "item_description": "A", "quantity": 2, "amount": 100,
                             "release_date": "2026-09-16"}])["today-queue"]
-    assert _counts(html) == {"match": "4", "presell": "2", "waiting": "1",
+    assert _counts(html) == {"match": "4", "overdue": "&#10003;", "presell": "2", "waiting": "1",
                              "landing": "1"}
 
 
@@ -104,7 +104,7 @@ def test_a_lane_with_nothing_in_it_collapses_to_a_tick_with_no_body():
     """Not hidden: a queue that drops finished sections gives you no way to tell
     "done" from "never loaded"."""
     html = _render()["today-queue"]
-    assert _counts(html) == {"match": "&#10003;", "presell": "&#10003;",
+    assert _counts(html) == {"match": "&#10003;", "overdue": "&#10003;", "presell": "&#10003;",
                              "waiting": "&#10003;", "landing": "&#10003;"}
     assert "lane-body" not in html, "a finished lane should not render its contents"
     assert "lane--done" in html
@@ -245,3 +245,19 @@ def test_the_page_survives_the_status_call_failing():
     html = _render(sync=None)["today-queue"]
     assert "Sync status unavailable" in html
     assert 'id="today-sync-btn"' not in html, "do not offer a sync we cannot vouch for"
+
+
+
+def test_a_parcel_shipped_three_weeks_ago_with_no_delivery_is_flagged():
+    """A courier that cannot be followed should not leave stock "on the way"
+    for ever: past 21 days it comes to Today for a yes or no."""
+    import datetime as _dt
+    old = (_dt.date.today() - _dt.timedelta(days=30)).isoformat()
+    recent = (_dt.date.today() - _dt.timedelta(days=5)).isoformat()
+    html = _render(orders=[
+        {"id": 7, "status": "shipped", "merchant": "JBHiFi", "order_number": "JB-1",
+         "item_description": "ETB", "shipped_date": old, "amount": 100},
+        {"id": 8, "status": "shipped", "merchant": "JBHiFi", "order_number": "JB-2",
+         "item_description": "ETB", "shipped_date": recent, "amount": 100}])["today-queue"]
+    assert _counts(html)["overdue"] == "1"
+    assert "markOrderArrived(7)" in html and "markOrderArrived(8)" not in html

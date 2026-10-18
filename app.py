@@ -21,6 +21,7 @@ import courier_tracker
 import db_sync
 import drop_recap
 import product_images
+import recap_backgrounds
 
 
 # ── Path setup ────────────────────────────────────────────────────────────────
@@ -60,21 +61,24 @@ CORS(app)
 
 scheduler = BackgroundScheduler(daemon=True)
 
-# Courier tracking is shelved: the statuses it produced were not reliable enough
-# to act on. One switch rather than deleted code, because the parsers and the
-# ledger columns are fine -- it is the courier lookups that are not -- and this
-# is meant to come back. Flipping it to True restores the sidebar tab, its page
-# and the background poll together.
-#
-# The poll matters as much as the tab: it defaulted to ON every 6 hours, so
-# hiding the page alone would have left a shelved feature quietly calling
-# couriers forever, with nobody looking at what came back.
-TRACKING_ENABLED = False
+# Courier tracking. It was shelved once because the statuses it produced were
+# not reliable enough to act on; it is back on a different footing: Australia
+# Post and StarTrack (which refuse automated lookups) are tracked by the emails
+# they send, Kmart by its own guest-tracking record, and only the carriers
+# whose live tracking was verified against real parcels are polled. The switch
+# still turns the tab, its page and the background poll on and off together.
+TRACKING_ENABLED = True
 email_status = {
     "last_check": None,
     "status": "idle",
     "message": "Not checked yet",
     "found": 0,
+    # The last check that actually brought something in. Kept apart from the
+    # latest check, because the scan runs every few minutes on its own: a
+    # check that imported nine orders was overwritten a minute later by one
+    # that found nothing left, and "0 new" read as if nothing had come in.
+    "last_import_at": None,
+    "last_import_count": 0,
 }
 _check_lock = threading.Lock()
 
@@ -168,10 +172,23 @@ def load_config():
     return cfg
 
 
+_config_lock = threading.Lock()
+
+
 def save_config(cfg):
+    """Write the whole file, then swap it in.
+
+    Writing in place let two writers (a token refresh and a settings save)
+    interleave, and a shorter file written over a longer one left the old
+    tail behind it: invalid JSON, and every job that reads the config --
+    email, tracking, reminders -- failing until it was fixed by hand.
+    """
     import json
-    with open(CONFIG_PATH, "w") as f:
-        json.dump(cfg, f, indent=2)
+    with _config_lock:
+        tmp = f"{CONFIG_PATH}.tmp-{os.getpid()}-{threading.get_ident()}"
+        with open(tmp, "w") as f:
+            json.dump(cfg, f, indent=2)
+        os.replace(tmp, CONFIG_PATH)
 
 
 # ── Background jobs ───────────────────────────────────────────────────────────
@@ -189,7 +206,16 @@ def run_email_check(days_override=None):
         email_status["last_check"] = _now()
         email_status["status"] = "idle"
         email_status["found"] = count
-        email_status["message"] = f"Done — {count} new/updated order(s)"
+        if count:
+            email_status["last_import_at"] = email_status["last_check"]
+            email_status["last_import_count"] = count
+            email_status["message"] = f"Done — {count} new or updated"
+        else:
+            email_status["message"] = "Up to date — nothing new"
+        if getattr(checker, "fetch_failures", 0):
+            # Gmail dropped the connection for part of the window; what was
+            # missed is picked up by the next check.
+            email_status["message"] += " · partly checked, will retry"
     except Exception as e:
         email_status["status"] = "error"
         email_status["message"] = str(e)
@@ -826,23 +852,33 @@ def api_fetcher_fetch():
 
 @app.route("/api/fetcher/commit", methods=["POST"])
 def api_fetcher_commit():
-    """Import only the candidates the user selected. Each item is the `order`
-    payload (plus optional `items`) from a prior /fetch response."""
+    """Import the rows the user ticked, by carrying out each email's plan --
+    the same thing the inbox scan does with it. A row stands for one order and
+    holds every email about it; they are applied oldest first. Rows with no
+    plan (an old client) are refused rather than saved without the rules."""
     data = request.json or {}
     selected = data.get("orders") or []
-    added, skipped = 0, 0
+    checker = ep.EmailChecker(load_config())
+    plans, skipped = [], 0
     for entry in selected:
-        order = entry.get("order") or entry
-        items = entry.get("items") or []
-        if not order.get("email_uid"):
+        got = [p for p in (entry.get("plans") or []) if p.get("email_uid") and p.get("action")]
+        if not got:
             skipped += 1
             continue
+        plans.extend(got)
+    plans.sort(key=lambda p: p.get("received_at") or "")
+    added = 0
+    for plan in plans:
+        if plan.get("action") not in ep._CHANGES:
+            continue
         try:
-            if database.save_order_record(order, items) is not None:
+            if checker._apply(plan):
                 added += 1
             else:
-                skipped += 1          # duplicate email_uid, already imported
-        except Exception:
+                skipped += 1          # already in the ledger
+        except Exception as e:      # noqa: BLE001 - one bad email must not stop the rest
+            logging.getLogger("margin_mate").warning("fetcher import failed for %s: %s",
+                                                     plan.get("email_uid"), e)
             skipped += 1
     return jsonify({"success": True, "added": added, "skipped": skipped})
 
@@ -954,27 +990,205 @@ def api_recap_stats():
     return jsonify(database.get_drop_recap(since, before, merchant))
 
 
-@app.route("/api/recap.png", methods=["GET"])
-def api_recap_png():
-    """The shareable card. Rendered server-side so it's a real file at exact
-    dimensions rather than a screenshot the user has to crop."""
-    try:
-        since, before, merchant = _recap_args()
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    cfg = load_config()
-    stats = database.get_drop_recap(since, before, merchant)
-    try:
-        png = drop_recap.render(stats, cfg)
-    except Exception as e:                      # noqa: BLE001 - reported, not hidden
-        logger.exception("recap render failed")
-        return jsonify({"error": f"Couldn't render the card: {e}"}), 500
-    name = f"drop-recap-{since}{'' if since == before else '_' + before}.png"
+def _recap_image_search(ebay, token):
+    """search(name) for product_images.find: eBay's live listings, best match first."""
+    import re as _re
+
+    def search(name):
+        q = _re.sub(r"[^A-Za-z0-9 .&'/-]+", " ", name or "").strip()
+        items = ebay_api.search_active(token, q, ebay.get("environment", "sandbox"),
+                                       ebay.get("marketplace", "EBAY_AU"), limit=25)
+        return product_images.rank_images(name, items)
+    return search
+
+
+def _recap_images(stats, cfg):
+    """image_for(name, merchant) for the card: each product's picture, from its
+    order email or else an eBay search, fetched side by side."""
+    from concurrent.futures import ThreadPoolExecutor
+    ebay = (cfg or {}).get("ebay") or {}
+    search = None
+    if ebay.get("client_id") and ebay.get("client_secret"):
+        try:
+            # Once, up front: several threads refreshing it would race on config.json.
+            search = _recap_image_search(ebay, _ensure_app_token(ebay))
+        except Exception as e:                  # noqa: BLE001 - email pictures still work
+            logger.info("recap image search unavailable: %s", e)
+    names = [(p.get("name"), p.get("merchant")) for p in stats.get("products") or []]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        found = list(pool.map(lambda nm: product_images.find(database, nm[0], nm[1], search=search), names))
+    paths_by_name = {n: f for (n, _), f in zip(names, found)}
+    return lambda name, merchant=None: paths_by_name.get(name)
+
+
+_RECAP_CACHE = {}
+
+
+def _recap_render(kind):
+    """The card as `kind` ("png" or "gif") for the query string's drop and background."""
+    data, name = _recap_bytes(kind)
     disposition = "attachment" if request.args.get("download") else "inline"
-    return Response(png, mimetype="image/png", headers={
+    return Response(data, mimetype=f"image/{kind}", headers={
         "Content-Disposition": f'{disposition}; filename="{name}"',
         "Cache-Control": "no-store",
     })
+
+
+def _recap_bytes(kind):
+    """(bytes, filename) of the card for the query string's drop and background."""
+    since, before, merchant = _recap_args()
+    bg = (request.args.get("bg") or "").strip() or None
+    title = (request.args.get("title") or "").strip()[:40] or None
+    cfg = load_config()
+    stats = database.get_drop_recap(since, before, merchant)
+    # Preview then download asks for the same card twice; the second is free.
+    key = (kind, since, before, merchant, bg, title, repr(stats), repr(cfg.get("recap")))
+    if key not in _RECAP_CACHE:
+        image_for = _recap_images(stats, cfg)
+        if kind == "gif":
+            data = drop_recap.render_gif(stats, cfg, bg=bg or "synthwave", image_for=image_for, title=title)
+        else:
+            data = drop_recap.render(stats, cfg, bg=bg, image_for=image_for, title=title)
+        if len(_RECAP_CACHE) > 6:
+            _RECAP_CACHE.clear()
+        _RECAP_CACHE[key] = data
+    name = f"drop-recap-{since}{'' if since == before else '_' + before}.{kind}"
+    return _RECAP_CACHE[key], name
+
+
+@app.route("/api/recap.png", methods=["GET"])
+def api_recap_png():
+    """The still card. Rendered server-side so it's a real file at exact
+    dimensions rather than a screenshot the user has to crop."""
+    try:
+        return _recap_render("png")
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:                      # noqa: BLE001 - reported, not hidden
+        logger.exception("recap render failed")
+        return jsonify({"error": f"Couldn't render the card: {e}"}), 500
+
+
+@app.route("/api/recap.gif", methods=["GET"])
+def api_recap_gif():
+    """The animated card, which is what Discord plays inline."""
+    try:
+        return _recap_render("gif")
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:                      # noqa: BLE001 - reported, not hidden
+        logger.exception("recap render failed")
+        return jsonify({"error": f"Couldn't render the card: {e}"}), 500
+
+
+def _downloads_dir():
+    d = os.path.join(os.path.expanduser("~"), "Downloads")
+    return d if os.path.isdir(d) else paths.get_data_dir()
+
+
+@app.route("/api/recap/save", methods=["POST"])
+def api_recap_save():
+    """Save the card into the Downloads folder.
+
+    The desktop window is a web view, not a browser: sent to a file it just
+    shows the file in place of the app -- full screen, no back button, nothing
+    saved. So the server writes it, and the page never leaves.
+    """
+    kind = "png" if request.args.get("kind") == "png" else "gif"
+    try:
+        data, name = _recap_bytes(kind)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:                      # noqa: BLE001 - reported to the user
+        logger.exception("saving the recap failed")
+        return jsonify({"error": f"Couldn't render the card: {e}"}), 500
+    folder = _downloads_dir()
+    stem, ext = os.path.splitext(name)
+    path, n = os.path.join(folder, name), 2
+    while os.path.exists(path):                 # never overwrite an earlier save
+        path, n = os.path.join(folder, f"{stem} ({n}){ext}"), n + 1
+    with open(path, "wb") as f:
+        f.write(data)
+    return jsonify({"saved": True, "name": os.path.basename(path), "folder": folder})
+
+
+@app.route("/api/recap/reveal", methods=["POST"])
+def api_recap_reveal():
+    """Show a saved recap in Finder (or Explorer). Only files in Downloads, by name."""
+    import subprocess
+    name = os.path.basename((request.get_json(silent=True) or {}).get("name") or "")
+    path = os.path.join(_downloads_dir(), name)
+    if not name.startswith("drop-recap-") or not os.path.isfile(path):
+        return jsonify({"error": "That file isn't there any more"}), 404
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", path])
+    elif sys.platform == "win32":
+        subprocess.Popen(["explorer", "/select,", path])
+    else:
+        subprocess.Popen(["xdg-open", os.path.dirname(path)])
+    return jsonify({"ok": True})
+
+
+_RECAP_LINKS = {}
+
+
+@app.route("/api/recap/link", methods=["POST"])
+def api_recap_link():
+    """Upload the GIF -- the one the preview shows -- and return a public link
+    that plays inline when pasted into any Discord chat. The same card asked
+    for twice gets the same link rather than a second upload."""
+    import hashlib
+    import gif_host
+    keep = "72h" if request.args.get("keep") == "72h" else "forever"
+    try:
+        data, name = _recap_bytes("gif")
+        key = (hashlib.sha1(data).hexdigest(), keep)
+        if key not in _RECAP_LINKS:
+            _RECAP_LINKS[key] = gif_host.upload(data, name, keep)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:                      # noqa: BLE001 - reported to the user
+        logger.exception("uploading the recap failed")
+        return jsonify({"error": f"Couldn't make a link: {e}"}), 500
+    return jsonify({"url": _RECAP_LINKS[key], "keep": keep})
+
+
+@app.route("/api/recap/backgrounds", methods=["GET"])
+def api_recap_backgrounds():
+    return jsonify(recap_backgrounds.choices())
+
+
+@app.route("/api/recap/backgrounds", methods=["POST"])
+def api_recap_add_background():
+    """Add a GIF: an uploaded file, or a link to one (Giphy, Tenor, or a .gif)."""
+    try:
+        f = request.files.get("file")
+        if f:
+            data, name = f.read(recap_backgrounds.MAX_GIF_BYTES + 1), os.path.splitext(f.filename or "gif")[0]
+        else:
+            body = request.get_json(silent=True) or {}
+            url = (body.get("url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")):
+                return jsonify({"error": "Paste a link to a GIF, or upload one"}), 400
+            gif_url = recap_backgrounds.resolve_gif_url(url)
+            data = recap_backgrounds.download(gif_url)
+            if not data:
+                return jsonify({"error": "Couldn't download that GIF"}), 400
+            name = body.get("name") or url.rstrip("/").split("/")[-1].split("?")[0].rsplit(".", 1)[0]
+        bg_id = recap_backgrounds.add_gif(data, name)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:                      # noqa: BLE001 - reported to the user
+        logger.exception("adding a recap GIF failed")
+        return jsonify({"error": f"Couldn't add that GIF: {e}"}), 400
+    return jsonify({"id": bg_id, "choices": recap_backgrounds.choices()}), 201
+
+
+@app.route("/api/recap/backgrounds/<path:bg_id>", methods=["DELETE"])
+def api_recap_remove_background(bg_id):
+    if not recap_backgrounds.remove_gif(bg_id):
+        return jsonify({"error": "Only GIFs you added can be removed"}), 404
+    return jsonify({"choices": recap_backgrounds.choices()})
 
 
 # ── Inventory API ─────────────────────────────────────────────────────────────
@@ -999,6 +1213,25 @@ def api_add_inventory():
 def api_update_inventory(item_id):
     ok = database.update_inventory_item(item_id, request.json or {})
     return jsonify({"success": ok})
+
+
+@app.route("/api/inventory/<int:item_id>/write-off", methods=["POST"])
+def api_write_off_inventory(item_id):
+    """Units opened rather than sold: they leave stock at what they cost, oldest
+    lots first, and that cost is booked as a "Stock write-off" expense so the
+    loss shows in the profit. `preview` returns the cost without writing it."""
+    data = request.json or {}
+    try:
+        qty = int(data.get("quantity") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Quantity must be a whole number"}), 400
+    reason = str(data.get("reason") or "Opened").strip()[:80] or "Opened"
+    try:
+        result = database.write_off_stock(item_id, qty, reason, data.get("date"),
+                                          dry_run=bool(data.get("preview")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"success": True, **result})
 
 
 @app.route("/api/inventory/<int:item_id>", methods=["DELETE"])
@@ -1100,21 +1333,38 @@ def api_scan_emails_for_preorders():
 
 @app.route("/api/preorders/sync-ebgames", methods=["POST"])
 def api_sync_ebgames_preorders():
+    """Import every EB Games account's order history: online orders from their
+    invoices, in-store purchases and deposits from their transactions."""
     import ebgames_account as ebg
-    try:
-        records = ebg.get_open_preorders(load_config())
-    except ebg.EbGamesError as e:
-        return jsonify({"error": str(e)}), 400
-    except Exception as e:
-        return jsonify({"error": f"EB Games sync failed: {e}"}), 502
-    result = database.sync_ebgames_preorders(records)
-    result["fetched"] = len(records)
+    cfg = load_config()
+    since = (cfg.get("ebgames") or {}).get("history_since") or \
+        (datetime.now(timezone.utc) - timedelta(days=120)).strftime("%Y-%m-%d")
+    accounts = ebg.account_configs(cfg)
+    result = {"created": 0, "updated": 0, "flagged": [], "accounts": {}, "failed": []}
+    for name, acc_cfg in accounts:
+        try:
+            cards = ebg.fetch_history(acc_cfg, since)
+        except ebg.EbGamesError as e:
+            result["failed"].append({"account": name, "error": str(e)})
+            continue
+        except Exception as e:
+            result["failed"].append({"account": name, "error": f"EB Games sync failed: {e}"})
+            continue
+        import ledger_rules
+        report = database.apply_ebgames_history(name, cards, ledger_rules.rules(cfg))
+        result["accounts"][name] = report
+        result["updated"] += report["orders"] + report["in_store"]
+    if len(result["failed"]) == len(accounts):
+        msg = "; ".join(f"{f['account']}: {f['error']}" for f in result["failed"]) \
+            if len(accounts) > 1 else result["failed"][0]["error"]
+        return jsonify({"error": msg, "failed": result["failed"]}), 400
+    result["fetched"] = sum(r["orders"] + r["in_store"] for r in result["accounts"].values())
     return jsonify(result)
 
 
 @app.route("/api/ebgames/status", methods=["GET"])
 def api_ebgames_status():
-    """Whether the managed Chrome profile exists and is currently running.
+    """Whether each account's managed Chrome profile exists and is running.
 
     There are no stored credentials — the EB World session lives in Chrome's own
     profile, created when the user signs in once via /api/ebgames/connect.
@@ -1123,22 +1373,30 @@ def api_ebgames_status():
 
     import ebgames_account as ebg
     cfg = load_config()
-    profile = ebg._profile_dir(cfg)
+    accounts = [{
+        "name": name,
+        "connected": os.path.isdir(ebg._profile_dir(acc_cfg)),
+        "chrome_running": ebg._port_open(ebg._cdp_port(acc_cfg)),
+        "profile": ebg._profile_dir(acc_cfg),
+    } for name, acc_cfg in ebg.account_configs(cfg)]
+    first = accounts[0]
     return jsonify({
-        "connected": os.path.isdir(profile),
-        "chrome_running": ebg._port_open(ebg._cdp_port(cfg)),
+        "connected": first["connected"],
+        "chrome_running": first["chrome_running"],
         "background": bool(cfg.get("ebgames", {}).get("background")),
-        "profile": profile,
+        "profile": first["profile"],
+        "accounts": accounts,
     })
 
 
 @app.route("/api/ebgames/connect", methods=["POST"])
 def api_ebgames_connect():
-    """Open EB Games sign-in in the managed Chrome so the user can log in once.
-    We never receive or store the password."""
+    """Open EB Games sign-in in an account's managed Chrome so the user can log
+    in once. We never receive or store the password."""
     import ebgames_account as ebg
+    account = (request.json or {}).get("account")
     try:
-        return jsonify({"message": ebg.open_signin(load_config())})
+        return jsonify({"message": ebg.open_signin(ebg.account_config(load_config(), account))})
     except ebg.EbGamesError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
@@ -1668,6 +1926,8 @@ def _ensure_ebay_token(ebay):
         tokens = ebay_api.refresh_access_token(
             ebay["client_id"], ebay["client_secret"],
             ebay["refresh_token"], ebay.get("environment", "sandbox"),
+            # no more than this token was granted, or eBay refuses the refresh
+            scope=ebay.get("granted_scope") or None,
         )
     except Exception as e:                # noqa: BLE001 - surfaced to the UI instead
         ebay["needs_reconnect"] = True
@@ -1697,6 +1957,7 @@ def api_ebay_status():
     return jsonify({
         "connected":    bool(ebay.get("access_token") and ebay.get("refresh_token")),
         "environment":  ebay.get("environment", "sandbox"),
+        "connected_at": ebay.get("connected_at") or "",
         "callback_url": _ebay_callback_url(),
     })
 
@@ -1712,6 +1973,24 @@ def api_ebay_auth_url():
         ebay["client_id"], ebay["ru_name"], ebay.get("environment", "sandbox")
     )
     return jsonify({"url": url})
+
+
+@app.route("/api/ebay/open-login", methods=["POST"])
+def api_ebay_open_login():
+    """Open eBay's sign-in in the system browser.
+
+    The desktop shell is a webview that refuses a window.open made after an
+    await -- the button just did nothing -- and eBay's redirect back lands on
+    the TLS listener, which only a real browser can reach anyway.
+    """
+    ebay = _ebay_cfg()
+    if not ebay.get("client_id"):
+        return jsonify({"error": "eBay Client ID not set"}), 400
+    if not ebay.get("ru_name"):
+        return jsonify({"error": "eBay RuName not set"}), 400
+    import webbrowser
+    url = ebay_api.get_auth_url(ebay["client_id"], ebay["ru_name"], ebay.get("environment", "sandbox"))
+    return jsonify({"opened": bool(webbrowser.open(url))})
 
 
 @app.route("/api/ebay/callback", methods=["GET"])
@@ -1735,6 +2014,11 @@ def api_ebay_callback():
         ebay["access_token"]  = tokens["access_token"]
         ebay["refresh_token"] = tokens.get("refresh_token", ebay.get("refresh_token", ""))
         ebay["token_expiry"]  = expiry
+        # What this consent covered; refreshes must not ask for more.
+        ebay["granted_scope"] = ebay_api._SCOPE
+        ebay["needs_reconnect"] = False
+        # so the Connect button can tell this sign-in from one made months ago
+        ebay["connected_at"] = datetime.now(timezone.utc).isoformat()
         cfg = load_config()
         cfg["ebay"] = ebay
         save_config(cfg)
@@ -1804,6 +2088,11 @@ def api_ebay_sync_status():
         "last_run_at":      state.get("last_run_at"),
         "last_error":       state.get("last_error") or "",
         "review_open":      len(database.get_review_items()),
+        # Postage from labels bought through eBay needs the finances scope,
+        # which a connection made before it was asked for does not have.
+        "postage_labels":   ebay_api.has_scope(ebay.get("granted_scope"), ebay_api.FINANCES_SCOPE),
+        "labels_checked_at": state.get("labels_checked_at"),
+        "labels_error":     state.get("labels_error") or "",
     })
 
 
@@ -1937,6 +2226,9 @@ def api_review_items():
         # user can correct, never applied on its own.
         import ebay_sync as _es
         r["pack_hint"] = _es.pack_size_hint(r.get("title"))
+        # What eBay's postage label cost, for a line already posted with one:
+        # offered in the postage field so it need not be typed in.
+        r["label_postage"] = database.label_postage_share(r.get("ref")) if r["shipped"] else None
         # Everything, ranked -- not a top-5. Capping it hid 21 of 26 incoming
         # orders, so the right answer was often simply absent from the list
         # with no sign that anything had been left out.
@@ -2421,6 +2713,25 @@ def _start():
         logger.warning("startup sync failed: %s", e)
 
     database.init_db()
+    # Kmart cuts product names at 50 characters even in its own records; the
+    # hand-supplied full names are re-applied at every start, so a fresh
+    # database (or a re-import) never stocks "...30th Celebration Pokemo".
+    try:
+        import json as _json
+        names_file = os.path.join(_RESOURCE_DIR, "data", "kmart_product_names.json")
+        if os.path.exists(names_file):
+            with open(names_file, encoding="utf-8") as f:
+                database.apply_product_names(_json.load(f))
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("kmart product names not applied: %s", e)
+    # The inbox is where every status change arrives -- a dispatch, a courier's
+    # "delivered" -- so it is checked on a schedule from the moment the app
+    # starts. It was only scheduled when Settings were saved, so after a
+    # restart nothing new came in until someone happened to press Save.
+    try:
+        reschedule_checker(load_config())
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("email check not scheduled at boot: %s", e)
     fixed = database.rebuild_tracking_urls()
     if fixed:
         print(f"Rebuilt tracking URLs for {fixed} order(s)")

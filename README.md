@@ -158,6 +158,14 @@ python app.py --browser
 
 On Windows you can double-click `start.bat`; on macOS, `start.command` (it needs `chmod +x` once).
 
+On macOS, `bash install_mac_app.sh` puts a **Margin Mate** app in `/Applications` that opens it like
+any other app -- from Launchpad, Spotlight or the Dock. It is only a launcher for this folder, so it
+always runs the current code with this folder's ledger and settings, and needs no rebuilding when the
+code changes; re-run the script only if the folder moves. Opening it while it is already open does not
+start a second copy. Its output goes to `~/Library/Logs/Margin Mate.log` (Console.app reads it).
+`build_mac.sh` is different: a self-contained PyInstaller app that keeps a separate ledger in
+`~/Library/Application Support/MarginMate`.
+
 ### Web dashboard — optional
 
 A FastAPI backend (`cloud/`) and Next.js dashboard (`web/`) provide the same ledger in a browser,
@@ -296,6 +304,22 @@ config knows. No server-side sender clause can be relied on, so none is used.
 
 `sender_variants()` still adds the underscore spelling to each configured domain for `matches()`,
 which is what recognises the relayed message once its headers are in hand.
+
+**An email is remembered by its own Message-ID, not its place in the inbox.** It used to be keyed on
+the IMAP sequence number, which is not permanent: archiving or deleting any earlier email moves every
+later one down, so the next scan met emails it had already applied under new names and applied them
+again -- harmless for a dispatch, but a refund was added to its order twice. Each inbox also numbers
+its mail separately, so an email in one could be skipped because a different email sat at the same
+position in the other. A ledger built before the change needs its emails carried over to their new
+names once, with the app closed: `python migrate_email_keys.py` reports what it would do, and
+`--apply` does it. Run it on any machine whose `orders.db` predates the change.
+
+**The Fetcher and the scan make the same decision.** Every email is first turned into a plan --
+`EmailChecker._plan` -- saying what it means for the ledger: a new or updated order, a courier's notice
+updating the order its parcel belongs to, a membership or supplies booked as an expense, a personal
+store kept out. The scan carries the plan out at once; the Fetcher shows it, and carries it out when
+ticked. It used to save the email's raw order instead, so a courier's "delivered" notice could become
+an order of its own and a membership could go into stock.
 
 Bodies are pulled in batches, and on Gmail the window skips the Promotions category first. About half
 of everything in a window is the retailers' own marketing, and their parsers claim it — those really

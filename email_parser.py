@@ -2,6 +2,7 @@
 Email parser — connects to IMAP, fetches merchant order emails,
 extracts order data and writes to the database.
 """
+import hashlib
 import imaplib
 import email
 import logging
@@ -585,7 +586,9 @@ def _looks_like_an_order(rec) -> bool:
     line item, or a total. A message with none of them is not a parse that
     failed. It is not an order.
     """
-    return bool(rec.order_number or rec.items or rec.total)
+    # A courier's notice is the fourth: it names only the parcel, and the
+    # importer finds the order by its tracking number.
+    return bool(rec.order_number or rec.items or rec.total or getattr(rec, "tracking_number", None))
 
 
 def _sender_search_terms(merchant_cfg) -> list:
@@ -604,6 +607,61 @@ def _sender_search_terms(merchant_cfg) -> list:
                 seen.add(term)
                 out.append(term)
     return out
+
+
+def _email_timestamp(date_hdr):
+    try:
+        return parsedate_to_datetime(date_hdr).astimezone(timezone.utc).isoformat()
+    except Exception:
+        return None
+
+
+def _order_address(msg):
+    """The address the retailer wrote to: the one the order was placed with.
+
+    A Hide My Email relay is still the address the retailer -- and so the
+    courier -- has on file, which is what a courier's proof-of-recipient asks
+    for. A forward's own To is the forwarder's inbox, not the order's, so it
+    is left blank rather than recorded wrongly.
+    """
+    if rp.is_forward(msg):
+        return None
+    m = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", decode_str(msg.get("To", "")) or "")
+    return m.group(0).lower() if m else None
+
+
+def email_key(msg, fallback=None) -> str:
+    """A permanent name for one email, so the app knows it has read it.
+
+    Emails used to be named by their position in the inbox (the IMAP sequence
+    number), which is not permanent: archiving or deleting any earlier email
+    moves every later one down, so the next scan met emails it had already
+    applied under new names and applied them again -- harmless for a dispatch,
+    but a refund was added to its order a second time. And each inbox numbers
+    its mail separately, so an email in one could be skipped as already done
+    because a different email sat at the same position in the other.
+
+    The Message-ID header is the sender's own name for the email and never
+    changes. Without one, the sender, date and subject together stand in for
+    it; only with neither is the inbox position used.
+    """
+    mid = str(msg.get("Message-ID", "") or "").strip().strip("<>").strip()
+    if mid:
+        basis = "id:" + mid
+    else:
+        parts = [str(msg.get(h, "") or "").strip() for h in ("From", "Date", "Subject")]
+        if not (parts[0] and parts[1]):
+            return str(fallback)
+        basis = "hdr:" + "\n".join(parts)
+    return "m" + hashlib.sha1(basis.encode("utf-8", "replace")).hexdigest()[:20]
+
+
+# What a plan can change: the actions the Fetcher lets you tick.
+_CHANGES = ("save", "expense", "cancel_expense")
+
+
+# Stands in for the merchant until a forwarded email's body says who sent it.
+_FORWARD = "__forward__"
 
 
 class MerchantParser:
@@ -883,6 +941,10 @@ class EmailChecker:
         self.imap_cfg      = config.get("imap", {})
         self.merchants     = config.get("merchants", {})
         self.days_override = days_override
+        # Downloads that failed during the last check: Gmail drops the
+        # connection now and then, and a check that lost part of its window
+        # must not report itself as up to date.
+        self.fetch_failures = 0
 
     def check_and_process(self):
         accounts = _get_imap_accounts(self.imap_cfg)
@@ -895,6 +957,7 @@ class EmailChecker:
                 total += self._check_account(account, days)
             except Exception as e:
                 print(f"Error checking {account.get('username','?')}: {e}")
+                self.fetch_failures += 1
         return total
 
     @property
@@ -930,13 +993,25 @@ class EmailChecker:
                 mail, f"SINCE {since}", _gmail_window(since=since_ymd)):
             found = rp.find_parser(head)
             if found is None:
+                if rp.is_forward(head):
+                    # Who sent the original is in the body, not the headers.
+                    wanted.append((seq, _FORWARD, None))
                 continue
             merchant_name = self._merchant_key(found)
             cfg = self.merchants.get(merchant_name)
             if cfg is not None and not cfg.get("enabled", True):
                 continue
+            # The registry already claimed it; the legacy table is only the
+            # fallback for mail the registry cannot parse. Requiring an entry in
+            # it skipped EB Games, Nike, Mattel, Bandai, Toymate and JB NZ
+            # outright -- their parsers existed and never ran.
             parser = PARSERS.get(merchant_name.lower())
-            if not parser:
+            # An email already applied is not downloaded again: its permanent
+            # name is in its headers. Every scan used to pull the full body of
+            # every order email in the window -- a month of them, every five
+            # minutes -- only for the ledger to recognise each one and do
+            # nothing, until Gmail began dropping the connection mid-download.
+            if database.email_applied(f"{merchant_name}:{email_key(head, seq)}"):
                 continue
             wanted.append((seq, merchant_name, parser))
 
@@ -1057,6 +1132,17 @@ class EmailChecker:
             base["needs_review"] = False
             base["review_reasons"] = []
 
+        # Importing the row applies every email in it, oldest first -- the
+        # confirmation before the dispatch before the refund, as the scan would.
+        base["plans"] = (base.get("plans") or []) + (extra.get("plans") or [])
+        base["selectable"] = bool(base.get("selectable") or extra.get("selectable"))
+        pending = [p for p in base["plans"]
+                   if p["action"] in _CHANGES and not EmailChecker._plan_applied(p)]
+        if pending:
+            newest = max(pending, key=lambda p: p.get("received_at") or "")
+            base["note"] = newest.get("note") or base.get("note")
+            base["action"] = newest["action"]
+
     @staticmethod
     def _imap_date(ymd):
         return datetime.strptime(ymd[:10], "%Y-%m-%d").strftime("%d-%b-%Y")
@@ -1132,9 +1218,10 @@ class EmailChecker:
             chunk = seqs[i:i + batch]
             try:
                 _, resp = mail.fetch(b",".join(chunk),
-                                     "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+                                     "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])")
             except Exception as e:
                 logger.warning("header fetch failed for a batch: %s", e)
+                self.fetch_failures += 1
                 continue
             for part in resp or []:
                 if not isinstance(part, tuple) or len(part) < 2:
@@ -1160,6 +1247,7 @@ class EmailChecker:
             _, resp = mail.fetch(",".join(seqs).encode(), "(RFC822)")
         except Exception as e:
             logger.warning("body fetch failed for a batch of %d: %s", len(seqs), e)
+            self.fetch_failures += 1
             return {}
         out = {}
         for part in resp or []:
@@ -1222,6 +1310,8 @@ class EmailChecker:
             for seq, head in self._headers_in_window(mail, date_clause, gmail):
                 parser = rp.find_parser(head)
                 if parser is None:
+                    if rp.is_forward(head):
+                        wanted.append((seq, _FORWARD))
                     continue
                 merchant_name = self._merchant_key(parser)
                 if merchant_filter and merchant_name.lower() != merchant_filter.lower():
@@ -1253,19 +1343,248 @@ class EmailChecker:
 
     def _build_candidate(self, msg, uid, merchant_name):
         """Parse one message into a review candidate, or None if it isn't a
-        recognisable order. Never writes."""
+        recognisable order. Never writes.
+
+        The candidate carries the email's plan -- exactly what the inbox scan
+        would do with it -- and importing it carries out that plan. It used to
+        carry a bare order payload saved as-is, which skipped every rule the
+        scan applies: a courier's "delivered" notice became an order of its own
+        with no number and no total, a Red Line Club membership went into stock
+        when it is an expense, and a personal store's order could be imported.
+        """
+        plan = self._plan(msg, uid, merchant_name, enrich=False)
+        if plan is None or plan["action"] == "legacy":
+            return None
+        order = plan.get("order") or {}
+        applied = self._plan_applied(plan)
+        return {
+            "email_uid":         plan["email_uid"],
+            "merchant":          plan["merchant"],
+            "order_number":      plan["order_number"],
+            "item_description":  order.get("item_description") or plan.get("description"),
+            "amount":            order.get("amount") if order else plan.get("amount"),
+            "currency":          order.get("currency"),
+            "original_amount":   order.get("original_amount"),
+            "original_currency": order.get("original_currency"),
+            "fx_rate":           order.get("fx_rate"),
+            "quantity":          order.get("quantity"),
+            "status":            plan["status"],
+            "order_date":        order.get("order_date") or parse_email_date(plan["date"]),
+            "email_subject":     plan["subject"],
+            "needs_review":      plan["needs_review"],
+            "review_reasons":    plan["review_reasons"],
+            "action":            plan["action"],
+            "note":              plan["note"],
+            "already_imported":  applied,
+            "selectable":        plan["action"] in _CHANGES and not applied,
+            "order":             order,
+            "items":             plan.get("items") or [],
+            "plans":             [plan],
+        }
+
+    @staticmethod
+    def _plan_applied(plan) -> bool:
+        """Whether what this plan would do is already in the ledger."""
+        action = plan["action"]
+        if action == "save":
+            return database.email_applied(plan["email_uid"])
+        if action == "expense":
+            return database.is_skipped_order(plan["merchant"], plan["order_number"]) == "expense"
+        if action == "cancel_expense":
+            return not database.order_expenses_exist(plan["merchant"], plan["order_number"])
+        return False
+
+    def _ledger_plan(self, rec, date_hdr, r):
+        """What the business rules make of an order, without writing anything.
+
+        Supplies and memberships are expenses, not stock; personal items stay
+        out. `proceed` is False when nothing on the order is left to record as
+        an order. Trims `rec` to its stock lines, as the import needs it."""
+        import ledger_rules
+        out = {"proceed": True, "expenses": [], "skip_as": None, "drop_expenses": False, "skipped": None}
+        skipped = database.is_skipped_order(rec.merchant, rec.order_number)
+        if skipped:
+            out.update(proceed=False, skipped=skipped,
+                       drop_expenses=(skipped == "expense" and rec.status == "cancelled"))
+            return out
+        if not rec.items or rec.status not in ("confirmed", "shipped", "delivered"):
+            return out
+        date = rec.order_date or parse_email_date(date_hdr)
+        stock, kept_out, expenses = [], 0.0, []
+        for it in rec.items:
+            kind, cat = ledger_rules.classify(rec.merchant, it.name, r)
+            if kind == "stock":
+                stock.append(it)
+                continue
+            value = (it.unit_price or 0) * (it.quantity or 1)
+            kept_out += value
+            if kind == "expense":
+                expenses.append((it, cat, value))
+        if not expenses and len(stock) == len(rec.items):
+            return out
+
+        def booked(name, amount, cat):
+            return {"merchant": rec.merchant, "order_number": rec.order_number or "",
+                    "name": name, "amount": round(float(amount or 0), 2), "category": cat, "date": date}
+
+        if not stock and rec.order_number:
+            # Nothing on it is stock. A supplies order is booked at what it
+            # cost in full, delivery included; a personal one is not booked.
+            whole = rec.total if rec.total is not None else kept_out
+            for it, cat, value in expenses:
+                share = whole * (value / kept_out) if kept_out else value
+                out["expenses"].append(booked(it.name, share, cat))
+            out.update(proceed=False, skip_as="expense" if expenses else "personal")
+            return out
+        for it, cat, value in expenses:
+            out["expenses"].append(booked(it.name, value, cat))
+        rec.items = stock
+        if rec.total is not None:
+            rec.total = round(max(0.0, rec.total - kept_out), 2)
+        out["proceed"] = bool(stock) or rec.status != "confirmed"
+        return out
+
+    def _apply_ledger_rules(self, rec, date_hdr) -> bool:
+        """Keep personal purchases out, and book supplies and memberships as
+        expenses rather than stock. False means: record nothing more."""
+        import ledger_rules
+        r = ledger_rules.rules(self.config)
+        if ledger_rules.is_personal_store(rec.merchant, r):
+            return False
+        ledger = self._ledger_plan(rec, date_hdr, r)
+        self._apply({"action": "rules", "merchant": rec.merchant, "order_number": rec.order_number,
+                     "expenses": ledger["expenses"], "skip_as": ledger["skip_as"],
+                     "drop_expenses": ledger["drop_expenses"]})
+        return ledger["proceed"]
+
+    def _plan(self, msg, uid, merchant_name, enrich=True):
+        """Decide what one email means for the ledger, without writing it.
+
+        None for mail that is not an order at all; {"action": "legacy"} when
+        only the old keyword parsers can read it; otherwise a plan naming the
+        email and what to do about it. `save` writes or merges an order,
+        `expense` books supplies or a membership, `cancel_expense` takes a
+        cancelled supplies order's expense back out. `personal`, `skip`,
+        `unmatched`, `review` and `refund_unknown` record nothing.
+
+        The inbox scan carries a plan out at once (`_apply`); the Fetcher shows
+        it first and carries it out when ticked, so both do the same thing.
+        `enrich` lets the scan ask Kmart for the full product names, which the
+        Fetcher -- promising to write nothing -- does not.
+        """
+        key = email_key(msg, uid)          # the email as it sits in the inbox
+        msg = rp.unwrap_forward(msg)
+        if merchant_name == _FORWARD:
+            found = rp.find_parser(msg)
+            if found is None:
+                return None
+            merchant_name = self._merchant_key(found)
+            cfg = self.merchants.get(merchant_name)
+            if cfg is not None and not cfg.get("enabled", True):
+                return None
         subject  = decode_str(msg.get("Subject", ""))
         from_hdr = msg.get("From", "")
         date_hdr = msg.get("Date", "")
-        email_uid = f"{merchant_name}:{uid}"
+        email_uid = f"{merchant_name}:{key}"
+        plan = {"email_uid": email_uid, "merchant": merchant_name, "order_number": None,
+                "status": None, "subject": subject, "from": from_hdr, "date": date_hdr,
+                "received_at": _email_timestamp(date_hdr), "needs_review": False,
+                "review_reasons": [], "expenses": [], "skip_as": None, "drop_expenses": False,
+                "order": None, "items": [], "kmart_ref": None, "linked": False, "note": ""}
 
         parser_v2 = rp.find_parser(msg)
         if parser_v2 is None:
-            return None
+            return {**plan, "action": "legacy", "_msg": msg}
         rec = parser_v2.parse(msg)
-        if rec.status is None or not _looks_like_an_order(rec):
+        if enrich and rec.merchant == "Kmart" and rec.items:
+            # Kmart truncates product names in email. Resolve the FULL name at
+            # ingestion via the order's tokenized tracking link (getOrderByHash
+            # gives the untruncated name + live status + tracking -- once the
+            # order ships). Fall back to the SKU cache / product API.
+            try:
+                import kmart_order
+                _, k_html = get_email_body(msg)
+                kmart_order.enrich_from_email(rec.items, k_html, database)
+            except Exception as e:
+                logger.warning("kmart order enrichment skipped: %s", e)
+            try:
+                import kmart_lookup
+                kmart_lookup.enrich_items(rec.items, database)
+            except Exception as e:
+                logger.warning("kmart name enrichment skipped: %s", e)
+        elif enrich and rec.merchant == "Kmart" and rec.order_number:
+            # The invoice is the only Kmart email carrying line items, and it
+            # arrives while the order is still unshipped -- exactly when the
+            # guest order route returns no items to resolve names against. Every
+            # LATER Kmart email carries the same ?h= hash, so repair the names
+            # already in the database from here instead.
+            try:
+                _repair_truncated_kmart_names(msg, rec.order_number)
+            except Exception as e:
+                logger.warning("kmart name repair skipped: %s", e)
+        logger.info(
+            "parse ok=%s merchant=%s uid=%s status=%s order=%s items=%d review=%s",
+            rec.status is not None, rec.merchant, email_uid, rec.status,
+            rec.order_number, len(rec.items), rec.needs_review,
+        )
+        if not _looks_like_an_order(rec):
+            # A catalogue is not a receipt that went wrong; logging it as a
+            # failure buries the handful of real ones worth looking at.
+            logger.debug("not an order, skipping: %s", subject[:80])
             return None
+        import ledger_rules
+        r = ledger_rules.rules(self.config)
+        plan.update(merchant=rec.merchant, order_number=rec.order_number, status=rec.status)
+        if ledger_rules.is_personal_store(rec.merchant, r):
+            return {**plan, "action": "personal", "note": "Personal store, kept out of the ledger"}
+        plan.update(needs_review=bool(rec.needs_review), review_reasons=list(rec.review_reasons or []))
+        if rec.status is None:
+            return {**plan, "action": "review", "note": "Couldn't tell what this email says"}
+        if not rec.order_number and rec.tracking_number:
+            # A courier's notice names the parcel, not the order: find the
+            # order that parcel belongs to.
+            known = database.find_order_by_tracking(rec.tracking_number)
+            if known is None and getattr(rec, "courier_from", None):
+                known = database.sole_untracked_order_from(rec.courier_from)
+            if known is None:
+                return {**plan, "action": "unmatched",
+                        "note": "Courier notice, but no order in the ledger has this parcel"}
+            rec.order_number, rec.merchant = known["order_number"], known["merchant"]
+            plan.update(merchant=rec.merchant, order_number=rec.order_number, linked=True)
 
+        ledger = self._ledger_plan(rec, date_hdr, r)
+        plan.update(expenses=ledger["expenses"], skip_as=ledger["skip_as"],
+                    drop_expenses=ledger["drop_expenses"])
+        if not ledger["proceed"]:
+            spent = round(sum(e["amount"] for e in ledger["expenses"]), 2)
+            if ledger["expenses"]:
+                cats = sorted({e["category"] for e in ledger["expenses"]})
+                return {**plan, "action": "expense", "amount": spent,
+                        "description": "; ".join(e["name"] for e in ledger["expenses"]),
+                        "note": f"Booked as an expense ({', '.join(cats)}), not stock"}
+            if ledger["drop_expenses"]:
+                return {**plan, "action": "cancel_expense",
+                        "note": "Cancelled, so its expense comes back off the books"}
+            if ledger["skipped"] == "expense":
+                return {**plan, "action": "skip", "note": "Already booked as an expense"}
+            return {**plan, "action": "skip", "note": "Personal items, kept out of the ledger"}
+
+        kmart_ref = None
+        if rec.merchant == "Kmart" and rec.order_number and \
+                not database.get_track_ref("Kmart", rec.order_number):
+            # The guest-tracking hash in the email is Kmart's own handle on the
+            # order: the tracker asks Kmart with it for the status and the
+            # parcel's Shippit code, which no Kmart email ever names.
+            try:
+                import kmart_order
+                kmart_ref = kmart_order.extract_order_hash(get_email_body(msg)[1])
+            except Exception as e:
+                logger.warning("kmart order hash not read: %s", e)
+        if rec.status == "refunded" and not database.order_on_record(rec.merchant, rec.order_number):
+            # Money back on an order the ledger never saw -- bought before the
+            # window. There is nothing for it to settle.
+            return {**plan, "action": "refund_unknown",
+                    "note": "Refund for an order that isn't in the ledger"}
         order = {
             "merchant":            rec.merchant,
             "order_number":        rec.order_number,
@@ -1285,111 +1604,87 @@ class EmailChecker:
             "email_from":          from_hdr,
             "email_received_date": date_hdr,
             "email_uid":           email_uid,
+            "contact_email":       _order_address(msg),
+            # A delivered email is dated when the parcel landed (or near
+            # enough): that is when the stock it brings in arrived.
+            "delivered_at":        _email_timestamp(date_hdr) if rec.status == "delivered" else None,
+            # Likewise the dispatch: when it shipped, not when the app read it.
+            "shipped_date":        _email_timestamp(date_hdr) if rec.status == "shipped" else None,
         }
         items = [{"name": i.name, "sku": i.sku, "quantity": i.quantity,
-                  "unit_price": i.unit_price} for i in rec.items]
+                  "unit_price": i.unit_price, "image_url": i.image_url} for i in rec.items]
+        order["cancelled_items"] = [{"name": i.name, "sku": i.sku, "quantity": i.quantity,
+                                     "unit_price": i.unit_price} for i in rec.cancelled_items]
+        order["refund_amount"] = rec.refund_amount
         order = _to_base_currency(order, self.config)
-        return {
-            "email_uid":        email_uid,
-            "merchant":         rec.merchant,
-            "order_number":     rec.order_number,
-            "item_description": order["item_description"],
-            "amount":           order.get("amount"),
-            "currency":         order.get("currency"),
-            "original_amount":  order.get("original_amount"),
-            "original_currency": order.get("original_currency"),
-            "fx_rate":          order.get("fx_rate"),
-            "quantity":         order["quantity"],
-            "status":           rec.status,
-            "order_date":       order["order_date"],
-            "email_subject":    subject,
-            "needs_review":     rec.needs_review,
-            "review_reasons":   rec.review_reasons,
-            "already_imported": database.order_exists(email_uid, rec.merchant, rec.order_number),
-            # full payload used verbatim on commit, so what's reviewed is what's saved
-            "order":            order,
-            "items":            items,
-        }
+        fx = order.get("fx_rate")
+        if fx and order.get("original_currency"):
+            # The total came across at the day's rate; the lines have to come
+            # with it. Left in pounds, a £125 Topps box was stocked at A$125 --
+            # under half what it cost.
+            for it in items + order["cancelled_items"]:
+                if it.get("unit_price") is not None:
+                    it["unit_price"] = round(float(it["unit_price"]) * fx, 2)
+            if order.get("refund_amount"):
+                order["refund_amount"] = round(float(order["refund_amount"]) * fx, 2)
+        plan.update(action="save", order=order, items=items, kmart_ref=kmart_ref)
+        plan["note"] = self._save_note(plan)
+        return plan
+
+    @staticmethod
+    def _save_note(plan) -> str:
+        """One line saying what importing this email changes."""
+        order, num = plan["order"], plan["order_number"]
+        existing = database.find_order(plan["merchant"], num)
+        extra = ""
+        if plan.get("expenses"):
+            spent = sum(e["amount"] for e in plan["expenses"])
+            extra = f" · ${spent:,.2f} of it booked as an expense"
+        if existing is None:
+            return f"New order{extra}"
+        ref = f"#{num}" if num else "the order"
+        if plan["status"] == "refunded":
+            amt = order.get("refund_amount")
+            return f"Refund{f' of ${amt:,.2f}' if amt else ''} on {ref}"
+        if plan["status"] == "cancelled":
+            return f"Cancels {'part of ' if order.get('cancelled_items') else ''}{ref}"
+        lead = "Parcel update: " if plan.get("linked") else "Updates "
+        return f"{lead}{ref} → {plan['status']}{extra}"
+
+    def _apply(self, plan) -> bool:
+        """Carry out a plan from `_plan`. True when it changed the ledger."""
+        if plan.get("needs_review"):
+            database.record_parse_failure(plan["email_uid"], plan["merchant"], plan["subject"],
+                                          plan["from"], plan["date"], plan["review_reasons"])
+        changed = False
+        if plan.get("drop_expenses"):
+            changed = bool(database.drop_order_expenses(plan["merchant"], plan["order_number"]))
+        for e in plan.get("expenses") or []:
+            if database.record_order_expense(e["merchant"], e["order_number"], e["name"],
+                                             e["amount"], e["category"], e["date"]):
+                changed = True
+        if plan.get("skip_as"):
+            database.skip_order(plan["merchant"], plan["order_number"], plan["skip_as"])
+        if plan.get("action") != "save":
+            return changed
+        saved = database.save_order_record(plan["order"], plan.get("items") or [])
+        if plan.get("kmart_ref"):
+            database.set_track_ref("Kmart", plan["order_number"], plan["kmart_ref"])
+        return saved is not None or changed
 
     def _process(self, msg, uid, merchant_name, parser):
-        subject  = decode_str(msg.get("Subject", ""))
-        from_hdr = msg.get("From", "")
-        date_hdr = msg.get("Date", "")
-        email_uid = f"{merchant_name}:{uid}"
-
-        # ── New registry path (Phase 1): structured OrderRecord with line items ──
-        parser_v2 = rp.find_parser(msg)
-        if parser_v2 is not None:
-            rec = parser_v2.parse(msg)
-            # Kmart truncates product names in email. Resolve the FULL name at
-            # ingestion via the order's tokenized tracking link (getOrderByHash gives
-            # the untruncated name + live status + tracking — once the order ships).
-            # Fall back to the SKU cache / product API for anything still unresolved.
-            if rec.merchant == "Kmart" and rec.items:
-                try:
-                    import kmart_order
-                    _, k_html = get_email_body(msg)
-                    kmart_order.enrich_from_email(rec.items, k_html, database)
-                except Exception as e:
-                    logger.warning("kmart order enrichment skipped: %s", e)
-                try:
-                    import kmart_lookup
-                    kmart_lookup.enrich_items(rec.items, database)
-                except Exception as e:
-                    logger.warning("kmart name enrichment skipped: %s", e)
-            elif rec.merchant == "Kmart" and rec.order_number:
-                # The invoice is the only Kmart email carrying line items, and it
-                # arrives while the order is still unshipped -- exactly when the
-                # guest order route returns no items to resolve names against. So
-                # the one chance to enrich is the one time Kmart has nothing to
-                # give. Every LATER Kmart email (dispatch, delivery) is the moment
-                # the names do exist, and carries the same ?h= hash -- so repair
-                # the names already in the database from here instead.
-                try:
-                    _repair_truncated_kmart_names(msg, rec.order_number)
-                except Exception as e:
-                    logger.warning("kmart name repair skipped: %s", e)
-            logger.info(
-                "parse ok=%s merchant=%s uid=%s status=%s order=%s items=%d review=%s",
-                rec.status is not None, rec.merchant, email_uid, rec.status,
-                rec.order_number, len(rec.items), rec.needs_review,
-            )
-            if not _looks_like_an_order(rec):
-                # Checked before the failure log, because a catalogue is not a
-                # receipt that went wrong. Logging it buries the handful of real
-                # parse failures worth looking at.
-                logger.debug("not an order, skipping: %s", subject[:80])
-                return False
-            if rec.needs_review:
-                database.record_parse_failure(
-                    email_uid, rec.merchant, subject, from_hdr, date_hdr, rec.review_reasons)
-            if rec.status is None:
-                return False
-            order = {
-                "merchant":            rec.merchant,
-                "order_number":        rec.order_number,
-                "status":              rec.status,
-                "item_description":    "; ".join(i.name for i in rec.items) or None,
-                "amount":              rec.total,
-                "currency":            rec.currency,
-                "order_date":          rec.order_date or parse_email_date(date_hdr),
-                "tracking_number":     rec.tracking_number,
-                "tracking_url":        rec.tracking_url,
-                "carrier":             rec.carrier,
-                "delivery_method":     rec.delivery_method,
-                "estimated_delivery":  rec.estimated_delivery,
-                "pickup_location":     rec.pickup_location,
-                "quantity":            sum(i.quantity for i in rec.items) or None,
-                "email_subject":       subject,
-                "email_from":          from_hdr,
-                "email_received_date": date_hdr,
-                "email_uid":           email_uid,
-            }
-            items = [{"name": i.name, "sku": i.sku, "quantity": i.quantity,
-                      "unit_price": i.unit_price} for i in rec.items]
-            return database.save_order_record(_to_base_currency(order, self.config), items) is not None
+        plan = self._plan(msg, uid, merchant_name)
+        if plan is None:
+            return False
+        if plan["action"] != "legacy":
+            return self._apply(plan)
+        msg = plan["_msg"]
+        subject, from_hdr, date_hdr = plan["subject"], plan["from"], plan["date"]
+        email_uid, merchant_name = plan["email_uid"], plan["merchant"]
 
         # ── Legacy keyword path ──────────────────────────────────────────────
+        if parser is None:
+            return False
         plain, html = get_email_body(msg)
         body_text   = html_to_text(html) if html else plain
 

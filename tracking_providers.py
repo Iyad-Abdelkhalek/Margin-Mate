@@ -419,6 +419,112 @@ class ShippitProvider(TrackingProvider):
 
 
 @register
+class GlobalEProvider(TrackingProvider):
+    """Global-e (Mattel Creations' US store ships through it): epgtrack.com.
+
+    The tracking number in Mattel's dispatch email links to
+    https://epgtrack.com/?id=EPG..., and that page POSTs the number to
+    /TrackingShipment/ShipmentData, which returns the events as HTML: each in
+    a .progrs block (date, time, then description and place), newest first,
+    with the overall status on the active card. Verified live 2026-10-05: a
+    New Jersey -> Exampleville VIC parcel, "Parcel Delivered" on 22 Sep.
+    """
+    carrier = "Global-e"
+    _formats = (re.compile(r"^EPG\d{10,}$"),)
+    _URL = "https://epgtrack.com/TrackingShipment/ShipmentData"
+
+    def _fetch(self, tracking_number, verify=None):
+        from curl_cffi import requests as creq
+        sess = _sessions.get("globale")
+        if sess is None:
+            sess = creq.Session(impersonate="chrome")
+            _sessions["globale"] = sess
+            sess.get(f"https://epgtrack.com/?id={tracking_number}", timeout=25)
+        resp = sess.post(self._URL, data={"id": tracking_number}, timeout=25, headers={
+            "Referer": f"https://epgtrack.com/?id={tracking_number}",
+            "X-Requested-With": "XMLHttpRequest"})
+        if resp.status_code != 200:
+            raise RuntimeError(f"Global-e returned HTTP {resp.status_code}")
+        return resp.text
+
+    def _parse(self, tracking_number, raw):
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(raw or "", "lxml")
+        events = []
+        for blk in soup.select(".tracking-details-content .progrs"):
+            date = blk.select_one(".date-time .date")
+            time_ = blk.select_one(".date-time .time")
+            parts = [p.get_text(" ", strip=True) for p in blk.select(".package-status p")]
+            parts = [x for x in parts if x]
+            if not parts:
+                continue
+            stamp = " ".join(x.get_text(" ", strip=True) for x in (date, time_) if x) or None
+            events.append(TrackingEvent(date=stamp, description=parts[0],
+                                        location=parts[1] if len(parts) > 1 else None))
+        events.reverse()                      # newest-first on the page; oldest-first here
+        if not events and "no record" in (raw or "").lower():
+            raise RuntimeError("Global-e has no record of this number yet")
+        card = soup.select_one(".tracking-card-active")
+        headline = card.get_text(" ", strip=True) if card else ""
+        last = events[-1] if events else None
+        delivered = bool(re.search(r"\bDelivered\b", headline)) or bool(
+            last and "delivered" in last.description.lower())
+        status = "delivered" if delivered else (normalise_status(last.description) if last else None)
+        if status != "delivered" and last and re.search(r"available for pick ?up|ready for collection",
+                                                          last.description, re.I):
+            status = "out_for_delivery"
+        return TrackingStatus(carrier=self.carrier, tracking_number=tracking_number, status=status,
+                              last_location=last.location if last else None, events=events,
+                              delivered=delivered)
+
+
+@register
+class ESWProvider(TrackingProvider):
+    """ESW (eShopWorld), which ships Secret Lair: tracking.eshopworld.com.
+
+    The dispatch email links to .../tracking/<reference>_<order guid>; the page
+    is an app that POSTs both to the logistics-tracking API and gets the
+    carrier's events back as JSON. Both halves are needed, so the "tracking
+    number" kept for it is the pair, exactly as the link writes it. Verified
+    live 2026-10-05: a FedEx parcel, delivered 21 Aug.
+    """
+    carrier = "ESW"
+    _formats = (re.compile(r"^\d{8,}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),)
+    _URL = "https://logistics-tracking-api.production.eshopworld.com/api/v1/TrackingEvents/GetPortalEvents"
+
+    def _fetch(self, tracking_number, verify=None):
+        import json as _json
+        from curl_cffi import requests as creq
+        ref, _, guid = tracking_number.partition("_")
+        sess = _sessions.get("esw")
+        if sess is None:
+            sess = creq.Session(impersonate="chrome")
+            _sessions["esw"] = sess
+        resp = sess.post(self._URL, json={"TrackingReference": ref, "CultureInfo": "en-AU", "OrderGuid": guid},
+                         headers={"Origin": "https://tracking.eshopworld.com",
+                                  "Referer": "https://tracking.eshopworld.com/"}, timeout=25)
+        if resp.status_code != 200:
+            raise RuntimeError(f"ESW returned HTTP {resp.status_code}")
+        return _json.loads(resp.text)
+
+    def _parse(self, tracking_number, raw):
+        rows = sorted(raw.get("events") or [], key=lambda e: e.get("sequence") or 0)
+        events = [TrackingEvent(date=e.get("eventDateTime") or e.get("localizedDate"),
+                                description=e.get("description") or "",
+                                location=" ".join((e.get("location") or "").split()) or None)
+                  for e in rows if e.get("description")]
+        current = next((m for m in raw.get("milestones") or [] if m.get("isCurrentMilestone")), None)
+        last = events[-1] if events else None
+        delivered = bool(current and (current.get("code") or "").lower() == "delivered") or bool(
+            last and last.description.lower() == "delivered")
+        status = "delivered" if delivered else (normalise_status(last.description) if last else None)
+        return TrackingStatus(carrier=self.carrier, tracking_number=tracking_number, status=status,
+                              last_location=last.location if last else None,
+                              estimated_delivery=(raw.get("estimatedDeliveryDateToDate") or "")[:10] or None,
+                              events=events, delivered=delivered)
+
+
+@register
 class AusPostProvider(TrackingProvider):
     carrier = "Australia Post"
     _formats = (

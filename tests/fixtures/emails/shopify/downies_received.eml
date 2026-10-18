@@ -1,0 +1,1951 @@
+Content-Type: multipart/alternative;
+ boundary="===============6565083079515938073=="
+MIME-Version: 1.0
+From: Downies Collectables <info@downies.com>
+Subject: Order #4186594 received
+Date: Tue, 22 Sep 2026 22:30:29 +0000 (UTC)
+To: customer@example.com
+
+--===============6565083079515938073==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+96
+
+/* What it does: Remove spaces around the email design
+added by some email clients. */
+/* Beware: It can remove the padding / Margin and add a
+background color to the compose a reply window. */
+html, body {
+Margin: 0 auto !important;
+padding: 0 !important;
+width: 100% !important;
+}
+/* What it does: Stops email clients resizing small text.
+*/
+* {
+-ms-text-size-adjust: 100%;
+-webkit-text-size-adjust: 100%;
+text-rendering: optimizeLegibility;
+}
+/* What it does: Forces Outlook.com to display emails
+full width. */
+.ExternalClass {
+width: 100%;
+}
+/* What is does: Centers email on Android 4.4 */
+div[style*=3D"Margin: 16px 0"] {
+Margin:0 !important;
+}
+/* What it does: Stops Outlook from adding extra spacing
+to tables. */
+table,
+th {
+mso-table-lspace: 0pt;
+mso-table-rspace: 0pt;
+}
+/* What it does: Fixes Outlook.com line height. */
+.ExternalClass,
+.ExternalClass * {
+line-height: 100% !important;
+}
+/* What it does: Fixes webkit padding issue. Fix for
+Yahoo mail table alignment bug. Applies table-layout to the first
+2 tables then removes for anything nested deeper. */
+table {
+border-spacing: 0 !important;
+border-collapse: collapse !important;
+border: none;
+Margin: 0 auto;
+direction: ltr;
+}
+div[style*=3D"Margin: 16px 0"] {
+Margin:0 !important;
+}
+/* What it does: Uses a better rendering method when
+resizing images in IE. */
+img {
+-ms-interpolation-mode:bicubic;
+}
+/* What it does: Overrides styles added when Yahoo's
+auto-senses a link. */
+.yshortcuts a {
+border-bottom: none !important;
+}
+/* What it does: Overrides blue, underlined link
+auto-detected by iOS Mail. */
+/* Create a class for every link style needed; this
+template needs only one for the link in the footer. */
+/* What it does: A work-around for email clients meddling
+in triggered links. */
+*[x-apple-data-detectors],  /* iOS */
+.x-gmail-data-detectors,    /* Gmail */
+.x-gmail-data-detectors *,
+.aBn {
+border-bottom: none !important;
+cursor: default !important;
+color: inherit !important;
+text-decoration: none !important;
+font-size: inherit !important;
+font-family: inherit !important;
+font-weight: inherit !important;
+line-height: inherit !important;
+}
+/* What it does: Overrides blue, underlined link
+auto-detected by Gmail. */
+u   #body a {
+color: inherit;
+text-decoration: none;
+font-size: inherit;
+font-family: inherit;
+font-weight: inherit;
+line-height: inherit;
+}
+
+/* What it does: Prevents Gmail from displaying an
+download button on large, non-linked images. */
+.a6S {
+display: none !important;
+opacity: 0.01 !important;
+}
+/* If the above doesn't work, add a .g-img class to any
+image in question. */
+img.g-img   div {
+display:none !important;
+}
+/* What it does: Prevents underlining the button text in
+Windows 10 */
+a,
+a:link,
+a:visited {
+color: #162950;
+text-decoration: none !important;
+}
+.header a {
+color: #83c7f2;
+text-decoration: none;
+text-underline: none;
+}
+.main a {
+color: #162950;
+text-decoration: none;
+text-underline: none;
+word-wrap: break-word;
+}
+.main .section.customer_and_shipping_address a,
+.main .section.shipping_address_and_fulfillment_details a
+{
+color: #000000;
+text-decoration: none;
+text-underline: none;
+word-wrap: break-word;
+}
+.footer a {
+color: #fafafa;
+text-transform: none;
+text-decoration: none;
+text-underline: none;
+}
+
+/* What it does: Overrides styles added images. */
+img {
+border: none !important;
+outline: none !important;
+text-decoration:none !important;
+}
+
+a {text-decoration: none;}
+
+li {
+text-indent: -1em; /* Normalise space between
+bullets and text */
+}
+
+/* Section specific premailer ignores */
+td.menu_bar_1 a:hover,
+td.menu_bar_6 a:hover {
+color: #162950 !important;
+}
+th.related_product_wrapper.first {
+border-right: 11px solid #f9f9f9;
+}
+th.related_product_wrapper.last {
+border-left: 11px solid #f9f9f9;
+}
+
+/* What it does: Fixes fonts for Google WebFonts; */
+[style*=3D"Montserrat"] {
+font-family: 'Montserrat',Verdana,sans-serif !important;
+}
+[style*=3D"Montserrat"] {
+font-family: 'Montserrat',Verdana,sans-serif !important;
+}
+[style*=3D"Montserrat"] {
+font-family: 'Montserrat',Verdana,sans-serif !important;
+}
+[style*=3D"Muli"] {
+font-family: 'Muli',-apple-system,BlinkMacSystemFont,'Segoe
+UI',Arial,sans-serif !important;
+}
+*
+
+@media only screen and (max-width:480px) {
+th.column_logo {
+text-align: center;
+display: block !important;
+}
+.logo-mobile-left {
+Margin: 0 auto 0 0 !important;
+}
+.logo-mobile-right {
+Margin: 0 0 0 auto !important;
+}
+.logo-mobile-center {
+Margin: 0 auto !important;
+}
+}
+
+/* Media Queries */
+/* What it does: Removes right gutter in Gmail iOS
+app */
+@media only screen and (min-device-width: 375px) and
+(max-device-width: 413px) {
+/* iPhone 6 and 6  */
+.container {
+min-width: 375px !important;
+}
+}
+/* Main media query for responsive styles */
+@media only screen and (max-width:480px) {
+/* What it does: Overrides email-container's desktop
+width and forces it into a 100% fluid width. */
+.email-container {
+width: 100% !important;
+min-width: 100% !important;
+}
+/* What it does: Sets more reasonable mobile line
+heights */
+h1, h2, h3 {
+line-height: 1.4 !important;
+}
+
+/* What it does: Forces images to resize to the width
+of their container. */
+img.fluid,
+img.fluid-centered {
+width: 100% !important;
+min-width: 100% !important;
+max-width: 100% !important;
+height: auto !important;
+Margin: auto !important;
+box-sizing: border-box;
+}
+/* and center justify these ones. */
+img.fluid-centered {
+Margin: auto !important;
+}
+
+/* What it does: Forces table cells into full-width
+rows. */
+th.stack-column,
+th.stack-column-left,
+th.stack-column-center,
+th.related_product_wrapper,
+.column_1_of_2,
+.column_2_of_2 {
+display: block !important;
+width: 100% !important;
+min-width: 100% !important;
+direction: ltr !important;
+box-sizing: border-box;
+}
+/* and left justify these ones. */
+th.stack-column-left {
+text-align: left !important;
+}
+/* and center justify these ones. */
+th.stack-column-center,
+th.related_product_wrapper {
+text-align: center !important;
+border-right: none !important;
+border-left: none !important;
+}
+.column_button,
+.column_button > table,
+.column_button > table th {
+width: 100% !important;
+text-align: center !important;
+Margin: 0 !important;
+}
+.column_1_of_2 {
+padding-bottom: 22px !important;
+}
+.column_1_of_2 th {
+padding-right: 0 !important;
+}
+.column_2_of_2 th {
+padding-left:  0 !important;
+}
+.column_text_after_button {
+padding: 0 11px !important;
+}
+/* Padding */
+.section_border {
+padding-right: 11px !important;
+padding-left: 11px !important;
+}
+.section_content {
+padding-right: 22px !important;
+padding-left: 22px !important;
+}
+.recommended_products .section_content
+.related_products_title {
+padding-right: 22px !important;
+padding-left: 22px !important;
+}
+.recommended_products .section_content {
+padding-right: 0 !important;
+padding-left: 0 !important;
+}
+
+/* Adjust product images */
+img.product-image,
+img.related_product_image {
+width: 240px !important;
+max-width: 240px !important;
+}
+/* Text align adjustments */
+.column_1_of_2 th p,
+.column_2_of_2 th p,
+.order_notes * {
+text-align: center !important;
+}
+.column_text_after_button {
+text-align: center !important;
+}
+.column_text_after_button * {
+text-align: center !important;
+}
+.line-item-description p {
+text-align: left !important;
+}
+.line-item-price p,
+.line-item-qty p,
+.line-item-line-price p {
+text-align: right !important;
+}
+h2, h3,
+.column_1_of_2 th,
+.column_2_of_2 th {
+text-align: center !important;
+}
+td.order-table-title {
+text-align: center !important;
+}
+/* Padding adjustments */
+tr.row-border-bottom th.product-image-wrapper {
+border-bottom: none !important;
+}
+th.related_product_wrapper.first,
+th.related_product_wrapper.last {
+padding-right: 0 !important;
+padding-left: 0 !important;
+}
+.text_banner th.banner_container {
+padding: 11px !important;
+}
+.mobile_app_download .column_1_of_2 .image_container
+{
+padding-bottom: 0 !important;
+}
+.mobile_app_download .column_2_of_2 .image_container
+{
+padding-top: 0 !important;
+}
+.image_with_text th.column_1_of_2 {
+padding: 22px !important;
+padding-bottom: 11px !important;
+}
+.image_with_text th.column_2_of_2 {
+padding: 22px !important;
+padding-top: 11px !important;
+}
+.images_in_2_columns th.column_1_of_2 {
+padding: 0 !important;
+padding-bottom: 11px !important;
+}
+.images_in_2_columns th.column_2_of_2 {
+padding: 0 !important;
+padding-top: 11px !important;
+}
+}
+
+/* Custom Media Queries */
+@media only screen and (max-width:480px) {
+}
+
+Thank you for your purchase, we'll take it from here.
+We've notified our warehouse team and will update you as soon as
+your order is shipped.
+
+=CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=
+=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=
+=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=
+=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=
+=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C =
+=CD=8F=E2=80=8C =CD=8F=E2=80=8C =CD=8F=E2=80=8C
+
+
+( https://www.downies.com?syclid=3D00000000-0000-0000-0000-000000000000&utm=
+_campaign=3Dorder-confirmation-email&utm_content=3Dlogo&utm_medium=3Demail&=
+utm_source=3DOrderlyEmails )
+
+
+******************
+ORDER CONFIRMATION
+******************
+
+Hey
+
+Alex,
+
+Thank you for
+your purchase, we'll take it from here.
+
+We've notified
+our warehouse team and will update you as soon as your order is
+shipped.
+
+------------------
+Order No. #4186594
+------------------
+
+23 September,
+2026
+
+Items ordered
+-------------
+
+Australia Bluey Cricket 2027 $1 Colour Silver Proof Coin=20
+( https://www.downies.com/products/bluey-cricket-2027-1-coloured-silver-pro=
+of-coin?syclid=3D00000000-0000-0000-0000-000000000000&utm_campaign=3Dorder-=
+confirmation-email&utm_content=3Dproduct&utm_medium=3Demail&utm_source=3DOr=
+derlyEmails )
+
+
+Australia Bluey Cricket 2027 $1 Colour Silver Proof Coin=20
+( https://www.downies.com/products/bluey-cricket-2027-1-coloured-silver-pro=
+of-coin?syclid=3D00000000-0000-0000-0000-000000000000&utm_campaign=3Dorder-=
+confirmation-email&utm_content=3Dproduct&utm_medium=3Demail&utm_source=3DOr=
+derlyEmails )
+
+
+x 1
+
+$112.50
+
+Subtotal
+$112.50
+
+Standard
+$15.00
+
+Sales Tax
+
+$11.59
+
+Total
+$127.50
+
+Payment Info
+------------
+
+Mastercard Icon
+
+Mastercard
+
+(=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=
+=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A20000)
+
+$127.50
+
+Shipping Address
+----------------
+
+Alex Citizen
+1 Example St
+Exampleville, VIC 3999
+Australia
+Tel. 0400 000 000
+
+Customer
+--------
+
+Alex Citizen
+1 Example St
+Exampleville, VIC 3999
+Australia
+customer@example.com
+
+You can
+follow the status of your order by clicking the button below:
+
+View Order Status >=20
+( https://www.downies.com/84318159156/orders/REDACTEDTOKEN/authenticate?key=3DREDACTED&syclid=3D00000000-0000-0000-0000-=
+000000000000 )
+
+
+NEW RELEASES
+
+( https://downies.com/collections/new-releases?syclid=3D00000000-0000-0000-=
+0000-000000000000 )
+
+
+SALE=20
+( https://downies.com/collections/sale?syclid=3D00000000-0000-0000-0000-000=
+000000000 )
+
+
+CONTACT US=20
+( https://downies.com/pages/contact-us?syclid=3D00000000-0000-0000-0000-000=
+000000000 )
+
+
+Facebook=20
+( https://www.facebook.com/downies/ )
+Instagram=20
+( https://www.instagram.com/downiescollectables/ )
+TikTok=20
+( https://www.tiktok.com/@downies_collectables )
+
+www.downies.com=20
+( https://www.downies.com?syclid=3D00000000-0000-0000-0000-000000000000&utm=
+_campaign=3Dorder-confirmation-email&utm_content=3Dfooter-website-link&utm_=
+medium=3Demail&utm_source=3DOrderlyEmails )
+
+
+You are
+receiving this email as a customer of Downies Collectables.
+
+Copyright =C2=A9
+2026
+--===============6565083079515938073==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN" "http://www.w=
+3.org/TR/REC-html40/loose.dtd"><html><head></head><body>
+
+ =20
+    <!--[if gte mso 15]>
+      <xml>
+        <o:OfficeDocumentSettings> <o:AllowPNG />
+            <o:PixelsPerInch>96</o:PixelsPerInch> </o:OfficeDocumentSetting=
+s>
+        </xml>
+    <![endif]-->
+    <meta name=3D"viewport" content=3D"width=3Ddevice-width"/>
+    <meta http-equiv=3D"X-UA-Compatible" content=3D"IE=3Dedge"/>
+    <meta name=3D"x-apple-disable-message-reformatting"/>
+    <meta http-equiv=3D"Content-Type" content=3D"text/html; charset=3DUS-AS=
+CII"/>
+    <meta name=3D"color-scheme" content=3D"light"/>
+    <meta name=3D"supported-color-schemes" content=3D"light only"/>
+    <!-- Order confirmation email -->
+    <style type=3D"text/css" data-premailer=3D"ignore">
+      /* What it does: Remove spaces around the email design added by some =
+email clients. */
+        /* Beware: It can remove the padding / Margin and add a background =
+color to the compose a reply window. */
+        html, body {
+          Margin: 0 auto !important;
+          padding: 0 !important;
+          width: 100% !important;
+        }
+        /* What it does: Stops email clients resizing small text. */
+        * {
+          -ms-text-size-adjust: 100%;
+          -webkit-text-size-adjust: 100%;
+          text-rendering: optimizeLegibility;
+        }
+        /* What it does: Forces Outlook.com to display emails full width. */
+        .ExternalClass {
+          width: 100%;
+        }
+        /* What is does: Centers email on Android 4.4 */
+        div[style*=3D"Margin: 16px 0"] {
+            Margin:0 !important;
+        }
+        /* What it does: Stops Outlook from adding extra spacing to tables.=
+ */
+        table,
+        th {
+          mso-table-lspace: 0pt;
+          mso-table-rspace: 0pt;
+        }
+        /* What it does: Fixes Outlook.com line height. */
+        .ExternalClass,
+        .ExternalClass * {
+          line-height: 100% !important;
+        }
+        /* What it does: Fixes webkit padding issue. Fix for Yahoo mail tab=
+le alignment bug. Applies table-layout to the first 2 tables then removes f=
+or anything nested deeper. */
+        table {
+          border-spacing: 0 !important;
+          border-collapse: collapse !important;
+          border: none;
+          Margin: 0 auto;
+          direction: ltr;
+        }
+        div[style*=3D"Margin: 16px 0"] {
+            Margin:0 !important;
+        }
+        /* What it does: Uses a better rendering method when resizing image=
+s in IE. */
+        img {
+          -ms-interpolation-mode:bicubic;
+        }
+        /* What it does: Overrides styles added when Yahoo's auto-senses a =
+link. */
+        .yshortcuts a {
+          border-bottom: none !important;
+        }
+        /* What it does: Overrides blue, underlined link auto-detected by i=
+OS Mail. */
+        /* Create a class for every link style needed; this template needs =
+only one for the link in the footer. */
+        /* What it does: A work-around for email clients meddling in trigge=
+red links. */
+        *[x-apple-data-detectors],  /* iOS */
+        .x-gmail-data-detectors,    /* Gmail */
+        .x-gmail-data-detectors *,
+        .aBn {
+            border-bottom: none !important;
+            cursor: default !important;
+            color: inherit !important;
+            text-decoration: none !important;
+            font-size: inherit !important;
+            font-family: inherit !important;
+            font-weight: inherit !important;
+            line-height: inherit !important;
+        }
+        /* What it does: Overrides blue, underlined link auto-detected by G=
+mail. */
+        u   #body a {
+            color: inherit;
+            text-decoration: none;
+            font-size: inherit;
+            font-family: inherit;
+            font-weight: inherit;
+            line-height: inherit;
+        }
+     =20
+        /* What it does: Prevents Gmail from displaying an download button =
+on large, non-linked images. */
+        .a6S {
+            display: none !important;
+            opacity: 0.01 !important;
+        }
+        /* If the above doesn't work, add a .g-img class to any image in qu=
+estion. */
+        img.g-img   div {
+            display:none !important;
+        }
+        /* What it does: Prevents underlining the button text in Windows 10=
+ */
+        a,
+        a:link,
+        a:visited {
+            color: #162950;
+            text-decoration: none !important;
+        }
+        .header a {
+            color: #83c7f2;
+            text-decoration: none;
+            text-underline: none;
+        }
+        .main a {
+            color: #162950;
+            text-decoration: none;
+            text-underline: none;
+            word-wrap: break-word;
+        }
+        .main .section.customer_and_shipping_address a,
+        .main .section.shipping_address_and_fulfillment_details a {
+            color: #000000;
+            text-decoration: none;
+            text-underline: none;
+            word-wrap: break-word;
+        }
+        .footer a {
+            color: #fafafa;
+            text-transform: none;
+            text-decoration: none;
+            text-underline: none;
+        }
+     =20
+        /* What it does: Overrides styles added images. */
+        img {
+          border: none !important;
+          outline: none !important;
+          text-decoration:none !important;
+        }
+    </style>
+    <!--[if (mso)|(mso 16)]>
+      <style type=3D"text/css" data-premailer=3D"ignore">
+        a {text-decoration: none;}
+      </style>
+    <![endif]-->
+    <!--[if gte mso 9]>
+      <style>
+        li {
+              text-indent: -1em; /* Normalise space between bullets and tex=
+t */
+            }
+      </style>
+    <![endif]-->
+    <style type=3D"text/css" data-premailer=3D"ignore">
+      /* Section specific premailer ignores */
+        td.menu_bar_1 a:hover,
+        td.menu_bar_6 a:hover {
+          color: #162950 !important;
+        }
+        th.related_product_wrapper.first {
+          border-right: 11px solid #f9f9f9;
+        }
+        th.related_product_wrapper.last {
+          border-left: 11px solid #f9f9f9;
+        }
+    </style>
+    <!--[if !mso]><!-->
+  <style type=3D"text/css" data-premailer=3D"ignore">
+  /* What it does: Fixes fonts for Google WebFonts; */
+  [style*=3D"Montserrat"] {
+      font-family: 'Montserrat',Verdana,sans-serif !important;
+  }
+  [style*=3D"Montserrat"] {
+      font-family: 'Montserrat',Verdana,sans-serif !important;
+  }
+  [style*=3D"Montserrat"] {
+      font-family: 'Montserrat',Verdana,sans-serif !important;
+  }
+  [style*=3D"Muli"] {
+      font-family: 'Muli',-apple-system,BlinkMacSystemFont,'Segoe UI',Arial=
+,sans-serif !important;
+  }
+  </style>
+  <link href=3D"https://fonts.googleapis.com/css?family=3DMontserrat:300,40=
+0,700|Muli:400,700|Montserrat:400,700|Montserrat:400,700&amp;subset=3Dlatin=
+-ext" rel=3D"stylesheet" type=3D"text/css" data-premailer=3D"ignore"/>
+<!--<![endif]-->
+      <style type=3D"text/css" data-premailer=3D"ignore">
+        @media only screen and (max-width:480px) {
+                th.column_logo {
+                  text-align: center;
+                  display: block !important;
+                }
+                .logo-mobile-left {
+                    Margin: 0 auto 0 0 !important;
+                }
+                .logo-mobile-right {
+                    Margin: 0 0 0 auto !important;
+                }
+                .logo-mobile-center {
+                    Margin: 0 auto !important;
+                }
+              }
+      </style>
+      <style type=3D"text/css" data-premailer=3D"ignore">
+        /* Media Queries */
+            /* What it does: Removes right gutter in Gmail iOS app */
+            @media only screen and (min-device-width: 375px) and (max-devic=
+e-width: 413px) {
+                /* iPhone 6 and 6  */
+                .container {
+                    min-width: 375px !important;
+                }
+            }
+          /* Main media query for responsive styles */
+          @media only screen and (max-width:480px) {
+            /* What it does: Overrides email-container's desktop width and =
+forces it into a 100% fluid width. */
+            .email-container {
+              width: 100% !important;
+              min-width: 100% !important;
+            }
+            /* What it does: Sets more reasonable mobile line heights */
+            h1, h2, h3 {
+              line-height: 1.4 !important;
+            }
+       =20
+            /* What it does: Forces images to resize to the width of their =
+container. */
+            img.fluid,
+            img.fluid-centered {
+              width: 100% !important;
+              min-width: 100% !important;
+              max-width: 100% !important;
+              height: auto !important;
+              Margin: auto !important;
+              box-sizing: border-box;
+            }
+            /* and center justify these ones. */
+            img.fluid-centered {
+              Margin: auto !important;
+            }
+       =20
+            /* What it does: Forces table cells into full-width rows. */
+            th.stack-column,
+            th.stack-column-left,
+            th.stack-column-center,
+            th.related_product_wrapper,
+            .column_1_of_2,
+            .column_2_of_2 {
+              display: block !important;
+              width: 100% !important;
+              min-width: 100% !important;
+              direction: ltr !important;
+              box-sizing: border-box;
+            }
+            /* and left justify these ones. */
+            th.stack-column-left {
+              text-align: left !important;
+            }
+            /* and center justify these ones. */
+            th.stack-column-center,
+            th.related_product_wrapper {
+              text-align: center !important;
+              border-right: none !important;
+              border-left: none !important;
+            }
+            .column_button,
+            .column_button > table,
+            .column_button > table th {
+              width: 100% !important;
+              text-align: center !important;
+              Margin: 0 !important;
+            }
+            .column_1_of_2 {
+              padding-bottom: 22px !important;
+            }
+            .column_1_of_2 th {
+                padding-right: 0 !important;
+            }
+            .column_2_of_2 th {
+                padding-left:  0 !important;
+            }
+            .column_text_after_button {
+              padding: 0 11px !important;
+            }
+            /* Padding */
+            .section_border {
+              padding-right: 11px !important;
+              padding-left: 11px !important;
+            }
+            .section_content {
+              padding-right: 22px !important;
+              padding-left: 22px !important;
+            }
+            .recommended_products .section_content .related_products_title {
+              padding-right: 22px !important;
+              padding-left: 22px !important;
+            }
+            .recommended_products .section_content {
+              padding-right: 0 !important;
+              padding-left: 0 !important;
+            }
+       =20
+            /* Adjust product images */
+            img.product-image,
+            img.related_product_image {
+                  width: 240px !important;
+                  max-width: 240px !important;
+            }
+            /* Text align adjustments */
+            .column_1_of_2 th p,
+            .column_2_of_2 th p,
+            .order_notes * {
+                text-align: center !important;
+            }
+            .column_text_after_button {
+              text-align: center !important;
+            }
+            .column_text_after_button * {
+              text-align: center !important;
+            }
+            .line-item-description p {
+                text-align: left !important;
+            }
+            .line-item-price p,
+            .line-item-qty p,
+            .line-item-line-price p {
+              text-align: right !important;
+            }
+            h2, h3,
+            .column_1_of_2 th,
+            .column_2_of_2 th {
+              text-align: center !important;
+            }
+            td.order-table-title {
+              text-align: center !important;
+            }
+            /* Padding adjustments */
+            tr.row-border-bottom th.product-image-wrapper {
+              border-bottom: none !important;
+            }
+            th.related_product_wrapper.first,
+            th.related_product_wrapper.last {
+              padding-right: 0 !important;
+              padding-left: 0 !important;
+            }
+            .text_banner th.banner_container {
+              padding: 11px !important;
+            }
+            .mobile_app_download .column_1_of_2 .image_container {
+              padding-bottom: 0 !important;
+            }
+            .mobile_app_download .column_2_of_2 .image_container {
+              padding-top: 0 !important;
+            }
+            .image_with_text th.column_1_of_2 {
+              padding: 22px !important;
+              padding-bottom: 11px !important;
+            }
+            .image_with_text th.column_2_of_2 {
+              padding: 22px !important;
+              padding-top: 11px !important;
+            }
+            .images_in_2_columns th.column_1_of_2 {
+              padding: 0 !important;
+              padding-bottom: 11px !important;
+            }
+            .images_in_2_columns th.column_2_of_2 {
+              padding: 0 !important;
+              padding-top: 11px !important;
+            }
+          }
+      </style>
+      <style type=3D"text/css" data-premailer=3D"ignore">
+        /* Custom Media Queries */
+            @media only screen and (max-width:480px) {
+            }
+      </style>
+   =20
+   =20
+      <!--[if !mso 9]><!-->
+        <div style=3D"display: none; overflow: hidden; line-height: 1px; ma=
+x-height: 0px; max-width: 0px; opacity: 0; mso-hide: all;">Thank you for yo=
+ur purchase, we&#39;ll take it from here. We&#39;ve notified our warehouse =
+team and will update you as soon as your order is shipped.
+        </div>
+        <div id=3D"custom-preview-text" style=3D"display: none; overflow: h=
+idden; line-height: 1px; max-height: 0px; max-width: 0px; opacity: 0; mso-h=
+ide: all;">=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=
+=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=
+=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=
+=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=
+=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=
+=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=
+=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0=CD=8F=E2=
+=80=8C=C2=A0=CD=8F=E2=80=8C=C2=A0</div>
+        <!--<![endif]-->
+       =20
+         =20
+            <!-- COPENHAGEN -->
+            <!-- BEGIN: CONTAINER -->
+            <table class=3D"container container_full" cellpadding=3D"0" cel=
+lspacing=3D"0" border=3D"0" width=3D"100%" style=3D"border-collapse: collap=
+se; min-width: 100%; direction: ltr;" role=3D"presentation" bgcolor=3D"#f9f=
+9f9">
+              <tbody>
+                <tr>
+                  <th valign=3D"top" style=3D"mso-line-height-rule: exactly=
+;">
+                    <center style=3D"width: 100%;">
+                      <table border=3D"0" width=3D"600" cellpadding=3D"0" c=
+ellspacing=3D"0" align=3D"center" style=3D"width: 600px; min-width: 600px; =
+max-width: 600px; direction: ltr; margin: auto;" class=3D"email-container" =
+role=3D"presentation">
+                        <tbody>
+                          <tr>
+                            <th valign=3D"top" class=3D"container_border" s=
+tyle=3D"mso-line-height-rule: exactly;">
+                              <!-- BEGIN : SECTION : HEADER -->
+                              <table class=3D"sections_container header" da=
+ta-id=3D"header" id=3D"section-header" border=3D"0" width=3D"100%" cellpadd=
+ing=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: 100%; dire=
+ction: ltr;" role=3D"presentation" bgcolor=3D"#f9f9f9">
+                                <tbody><tr>
+                                  <td class=3D"" style=3D"mso-line-height-r=
+ule: exactly;" bgcolor=3D"#f9f9f9">
+                                    <table border=3D"0" width=3D"100%" cell=
+padding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: 100%; =
+direction: ltr;" role=3D"presentation">
+                                      <tbody><tr>
+                                        <th class=3D"section_border" style=
+=3D"mso-line-height-rule: exactly; padding: 22px 22px 0;" bgcolor=3D"#f9f9f=
+9">
+                                          <table border=3D"0" width=3D"100%=
+" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: =
+100%; direction: ltr;" role=3D"presentation">
+                                            <tbody><tr>
+                                              <th class=3D"column_logo sect=
+ion_content" style=3D"mso-line-height-rule: exactly; padding: 6px 22px;" al=
+ign=3D"center" bgcolor=3D"#f9f9f9">
+                                                <!-- Logo : BEGIN -->
+                                                <a data-container-width=3D"=
+474 600" href=3D"https://www.downies.com/_t/c/v3/REDACTED" style=3D"color: #83c7f2; text-decoration: none !impor=
+tant; text-underline: none;" target=3D"_blank">
+                                                  <img src=3D"https://cdn.f=
+ilestackcontent.com/api/file/qVU196TQGegsI9GawgjB/convert?fit=3Dmax&amp;w=
+=3D474" class=3D"logo logo-center logo-mobile-center " width=3D"237" border=
+=3D"0" style=3D"width: 237px; height: auto !important; display: block; marg=
+in: 0 auto;"/>
+                                                </a>
+                                                <!-- Logo : END -->
+                                              </th>
+                                            </tr>
+                                          </tbody></table>
+                                        </th>
+                                      </tr>
+                                    </tbody></table>
+                                  </td>
+                                </tr>
+                              </tbody></table>
+                              <!-- END : SECTION : HEADER -->
+                              <!-- BEGIN : SECTION : MAIN -->
+                              <table class=3D"sections_container main" data=
+-id=3D"main" id=3D"section-main" border=3D"0" width=3D"100%" cellpadding=3D=
+"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: 100%; direction:=
+ ltr;" role=3D"presentation" bgcolor=3D"#f9f9f9">
+                                <tbody><tr>
+                                  <td class=3D"" style=3D"mso-line-height-r=
+ule: exactly;" bgcolor=3D"#f9f9f9">
+                                    <table border=3D"0" width=3D"100%" cell=
+padding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: 100%; =
+direction: ltr;" id=3D"mixContainer" role=3D"presentation">
+                                      <!-- BEGIN SECTION: Heading -->
+                                      <tbody><tr id=3D"section-23589752" cl=
+ass=3D"section heading">
+                                        <th class=3D"section_border" style=
+=3D"mso-line-height-rule: exactly; color: #162950; padding: 22px 22px 6px;"=
+ bgcolor=3D"#f9f9f9">
+                                          <table border=3D"0" width=3D"100%=
+" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: =
+100%; direction: ltr; color: #162950;" role=3D"presentation" bgcolor=3D"#f9=
+f9f9">
+                                            <tbody><tr style=3D"color: #162=
+950;" bgcolor=3D"#f9f9f9">
+                                              <th class=3D"section_content"=
+ style=3D"mso-line-height-rule: exactly; color: #162950; padding: 6px 22px;=
+" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                <table cellspacing=3D"0" ce=
+llpadding=3D"0" border=3D"0" width=3D"100%" role=3D"presentation" style=3D"=
+direction: ltr; color: #162950;" bgcolor=3D"#f9f9f9">
+                                                  <tbody><tr style=3D"color=
+: #162950;" bgcolor=3D"#f9f9f9">
+                                                    <th style=3D"mso-line-h=
+eight-rule: exactly; color: #162950;" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                      <h1 data-key=3D"23589=
+752_heading" style=3D"font-family: -apple-system,BlinkMacSystemFont,&#39;Se=
+goe UI&#39;,Arial,&#39;Muli&#39;; font-size: 22px; line-height: 32px; font-=
+weight: 400; color: #162950; text-transform: none; background-color: #f9f9f=
+9; margin: 0;" align=3D"center">ORDER CONFIRMATION</h1>
+                                                    </th>
+                                                  </tr>
+                                                </tbody></table>
+                                              </th>
+                                            </tr>
+                                          </tbody></table>
+                                        </th>
+                                      </tr>
+                                      <!-- END SECTION: Heading -->
+                                      <!-- BEGIN SECTION: Introduction -->
+                                      <tr id=3D"section-23589753" class=3D"=
+section introduction">
+                                        <th class=3D"section_border" style=
+=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9f9f9">
+                                          <table border=3D"0" width=3D"100%=
+" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: =
+100%; direction: ltr;" role=3D"presentation">
+                                            <tbody><tr>
+                                              <th class=3D"section_content"=
+ style=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9=
+f9f9" valign=3D"top">
+                                               =20
+                                                  <p style=3D"mso-line-heig=
+ht-rule: exactly; direction: ltr; font-family: Verdana,san-serif,&#39;Monts=
+errat&#39;; font-size: 15px; line-height: 22px; font-weight: 300; text-tran=
+sform: none; color: #000000; margin: 0;" align=3D"center">
+                                                    <span data-key=3D"23589=
+753_greeting_text" style=3D"text-align: center; direction: ltr; font-family=
+: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22p=
+x; font-weight: 300; text-transform: none; color: #000000;">
+                                                      Hey
+                                                    </span>
+                                                    Alex,
+                                                  </p>
+                                               =20
+                                                <span data-key=3D"23589753_=
+introduction_text" class=3D"text" style=3D"text-align: center; direction: l=
+tr; font-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; l=
+ine-height: 22px; font-weight: 300; text-transform: none; color: #000000;">
+                                                  <p style=3D"mso-line-heig=
+ht-rule: exactly; direction: ltr; font-family: Verdana,san-serif,&#39;Monts=
+errat&#39;; font-size: 15px; line-height: 22px; font-weight: 300; text-tran=
+sform: none; color: #000000; margin: 11px 0 0;" align=3D"center"></p>
+                                                  <p style=3D"mso-line-heig=
+ht-rule: exactly; direction: ltr; font-family: Verdana,san-serif,&#39;Monts=
+errat&#39;; font-size: 15px; line-height: 22px; font-weight: 300; text-tran=
+sform: none; color: #000000; margin: 11px 0 0;" align=3D"center">Thank you =
+for your purchase, we&#39;ll take it from here.=C2=A0</p>
+                                                  <p style=3D"mso-line-heig=
+ht-rule: exactly; direction: ltr; font-family: Verdana,san-serif,&#39;Monts=
+errat&#39;; font-size: 15px; line-height: 22px; font-weight: 300; text-tran=
+sform: none; color: #000000; margin: 11px 0 0;" align=3D"center">We&#39;ve =
+notified our warehouse team and will update you as soon as your order is sh=
+ipped.</p>
+                                                </span>
+                                              </th>
+                                            </tr>
+                                          </tbody></table>
+                                        </th>
+                                      </tr>
+                                      <!-- END SECTION: Introduction -->
+                                      <!-- BEGIN SECTION: Divider -->
+                                      <tr id=3D"section-23589754" class=3D"=
+section divider">
+                                        <th class=3D"section_border" style=
+=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9f9f9">
+                                          <table border=3D"0" width=3D"100%=
+" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: =
+100%; direction: ltr;" role=3D"presentation">
+                                            <tbody><tr>
+                                              <th class=3D"section_content"=
+ style=3D"mso-line-height-rule: exactly; padding: 17px 22px;" bgcolor=3D"#f=
+9f9f9" valign=3D"top">
+                                                <table cellspacing=3D"0" ce=
+llpadding=3D"0" border=3D"0" width=3D"100%" role=3D"presentation" style=3D"=
+direction: ltr;">
+                                                  <tbody><tr>
+                                                    <th style=3D"mso-line-h=
+eight-rule: exactly; border-top-width: 1px; border-top-color: #003767; bord=
+er-top-style: solid;" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                    </th>
+                                                  </tr>
+                                                </tbody></table>
+                                              </th>
+                                            </tr>
+                                          </tbody></table>
+                                        </th>
+                                      </tr>
+                                      <!-- END SECTION: Divider -->
+                                      <!-- BEGIN SECTION: Order Number And =
+Date -->
+                                      <tr id=3D"section-23589755" class=3D"=
+section order_number_and_date">
+                                        <th class=3D"section_border" style=
+=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9f9f9">
+                                          <table border=3D"0" width=3D"100%=
+" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: =
+100%; direction: ltr;" role=3D"presentation">
+                                            <tbody><tr>
+                                              <th class=3D"section_content"=
+ style=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9=
+f9f9" valign=3D"top">
+                                               =20
+                                                  <h2 style=3D"font-family:=
+ Verdana,san-serif,&#39;Montserrat&#39;; color: #162950; font-size: 18px; l=
+ine-height: 20px; font-weight: 400; text-transform: none; margin: 0;" align=
+=3D"center">
+                                                    <span data-key=3D"23589=
+755_order_number">Order No.</span> #4186594
+                                                  </h2>
+                                                  <p class=3D"muted" style=
+=3D"mso-line-height-rule: exactly; direction: ltr; font-family: Verdana,san=
+-serif,&#39;Montserrat&#39;; font-size: 13px; line-height: 22px; font-weigh=
+t: normal; text-transform: none; color: #000000; margin: 0;" align=3D"cente=
+r">23 September, 2026</p>
+                                               =20
+                                              </th>
+                                            </tr>
+                                          </tbody></table>
+                                        </th>
+                                      </tr>
+                                      <!-- END SECTION: Order Number And Da=
+te -->
+                                      <!-- BEGIN SECTION: Products With Pri=
+cing -->
+                                      <tr id=3D"section-23589756" class=3D"=
+section products_with_pricing">
+                                        <th class=3D"section_border" style=
+=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9f9f9">
+                                          <table border=3D"0" width=3D"100%=
+" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: =
+100%; direction: ltr;" role=3D"presentation">
+                                            <tbody><tr>
+                                             =20
+                                                <!-- Bold 1 -->
+                                               =20
+                                               =20
+                                                <!-- end Bold 1 -->
+                                                <th class=3D"section_conten=
+t" style=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#=
+f9f9f9" valign=3D"top">
+                                                  <table class=3D"table_inn=
+er" cellspacing=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%" style=
+=3D"min-width: 100%; direction: ltr;" role=3D"presentation">
+                                                    <tbody><tr>
+                                                      <th class=3D"product_=
+table  table_content" style=3D"mso-line-height-rule: exactly; padding-top: =
+6px; padding-bottom: 6px;" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                        <table cellspacing=
+=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%" style=3D"min-width: 10=
+0%; direction: ltr;" role=3D"presentation">
+                                                          <tbody><tr>
+                                                            <th colspan=3D"=
+2" class=3D"table_main_title" style=3D"mso-line-height-rule: exactly;" bgco=
+lor=3D"#f9f9f9" valign=3D"top">
+                                                              <h3 data-key=
+=3D"23589756_item" style=3D"font-family: Verdana,san-serif,&#39;Montserrat&=
+#39;; color: #162950; font-size: 14px; line-height: 20px; font-weight: 400;=
+ text-transform: none; border-bottom-width: 1px; border-bottom-color: #0037=
+67; border-bottom-style: solid; margin: 0;" align=3D"left">Items ordered</h=
+3>
+                                                            </th>
+                                                          </tr>
+                                                         =20
+                                                           =20
+                                                              <!-- Bold 2 -=
+->
+                                                             =20
+                                                             =20
+                                                             =20
+                                                             =20
+                                                             =20
+                                                               =20
+                                                               =20
+                                                             =20
+                                                              <!-- end Bold=
+ 2 -->
+                                                              <tr class=3D"=
+row-border-bottom">
+                                                                <th class=
+=3D"table-stack product-image-wrapper stack-column-center" width=3D"1" styl=
+e=3D"mso-line-height-rule: exactly; border-bottom-width: 1px; border-bottom=
+-color: #003767; border-bottom-style: solid; padding-top: 11px; padding-bot=
+tom: 11px; padding-right: 11px;" bgcolor=3D"#f9f9f9" valign=3D"middle"><a c=
+lass=3D"product_link" href=3D"https://www.downies.com/_t/c/v3/REDACTED" style=3D"color: #162950; text-decor=
+ation: none !important; text-underline: none; word-wrap: break-word;" targe=
+t=3D"_blank"><img width=3D"140" class=3D"product-image" src=3D"https://cdn.=
+shopify.com/s/files/1/0843/1815/9156/files/42613-1.jpg?v=3D1789081906&amp;w=
+idth=3D280" alt=3D"Australia Bluey Cricket 2027 $1 Colour Silver Proof Coin=
+" style=3D"vertical-align: middle; text-align: center; width: 140px; max-wi=
+dth: 140px; height: auto !important; border-radius: 0px; padding: 0px;"/></=
+a></th>
+                                                                <th class=
+=3D"product-details-wrapper table-stack stack-column" style=3D"mso-line-hei=
+ght-rule: exactly; border-bottom-width: 1px; border-bottom-color: #003767; =
+border-bottom-style: solid; padding-top: 11px; padding-bottom: 11px;" bgcol=
+or=3D"#f9f9f9" valign=3D"middle">
+                                                                  <table ce=
+llspacing=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%" style=3D"min-=
+width: 100%; direction: ltr;" role=3D"presentation">
+                                                                    <tbody>=
+<tr>
+                                                                     =20
+                                                                      <th c=
+lass=3D"line-item-description" style=3D"mso-line-height-rule: exactly; dire=
+ction: ltr; font-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size:=
+ 15px; line-height: 22px; font-weight: 300; text-transform: none; color: #0=
+00000; padding: 11px 6px 11px 0;" align=3D"left" bgcolor=3D"#f9f9f9" valign=
+=3D"top">
+                                                                        <p =
+style=3D"mso-line-height-rule: exactly; direction: ltr; font-family: Verdan=
+a,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22px; font-=
+weight: 300; text-transform: none; color: #000000; margin: 0;" align=3D"lef=
+t">
+                                                                          <=
+a class=3D"product_link" href=3D"https://www.downies.com/_t/c/v3/REDACTED" style=3D"color: #000000; text-de=
+coration: none !important; text-underline: none; word-wrap: break-word; tex=
+t-align: left !important; font-weight: 300;" target=3D"_blank">
+                                                                           =
+ Australia Bluey Cricket 2027 $1 Colour Silver Proof Coin
+                                                                           =
+ </a>
+                                                                           =
+=20
+                                                                           =
+=20
+                                                                           =
+=20
+                                                                           =
+=20
+                                                                          <=
+/p>
+                                                                        </t=
+h>
+                                                                        <th=
+ class=3D"right line-item-qty" width=3D"1" style=3D"mso-line-height-rule: e=
+xactly; white-space: nowrap; padding: 11px 6px 11px 22px;" align=3D"right" =
+bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                                          <=
+p style=3D"mso-line-height-rule: exactly; direction: ltr; font-family: Verd=
+ana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22px; fon=
+t-weight: 300; text-transform: none; color: #000000; margin: 0;" align=3D"r=
+ight">x=C2=A01</p>
+                                                                        </t=
+h>
+                                                                        <th=
+ class=3D"right line-item-line-price" width=3D"1" style=3D"mso-line-height-=
+rule: exactly; white-space: nowrap; padding: 11px 0 11px 22px;" align=3D"ri=
+ght" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                                          <=
+p style=3D"mso-line-height-rule: exactly; direction: ltr; font-family: Verd=
+ana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22px; fon=
+t-weight: 300; text-transform: none; color: #000000; margin: 0;" align=3D"r=
+ight">
+                                                                           =
+ $112.50
+                                                                          <=
+/p>
+                                                                        </t=
+h>
+                                                                      </tr>
+                                                                    </tbody=
+></table>
+                                                                  </th>
+                                                                </tr>
+                                                             =20
+                                                           =20
+                                                          </tbody></table>
+                                                        </th>
+                                                      </tr>
+                                                      <tr>
+                                                        <th class=3D"pricin=
+g_table table_content" style=3D"mso-line-height-rule: exactly; padding-top:=
+ 6px; padding-bottom: 0px;" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                          <table cellspacin=
+g=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%" style=3D"min-width: 1=
+00%; direction: ltr;" role=3D"presentation">
+                                                           =20
+                                                            <tbody><tr>
+                                                              <th class=3D"=
+table-title" data-key=3D"23589756_subtotal" style=3D"mso-line-height-rule: =
+exactly; direction: ltr; font-family: Verdana,san-serif,&#39;Montserrat&#39=
+;; font-size: 15px; line-height: 22px; font-weight: 300; text-transform: no=
+ne; color: #000000; width: 65%; padding: 6px 0;" align=3D"left" bgcolor=3D"=
+#f9f9f9" valign=3D"top">Subtotal</th>
+                                                              <th class=3D"=
+table-text" style=3D"mso-line-height-rule: exactly; direction: ltr; font-fa=
+mily: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height:=
+ 22px; font-weight: 300; text-transform: none; color: #000000; width: 35%; =
+padding: 6px 0;" align=3D"right" bgcolor=3D"#f9f9f9" valign=3D"middle">$112=
+.50</th>
+                                                            </tr>
+                                                           =20
+                                                              <tr>
+                                                                <th class=
+=3D"table-title" style=3D"mso-line-height-rule: exactly; direction: ltr; fo=
+nt-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-he=
+ight: 22px; font-weight: 300; text-transform: none; color: #000000; width: =
+65%; padding: 6px 0;" align=3D"left" bgcolor=3D"#f9f9f9" valign=3D"top">Sta=
+ndard</th>
+                                                                <th class=
+=3D"table-text" style=3D"mso-line-height-rule: exactly; direction: ltr; fon=
+t-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-hei=
+ght: 22px; font-weight: 300; text-transform: none; color: #000000; width: 3=
+5%; padding: 6px 0;" align=3D"right" bgcolor=3D"#f9f9f9" valign=3D"middle">=
+$15.00</th>
+                                                              </tr>
+                                                           =20
+                                                           =20
+                                                           =20
+                                                           =20
+                                                              <tr>
+                                                                <th class=
+=3D"table-title" data-key=3D"23589756_total_tax" style=3D"mso-line-height-r=
+ule: exactly; direction: ltr; font-family: Verdana,san-serif,&#39;Montserra=
+t&#39;; font-size: 15px; line-height: 22px; font-weight: 300; text-transfor=
+m: none; color: #000000; width: 65%; padding: 6px 0;" align=3D"left" bgcolo=
+r=3D"#f9f9f9" valign=3D"top">Sales Tax</th>
+                                                                <th class=
+=3D"table-text" style=3D"mso-line-height-rule: exactly; direction: ltr; fon=
+t-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-hei=
+ght: 22px; font-weight: 300; text-transform: none; color: #000000; width: 3=
+5%; padding: 6px 0;" align=3D"right" bgcolor=3D"#f9f9f9" valign=3D"middle">
+                                                                  $11.59</t=
+h>
+                                                              </tr>
+                                                           =20
+                                                            <tr class=3D"pr=
+icing_table-total-row">
+                                                              <th class=3D"=
+table-title" data-key=3D"23589756_total" style=3D"mso-line-height-rule: exa=
+ctly; direction: ltr; font-family: Verdana,san-serif,&#39;Montserrat&#39;; =
+font-size: 15px; line-height: 22px; font-weight: 300; text-transform: none;=
+ color: #000000; width: 65%; padding: 6px 0;" align=3D"left" bgcolor=3D"#f9=
+f9f9" valign=3D"top">Total</th>
+                                                              <th class=3D"=
+table-text" style=3D"mso-line-height-rule: exactly; direction: ltr; font-fa=
+mily: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height:=
+ 22px; font-weight: 300; text-transform: none; color: #000000; width: 35%; =
+padding: 6px 0;" align=3D"right" bgcolor=3D"#f9f9f9" valign=3D"middle">$127=
+.50</th>
+                                                            </tr>
+                                                           =20
+                                                           =20
+                                                           =20
+                                                          </tbody></table>
+                                                        </th>
+                                                      </tr>
+                                                    </tbody></table>
+                                                  </th>
+                                               =20
+                                              </tr>
+                                            </tbody></table>
+                                          </th>
+                                        </tr>
+                                        <!-- END SECTION: Products With Pri=
+cing -->
+                                        <!-- BEGIN SECTION: Payment Info -->
+                                        <tr id=3D"section-23589757" class=
+=3D"section payment_info">
+                                          <th class=3D"section_border" styl=
+e=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9f9f9">
+                                            <table border=3D"0" width=3D"10=
+0%" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width=
+: 100%; direction: ltr;" role=3D"presentation">
+                                              <tbody><tr>
+                                                <th class=3D"section_conten=
+t" style=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#=
+f9f9f9" valign=3D"top">
+                                                  <table class=3D"table_inn=
+er" cellspacing=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%" style=
+=3D"min-width: 100%; direction: ltr;" role=3D"presentation">
+                                                    <!-- PAYMENT INFO -->
+                                                   =20
+                                                   =20
+                                                     =20
+                                                     =20
+                                                   =20
+                                                   =20
+                                                      <tbody><tr>
+                                                        <th colspan=3D"2" s=
+tyle=3D"mso-line-height-rule: exactly;" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                          <h3 data-key=3D"2=
+3589757_payment_info" style=3D"font-family: Verdana,san-serif,&#39;Montserr=
+at&#39;; color: #162950; font-size: 14px; line-height: 20px; font-weight: 4=
+00; text-transform: none; border-bottom-width: 1px; border-bottom-color: #0=
+03767; border-bottom-style: solid; margin: 0;" align=3D"left">Payment Info<=
+/h3>
+                                                        </th>
+                                                      </tr>
+                                                     =20
+                                                       =20
+                                                       =20
+                                                       =20
+                                                       =20
+                                                       =20
+                                                       =20
+                                                        <!-- PAYMENT METHOD=
+ IMAGE -->
+                                                       =20
+                                                       =20
+                                                       =20
+                                                        <tr>
+                                                          <th class=3D"tabl=
+e-title" style=3D"mso-line-height-rule: exactly; direction: ltr; font-famil=
+y: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22=
+px; font-weight: 300; text-transform: none; color: #000000; width: 65%; pad=
+ding: 6px 0;" align=3D"left" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                            <table cellspac=
+ing=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%" style=3D"min-width:=
+ 100%; direction: ltr;" role=3D"presentation">
+                                                              <tbody><tr>
+                                                                <th valign=
+=3D"middle" width=3D"40" style=3D"mso-line-height-rule: exactly; direction:=
+ ltr; font-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px;=
+ line-height: 22px; font-weight: 300; text-transform: none; color: #000000;=
+ padding: 6px 11px 6px 0;" align=3D"left" bgcolor=3D"#f9f9f9">
+                                                                  <img widt=
+h=3D"40" style=3D"width: 40px; vertical-align: middle; height: auto !import=
+ant;" alt=3D"Mastercard Icon" src=3D"https://www.orderlyemails.com/mobile-r=
+eceipt-mastercard.png"/>
+                                                                </th>
+                                                                <th style=
+=3D"mso-line-height-rule: exactly; direction: ltr; font-family: Verdana,san=
+-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22px; font-weigh=
+t: 300; text-transform: none; color: #000000; padding: 6px 0;" align=3D"lef=
+t" bgcolor=3D"#f9f9f9" valign=3D"middle">
+                                                                 =20
+                                                                    Masterc=
+ard
+                                                                 =20
+                                                                 =20
+                                                                    <span c=
+lass=3D"table-muted" style=3D"font-size: 13px; font-weight: normal; color: =
+#000000;"> (=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=
+=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A2=E2=80=A20000)</span>
+                                                                 =20
+                                                                </th>
+                                                              </tr>
+                                                            </tbody></table>
+                                                          </th>
+                                                          <th class=3D"tabl=
+e-text" style=3D"mso-line-height-rule: exactly; direction: ltr; font-family=
+: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22p=
+x; font-weight: 300; text-transform: none; color: #000000; width: 35%; padd=
+ing: 11px 0;" align=3D"right" bgcolor=3D"#f9f9f9" valign=3D"middle">
+                                                            $127.50
+                                                            </th>
+                                                          </tr>
+                                                       =20
+                                                     =20
+                                                    </tbody></table>
+                                                  </th>
+                                                </tr>
+                                              </tbody></table>
+                                            </th>
+                                          </tr>
+                                          <!-- END SECTION: Payment Info -->
+                                          <!-- BEGIN SECTION: Customer And =
+Shipping Address -->
+                                          <tr id=3D"section-23589758" class=
+=3D"section customer_and_shipping_address">
+                                            <th class=3D"section_border" st=
+yle=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9f9f=
+9">
+                                              <table border=3D"0" width=3D"=
+100%" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-wid=
+th: 100%; direction: ltr;" role=3D"presentation">
+                                                <tbody><tr>
+                                                  <!-- BEGIN : 2 COLUMNS : =
+BILL_TO -->
+                                                  <th class=3D"section_cont=
+ent" style=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D=
+"#f9f9f9" valign=3D"top">
+                                                    <table border=3D"0" wid=
+th=3D"100%" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"m=
+in-width: 100%; direction: ltr;" role=3D"presentation">
+                                                      <tbody><tr>
+                                                        <!-- BEGIN : Column=
+ 1 of 2 : BILL_TO -->
+                                                        <th width=3D"50%" c=
+lass=3D"column_1_of_2 column_bill_to " style=3D"mso-line-height-rule: exact=
+ly;" align=3D"left" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                          <table align=3D"c=
+enter" border=3D"0" width=3D"100%" cellpadding=3D"0" cellspacing=3D"0" styl=
+e=3D"min-width: 100%; direction: ltr;" role=3D"presentation">
+                                                           =20
+                                                             =20
+                                                                <tbody><tr>
+                                                                  <th style=
+=3D"mso-line-height-rule: exactly; padding-right: 11px;" align=3D"left" bgc=
+olor=3D"#f9f9f9" valign=3D"top">
+                                                                    <h3 dat=
+a-key=3D"23589758_ship_to" style=3D"font-family: Verdana,san-serif,&#39;Mon=
+tserrat&#39;; color: #162950; font-size: 14px; line-height: 20px; font-weig=
+ht: 400; text-transform: none; margin: 0;" align=3D"left">Shipping Address<=
+/h3>
+                                                                  </th>
+                                                                </tr>
+                                                                <tr>
+                                                                  <th class=
+=3D"shipping_address " style=3D"mso-line-height-rule: exactly; padding-righ=
+t: 11px;" align=3D"left" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                                    <p styl=
+e=3D"mso-line-height-rule: exactly; direction: ltr; font-family: Verdana,sa=
+n-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22px; font-weig=
+ht: 300; text-transform: none; color: #000000; margin: 0;" align=3D"left">A=
+lex Citizen<br/>1 Example St<br/>Exampleville, VIC 3999<br/>Australia<br/><=
+span data-key=3D"23589758_tel" style=3D"text-align: center; direction: ltr;=
+ font-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line=
+-height: 22px; font-weight: 300; text-transform: none; color: #000000;">Tel=
+.</span> <span style=3D"color: inherit !important; text-decoration: none !i=
+mportant; text-align: center; direction: ltr; font-family: Verdana,san-seri=
+f,&#39;Montserrat&#39;; font-size: 15px; line-height: 22px; font-weight: 30=
+0; text-transform: none;">0400 000 000</span><br/></p>
+                                                                  </th>
+                                                                </tr>
+                                                               =20
+                                                             =20
+                                                           =20
+                                                          </tbody></table>
+                                                        </th>
+                                                        <!-- END : Column 1=
+ of 2 : BILL_TO -->
+                                                        <!-- BEGIN : Column=
+ 2 of 2 : SHIP_TO -->
+                                                        <th width=3D"50%" c=
+lass=3D"column_2_of_2 column_ship_to " style=3D"mso-line-height-rule: exact=
+ly;" align=3D"right" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                          <table align=3D"c=
+enter" border=3D"0" width=3D"100%" cellpadding=3D"0" cellspacing=3D"0" styl=
+e=3D"min-width: 100%; direction: ltr;" role=3D"presentation">
+                                                           =20
+                                                             =20
+                                                                <tbody><tr>
+                                                                  <th style=
+=3D"mso-line-height-rule: exactly; padding-left: 11px;" align=3D"right" bgc=
+olor=3D"#f9f9f9" valign=3D"top">
+                                                                    <h3 dat=
+a-key=3D"23589758_bill_to" style=3D"font-family: Verdana,san-serif,&#39;Mon=
+tserrat&#39;; color: #162950; font-size: 14px; line-height: 20px; font-weig=
+ht: 400; text-transform: none; margin: 0;" align=3D"right">Customer</h3>
+                                                                  </th>
+                                                                </tr>
+                                                             =20
+                                                              <tr>
+                                                                <th class=
+=3D"billing_address " style=3D"mso-line-height-rule: exactly; padding-left:=
+ 11px;" align=3D"right" bgcolor=3D"#f9f9f9" valign=3D"top">
+<p style=3D"mso-line-height-rule: exactly; direction: ltr; font-family: Ver=
+dana,san-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22px; fo=
+nt-weight: 300; text-transform: none; color: #000000; margin: 0;" align=3D"=
+right">Alex Citizen<br/>1 Example St<br/>Exampleville, VIC 3999<br/>Austral=
+ia<br/><a href=3D"mailto:customer@example.com" style=3D"color: #162950; tex=
+t-decoration: none !important; text-underline: none; word-wrap: break-word;=
+">customer@example.com</a>
+                                                                  </p>
+                                                                </th>
+                                                              </tr>
+                                                           =20
+                                                          </tbody></table>
+                                                        </th>
+                                                        <!-- END : Column 2=
+ of 2 : SHIP_TO -->
+                                                      </tr>
+                                                    </tbody></table>
+                                                  </th>
+                                                  <!-- END : 2 COLUMNS : SH=
+IP_TO -->
+                                                </tr>
+                                              </tbody></table>
+                                            </th>
+                                          </tr>
+                                          <!-- END SECTION: Customer And Sh=
+ipping Address -->
+                                          <!-- BEGIN SECTION: Order Notes -=
+->
+                                          <tr id=3D"section-23589759" class=
+=3D"section order_notes">
+                                            <th class=3D"section_border" st=
+yle=3D"mso-line-height-rule: exactly; padding: 6px 22px;" align=3D"left" bg=
+color=3D"#f9f9f9">
+                                              <table border=3D"0" width=3D"=
+100%" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-wid=
+th: 100%; direction: ltr; text-align: left;" role=3D"presentation">
+                                                <tbody><tr style=3D"" align=
+=3D"left">
+                                                 =20
+                                                    <th class=3D"empty" sty=
+le=3D"mso-line-height-rule: exactly;" align=3D"left" bgcolor=3D"#f9f9f9" va=
+lign=3D"top">
+                                                    </th>
+                                                 =20
+                                                </tr>
+                                              </tbody></table>
+                                            </th>
+                                          </tr>
+                                          <!-- END SECTION: Order Notes -->
+                                          <!-- BEGIN SECTION: Divider -->
+                                          <tr id=3D"section-23589760" class=
+=3D"section divider">
+                                            <th class=3D"section_border" st=
+yle=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D"#f9f9f=
+9">
+                                              <table border=3D"0" width=3D"=
+100%" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-wid=
+th: 100%; direction: ltr;" role=3D"presentation">
+                                                <tbody><tr>
+                                                  <th class=3D"section_cont=
+ent" style=3D"mso-line-height-rule: exactly; padding: 17px 22px;" bgcolor=
+=3D"#f9f9f9" valign=3D"top">
+                                                    <table cellspacing=3D"0=
+" cellpadding=3D"0" border=3D"0" width=3D"100%" role=3D"presentation" style=
+=3D"direction: ltr;">
+                                                      <tbody><tr>
+                                                        <th style=3D"mso-li=
+ne-height-rule: exactly; border-top-width: 1px; border-top-color: #003767; =
+border-top-style: solid;" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                        </th>
+                                                      </tr>
+                                                    </tbody></table>
+                                                  </th>
+                                                </tr>
+                                              </tbody></table>
+                                            </th>
+                                          </tr>
+                                          <!-- END SECTION: Divider -->
+                                          <!-- BEGIN SECTION: Order Status =
+Button -->
+                                          <tr id=3D"section-23589761" class=
+=3D"section order_status_button">
+                                            <th class=3D"section_border" st=
+yle=3D"mso-line-height-rule: exactly; padding: 6px 22px 22px;" bgcolor=3D"#=
+f9f9f9">
+                                              <table border=3D"0" width=3D"=
+100%" cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-wid=
+th: 100%; direction: ltr;" role=3D"presentation">
+                                                <tbody><tr>
+                                                  <th class=3D"section_cont=
+ent" style=3D"mso-line-height-rule: exactly; padding: 6px 22px;" bgcolor=3D=
+"#f9f9f9" valign=3D"top">
+                                                    <table cellspacing=3D"0=
+" cellpadding=3D"0" border=3D"0" width=3D"100%" style=3D"direction: ltr;">
+                                                      <tbody><tr>
+                                                        <th class=3D"sides =
+column_text_before_button" data-key=3D"23589761_text_before_button" style=
+=3D"mso-line-height-rule: exactly; direction: ltr; font-family: Verdana,san=
+-serif,&#39;Montserrat&#39;; font-size: 15px; line-height: 22px; font-weigh=
+t: 300; text-transform: none; color: #000000; padding-bottom: 11px;" align=
+=3D"center" bgcolor=3D"#f9f9f9" valign=3D"top">You can follow the status of=
+ your order by clicking the button below:
+                                                        </th>
+                                                      </tr>
+                                                      <!-- Button : BEGIN -=
+->
+                                                      <tr>
+                                                        <th class=3D"sides =
+column_button button1" style=3D"mso-line-height-rule: exactly; margin: 0; p=
+adding: 11px 0;" align=3D"center" bgcolor=3D"#f9f9f9" valign=3D"top">
+                                                          <table cellspacin=
+g=3D"0" cellpadding=3D"0" border=3D"0" class=3D"button" role=3D"presentatio=
+n" style=3D"direction: ltr; text-align: center; margin: 0 auto;" bgcolor=3D=
+"transparent">
+                                                            <tbody><tr>
+                                                              <th class=3D"=
+button-inner" style=3D"mso-line-height-rule: exactly; border-radius: 5px;" =
+align=3D"center" bgcolor=3D"#003767" valign=3D"top">
+                                                                <a class=3D=
+"button-link" href=3D"https://www.downies.com/_t/c/v3/REDACTED" style=3D"color: #fffff=
+f !important; text-decoration: none !important; text-underline: none; word-=
+wrap: break-word; line-height: 15px; font-family: Verdana,san-serif,&#39;Mo=
+ntserrat&#39;; font-size: 15px; font-weight: 300; text-transform: none; tex=
+t-align: center; display: block; background-color: #003767; border-radius: =
+5px; padding: 1px 20px; border: 15px solid #003767;" target=3D"_blank"><spa=
+n class=3D"text-on-button" style=3D"line-height: 15px; color: #ffffff; font=
+-weight: 300; text-decoration: none; text-underline: none; letter-spacing: =
+0.5px;"><!--[if mso]>=C2=A0=C2=A0=C2=A0=C2=A0<![endif]--><span class=3D"tex=
+t-on-button-inner" data-key=3D"23589761_text_on_button" style=3D"line-heigh=
+t: 15px; color: #ffffff; font-weight: 300; text-decoration: none; text-unde=
+rline: none; letter-spacing: 0.5px;">View Order Status &gt;</span><!--[if m=
+so]>=C2=A0=C2=A0=C2=A0=C2=A0<![endif]--></span></a>
+                                                              </th>
+                                                            </tr>
+                                                          </tbody></table>
+                                                        </th>
+                                                      </tr>
+                                                      <!-- Button : END -->
+                                                    </tbody></table>
+                                                  </th>
+                                                </tr>
+                                              </tbody></table>
+                                            </th>
+                                          </tr>
+                                          <!-- END SECTION: Order Status Bu=
+tton -->
+                                          <tr data-id=3D"link-list" class=
+=3D"section">
+                                            <td class=3D"menu_bar menu_bar_=
+6" style=3D"mso-line-height-rule: exactly; padding: 22px 0;" bgcolor=3D"#f9=
+f9f9">
+                                              <table class=3D"table_menu_ba=
+r" border=3D"0" width=3D"100%" cellpadding=3D"0" cellspacing=3D"0" role=3D"=
+presentation" style=3D"direction: ltr; text-align: center;">
+                                                <tbody><tr style=3D"" align=
+=3D"center">
+                                                  <th class=3D"menu_bar_ite=
+m first" style=3D"width: 33%; mso-line-height-rule: exactly; font-family: V=
+erdana,san-serif,&#39;Montserrat&#39;; font-size: 13px; font-weight: 300; l=
+ine-height: 22px; color: #000000; text-transform: uppercase; border-right-w=
+idth: 1px; border-right-color: #003767; border-right-style: solid; border-l=
+eft-width: 1px; border-left-color: #003767; border-left-style: none;" align=
+=3D"center" bgcolor=3D"#f9f9f9">
+                                                    <a href=3D"https://www.=
+downies.com/_t/c/v3/REDACTED" style=3D"color: #000000; text-decoration: none !important; t=
+ext-underline: none; word-wrap: break-word; text-align: center !important; =
+font-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 13px; font-=
+weight: 300; line-height: 22px; text-transform: uppercase;" target=3D"_blan=
+k">
+                                                      NEW RELEASES
+                                                    </a>
+                                                  </th>
+                                                  <th class=3D"menu_bar_ite=
+m" style=3D"width: 33%; mso-line-height-rule: exactly; font-family: Verdana=
+,san-serif,&#39;Montserrat&#39;; font-size: 13px; font-weight: 300; line-he=
+ight: 22px; color: #000000; text-transform: uppercase; border-right-width: =
+1px; border-right-color: #003767; border-right-style: solid; border-left-wi=
+dth: 1px; border-left-color: #003767; border-left-style: solid;" align=3D"c=
+enter" bgcolor=3D"#f9f9f9">
+                                                    <a href=3D"https://www.=
+downies.com/_t/c/v3/REDACTED" style=3D"color: #000000; text-decoration: none !important; text-=
+underline: none; word-wrap: break-word; text-align: center !important; font=
+-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 13px; font-weig=
+ht: 300; line-height: 22px; text-transform: uppercase;" target=3D"_blank">
+                                                      SALE
+                                                    </a>
+                                                  </th>
+                                                  <th class=3D"menu_bar_ite=
+m last" style=3D"width: 33%; mso-line-height-rule: exactly; font-family: Ve=
+rdana,san-serif,&#39;Montserrat&#39;; font-size: 13px; font-weight: 300; li=
+ne-height: 22px; color: #000000; text-transform: uppercase; border-right-wi=
+dth: 1px; border-right-color: #003767; border-right-style: none; border-lef=
+t-width: 1px; border-left-color: #003767; border-left-style: solid;" align=
+=3D"center" bgcolor=3D"#f9f9f9">
+                                                    <a href=3D"https://www.=
+downies.com/_t/c/v3/REDACTED" style=3D"color: #000000; text-decoration: none !important; text-=
+underline: none; word-wrap: break-word; text-align: center !important; font=
+-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 13px; font-weig=
+ht: 300; line-height: 22px; text-transform: uppercase;" target=3D"_blank">
+                                                      CONTACT US
+                                                    </a>
+                                                  </th>
+                                                </tr>
+                                              </tbody></table>
+                                            </td>
+                                          </tr>
+                                        </tbody></table>
+                                      </td>
+                                    </tr>
+                                  </tbody></table>
+                                  <!-- END : SECTION : MAIN -->
+                                  <!-- BEGIN : SECTION : FOOTER -->
+                                  <table class=3D"sections_container footer=
+" data-id=3D"footer" id=3D"section-footer" border=3D"0" width=3D"100%" cell=
+padding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: 100%; =
+direction: ltr;" role=3D"presentation" bgcolor=3D"#003767">
+                                    <tbody><tr style=3D"" align=3D"center">
+                                      <td class=3D"section_border" style=3D=
+"mso-line-height-rule: exactly; padding: 33px 22px 22px;" align=3D"center" =
+bgcolor=3D"#003767">
+                                        <table border=3D"0" width=3D"100%" =
+cellpadding=3D"0" cellspacing=3D"0" align=3D"center" style=3D"min-width: 10=
+0%; direction: ltr; text-align: center;" role=3D"presentation">
+                                          <tbody><tr style=3D"" align=3D"ce=
+nter">
+                                            <th class=3D"column_social" dat=
+a-id=3D"social" style=3D"mso-line-height-rule: exactly;" align=3D"center" b=
+gcolor=3D"#003767">
+                                              <table border=3D"0" width=3D"=
+100%" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentation" style=3D"di=
+rection: ltr; text-align: center;">
+                                                <!-- Store Address : BEGIN =
+-->
+                                                <tbody><tr style=3D"" align=
+=3D"center">
+                                                  <th class=3D"
+        column_shop_social_icons
+        table_content
+      " width=3D"100%" style=3D"mso-line-height-rule: exactly; padding-top:=
+ 6px; padding-bottom: 6px;" align=3D"center" bgcolor=3D"#003767">
+                                                    <a class=3D"social-link=
+" href=3D"https://www.downies.com/_t/c/v3/REDACTED" style=3D"color: #fafafa; text-dec=
+oration: none !important; text-underline: none; font-size: 12px; text-align=
+: center;" target=3D"_blank" title=3D"Facebook">
+                                                      <img width=3D"26" cla=
+ss=3D"social-icons" alt=3D"Facebook" src=3D"https://www.orderlyemails.com/f=
+acebook_2.png" style=3D"width: 26px; height: auto !important; vertical-alig=
+n: middle; text-align: center; padding: 11px;"/>
+                                                    </a>
+                                                    <a class=3D"social-link=
+" href=3D"https://www.downies.com/_t/c/v3/REDACTED" style=3D"color: #fa=
+fafa; text-decoration: none !important; text-underline: none; font-size: 12=
+px; text-align: center;" target=3D"_blank" title=3D"Instagram">
+                                                      <img width=3D"26" cla=
+ss=3D"social-icons" alt=3D"Instagram" src=3D"https://www.orderlyemails.com/=
+instagram_2.png" style=3D"width: 26px; height: auto !important; vertical-al=
+ign: middle; text-align: center; padding: 11px;"/>
+                                                    </a>
+                                                    <a class=3D"social-link=
+" href=3D"https://www.downies.com/_t/c/v3/REDACTED" style=3D"color:=
+ #fafafa; text-decoration: none !important; text-underline: none; font-size=
+: 12px; text-align: center;" target=3D"_blank" title=3D"TikTok">
+                                                      <img width=3D"26" cla=
+ss=3D"social-icons" alt=3D"TikTok" src=3D"https://www.orderlyemails.com/tik=
+tok_2.png" style=3D"width: 26px; height: auto !important; vertical-align: m=
+iddle; text-align: center; padding: 11px;"/>
+                                                    </a>
+                                                  </th>
+                                                </tr>
+                                              </tbody></table>
+                                            </th>
+                                          </tr>
+                                          <tr style=3D"" align=3D"center">
+                                            <th class=3D"section_content" d=
+ata-id=3D"store-info" style=3D"mso-line-height-rule: exactly; padding: 6px =
+22px;" align=3D"center" bgcolor=3D"#003767">
+                                              <table border=3D"0" width=3D"=
+100%" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentation" style=3D"di=
+rection: ltr; text-align: center;">
+                                                <!-- Store Website : BEGIN =
+-->
+                                                <tbody><tr style=3D"" align=
+=3D"center">
+                                                  <th class=3D"column_shop_=
+block1 table_content" width=3D"100%" style=3D"mso-line-height-rule: exactly=
+; padding-top: 6px; padding-bottom: 22px; font-family: Verdana,san-serif,&#=
+39;Montserrat&#39;; font-size: 12px; line-height: 18px; font-weight: 400; c=
+olor: #faf7f7; text-transform: none;" align=3D"center" bgcolor=3D"#003767">
+                                                    <a data-key=3D"section_=
+shop_block1" href=3D"https://www.downies.com/_t/c/v3/REDACTED" style=3D"color: #fafafa; text=
+-decoration: none !important; text-underline: none; font-size: 12px; font-w=
+eight: 400; text-transform: none; text-align: center;" target=3D"_blank">ww=
+w.downies.com</a>
+                                                  </th>
+                                                </tr>
+                                                <!-- Store Website : END -->
+                                                <!-- Store Address : BEGIN =
+-->
+                                                <tr style=3D"" align=3D"cen=
+ter">
+                                                  <th class=3D"column_shop_=
+block2 table_content" data-key=3D"section_shop_block2" width=3D"100%" style=
+=3D"mso-line-height-rule: exactly; padding-top: 6px; padding-bottom: 6px; f=
+ont-family: Verdana,san-serif,&#39;Montserrat&#39;; font-size: 12px; line-h=
+eight: 18px; font-weight: 400; color: #faf7f7; text-transform: none;" align=
+=3D"center" bgcolor=3D"#003767">
+                                                    You are receiving this =
+email as a customer of Downies Collectables.<br style=3D"text-align: center=
+;"/>
+                                                    <br style=3D"text-align=
+: center;"/>
+                                                    Copyright =C2=A9 2026
+                                                  </th>
+                                                </tr>
+                                                <!-- Store Address : END -->
+                                              </tbody></table>
+                                            </th>
+                                          </tr>
+                                          <tr style=3D"" align=3D"center">
+                                            <th height=3D"1" border=3D"0" s=
+tyle=3D"height: 1px; line-height: 1px; font-size: 1px; mso-line-height-rule=
+: exactly; padding: 0;" align=3D"center" bgcolor=3D"#003767">
+                                              <img id=3D"open-image" src=3D=
+"https://www.downies.com/tools/emails/open/order-confirmation/1" alt=3D"" w=
+idth=3D"1" height=3D"1" border=3D"0" style=3D"text-align: center;"/>
+                                            </th>
+                                          </tr>
+                                        </tbody></table>
+                                      </td>
+                                    </tr>
+                                  </tbody></table>
+                                  <!-- END : SECTION : FOOTER -->
+                                </th>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </center>
+                      </th>
+                    </tr>
+                  </tbody>
+                </table>
+                <!-- END : CONTAINER -->
+             =20
+           =20
+</body></html>
+--===============6565083079515938073==--

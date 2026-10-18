@@ -177,4 +177,4 @@ def test_unmatched_email_is_flagged_for_review_not_dropped(db):
     assert not added
     failures = db.get_parse_failures()
     assert len(failures) == 1
-    assert failures[0]["email_uid"] == "Target:202"
+    assert failures[0]["email_uid"] == f"Target:{ep.email_key(msg, '202')}"

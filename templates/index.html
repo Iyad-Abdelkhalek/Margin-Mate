@@ -93,6 +93,7 @@
       <p class="nav-feeds-label">Bring in</p>
       <div class="nav-email-status">
         <span id="email-chip" class="email-chip idle">● Idle</span>
+        <span id="email-last-import" class="email-last-import"></span>
       </div>
       <div class="nav-sync-btns">
         <button class="nav-sync-btn" onclick="App.checkEmailsToday()" title="Scan today's order emails">⟳ Today</button>
@@ -260,6 +261,16 @@
         <div class="page-head-right" id="inv-action-btn"></div>
       </div>
       <div class="stat-row" id="inv-stats"></div>
+      <!-- Filters the cards as you type; kept outside the list so a refresh
+           (a sale, a write-off) redraws the cards without losing the search. -->
+      <div class="inv-search">
+        <svg class="inv-search-icon" width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <input id="inv-search" class="input" type="search" autocomplete="off" spellcheck="false"
+               placeholder="Search inventory — product or retailer (ETB, UPC work too)"
+               aria-label="Search inventory"
+               oninput="App._invSearch(this.value)" onkeydown="App._invSearchKey(event)" />
+        <span id="inv-search-count" class="inv-search-count"></span>
+      </div>
       <div id="inventory-list"></div>
     </div>
 
@@ -272,6 +283,16 @@
         </div>
       </div>
       <div class="stat-row" id="sales-stats"></div>
+      <!-- Outside the list for the same reason as the inventory search: a new
+           sale redraws the cards without losing what was typed. -->
+      <div class="inv-search">
+        <svg class="inv-search-icon" width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <input id="sales-search" class="input" type="search" autocomplete="off" spellcheck="false"
+               placeholder="Search sales — product, platform, buyer or order number (ETB, UPC work too)"
+               aria-label="Search sales"
+               oninput="App._salesSearch(this.value)" onkeydown="App._salesSearchKey(event)" />
+        <span id="sales-search-count" class="inv-search-count"></span>
+      </div>
       <div id="sales-list2"></div>
     </div>
 
@@ -365,7 +386,11 @@
             <option>Packaging</option>
             <option>Platform Fees</option>
             <option>Subscriptions</option>
+            <option>Whop</option>
+            <option>Proxies</option>
+            <option>Bots</option>
             <option>Equipment</option>
+            <option>Stock write-off</option>
             <option>Other</option>
           </select>
           <button class="btn btn-primary" onclick="App.openExpenseModal()">+ Add Expense</button>
@@ -473,6 +498,13 @@
             <span id="ebay-reconnect-reason"></span>
             Your refresh token stopped working, so syncing has paused — click
             <em>Connect Account</em> above to grant access again.
+          </div>
+
+          <div id="ebay-postage-banner" class="banner banner-warn" style="display:none;margin-top:10px">
+            <strong>Reconnect eBay once for postage.</strong>
+            Postage labels you buy through eBay can fill in each sale's postage by
+            themselves, but that needs a permission this connection was never
+            asked for. Click <em>Connect Account</em> above to grant it.
           </div>
 
           <div class="settings-row" style="margin-top:14px">
@@ -799,8 +831,8 @@
       <!-- ── Drop recap card ──────────────────────────────────────── -->
       <div class="page-head">
         <div>
-          <h1 class="page-title">Drop Recap</h1>
-          <p style="font-size:13px;color:var(--t3);margin-top:4px">A shareable card for a drop — spend, stick rate and what stuck</p>
+          <h1 class="page-title">Cop Recap</h1>
+          <p style="font-size:13px;color:var(--t3);margin-top:4px">A shareable card for a drop — spend, stick rate and what stuck, as a GIF for Discord or a still PNG</p>
         </div>
       </div>
       <div class="card" style="margin-bottom:26px">
@@ -818,11 +850,41 @@
             <select id="recap-merchant" class="select input-full" onchange="App.recapPreview()"><option value="">All retailers</option></select>
           </div>
         </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="label" for="recap-title">Title <span style="color:var(--t4);font-weight:400;font-size:11px">— optional</span></label>
+            <input id="recap-title" class="input input-full" maxlength="40" placeholder="Cop Recap"
+                   onchange="App.recapPreview()" />
+          </div>
+          <div class="form-group">
+            <label class="label" for="recap-bg">Background</label>
+            <select id="recap-bg" class="select input-full" onchange="App.recapPreview()"></select>
+          </div>
+          <div class="form-group" style="flex:2">
+            <label class="label" for="recap-gif-url">Add your own GIF <span style="color:var(--t4);font-weight:400;font-size:11px">— a Giphy or Tenor link, a .gif link, or a file</span></label>
+            <div style="display:flex;gap:8px">
+              <input id="recap-gif-url" class="input input-full" placeholder="https://giphy.com/gifs/…"
+                     onkeydown="if (event.key === 'Enter') App.recapAddGif()" />
+              <button class="btn btn-ghost" style="white-space:nowrap" onclick="App.recapAddGif()">Add link</button>
+              <button class="btn btn-ghost" style="white-space:nowrap" onclick="document.getElementById('recap-gif-file').click()">Upload GIF</button>
+              <input id="recap-gif-file" type="file" accept="image/gif,.gif" style="display:none" onchange="App.recapUploadGif(this)" />
+            </div>
+          </div>
+        </div>
         <div id="recap-summary" style="font-size:13px;margin:4px 0 12px"></div>
         <div class="form-actions" style="margin-top:0">
           <button class="btn btn-ghost" onclick="App.recapPreview()">Refresh</button>
-          <button class="btn btn-primary" onclick="App.recapDownload()">⬇ Download PNG</button>
+          <button class="btn btn-primary" onclick="App.recapDownload('gif')">⬇ Download GIF</button>
+          <button class="btn btn-primary" id="recap-link-btn" onclick="App.recapGetLink()">🔗 Copy link for Discord</button>
+          <select id="recap-keep" class="select" style="width:auto" title="How long the link keeps working">
+            <option value="forever">Link lasts forever</option>
+            <option value="72h">Link lasts 3 days</option>
+          </select>
+          <button class="btn btn-ghost" onclick="App.recapDownload('png')">⬇ PNG</button>
+          <button class="btn btn-ghost" id="recap-remove-gif" style="display:none" onclick="App.recapRemoveGif()">Remove this GIF</button>
         </div>
+        <p style="font-size:11px;color:var(--t4);margin:8px 0 0">The link uploads the GIF to catbox.moe so it plays in any Discord chat, including servers you don't run. Anyone with the link can see it, and a "forever" link can't be taken down later.</p>
+        <div id="recap-posted" style="font-size:13px;margin-top:10px"></div>
         <div id="recap-preview" style="margin-top:16px"></div>
       </div>
 

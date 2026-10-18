@@ -101,3 +101,25 @@ def test_an_empty_mapping_is_a_no_op(db):
     oid = _order(db, TRUNCATED)
     assert db.apply_product_names({}) == {"updated": 0, "cached": 0, "unmatched": []}
     assert db.get_order_items(oid)[0]["name"] == TRUNCATED
+
+
+def test_the_names_files_comment_block_is_not_cached_as_a_product(db):
+    """The file opens with a "_comment" list; applying it at startup cached
+    that list as the name of a Kmart product called "_comment"."""
+    out = db.apply_product_names({"_comment": ["notes", "more notes"],
+                                  "43834044": "Pokemon TCG: 30th Celebration Ultra-Premium Collection"})
+    assert out["cached"] == 1
+    conn = db.get_conn()
+    skus = [r[0] for r in conn.execute("SELECT sku FROM product_cache WHERE retailer = 'Kmart'")]
+    conn.close()
+    assert skus == ["43834044"]
+
+
+def test_the_shipped_names_file_is_valid_and_has_no_truncated_names():
+    import json
+    import pathlib
+    names = json.loads((pathlib.Path(__file__).resolve().parent.parent
+                        / "data" / "kmart_product_names.json").read_text(encoding="utf-8"))
+    products = {k: v for k, v in names.items() if not k.startswith("_")}
+    assert products["43834044"] == "Pokemon TCG: 30th Celebration Ultra-Premium Collection"
+    assert all(len(v) > 50 or not v.endswith(("Collec", "Assor")) for v in products.values())

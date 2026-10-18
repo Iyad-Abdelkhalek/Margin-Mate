@@ -119,8 +119,12 @@ def fetch_order_by_hash(hash, session=None):
     qs = urllib.parse.urlencode({"operationName": "GetOrderForGuestByHash",
                                  "variables": json.dumps({"hash": hash}), "query": _QUERY})
     try:
+        # Kmart's gateway (Apollo) now refuses a GET without one of its
+        # preflight headers as a possible CSRF -- HTTP 400 on every order.
         r = s.get(f"{_GRAPHQL}?{qs}",
-                  headers={"Referer": "https://www.kmart.com.au/", "Accept": "application/json"},
+                  headers={"Referer": "https://www.kmart.com.au/", "Accept": "application/json",
+                           "apollo-require-preflight": "true",
+                           "x-apollo-operation-name": "GetOrderForGuestByHash"},
                   timeout=25)
         if r.status_code != 200:
             raise RuntimeError(f"HTTP {r.status_code}")

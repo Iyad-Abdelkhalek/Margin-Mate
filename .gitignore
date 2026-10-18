@@ -30,6 +30,7 @@ Thumbs.db
 # EB Games sync — managed Chrome profile holds live EB World session cookies,
 # and captured order-history pages contain real personal order data.
 chrome_ebgames/
+chrome_ebgames_*/
 _eb_real.html
 _api_local.log
 
@@ -53,3 +54,9 @@ dist/
 # Self-signed cert for the local eBay OAuth callback (regenerated on demand)
 localhost-cert.pem
 localhost-key.pem
+config.json.tmp-*
+
+# Working sheet of sales with no purchase found -- personal sales data
+unmatched_sales*.csv
+# GIFs added as recap backgrounds (user data)
+recap-backgrounds/

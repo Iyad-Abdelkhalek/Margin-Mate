@@ -188,3 +188,96 @@ def test_the_thumbnail_is_not_lazy_loaded():
           ).read_text(encoding="utf-8")
     block = js[js.index("const thumb ="):js.index("const thumb =") + 320]
     assert 'loading="lazy"' not in block
+
+
+# ── the download itself ──────────────────────────────────────────────────────
+
+class _Resp:
+    def __init__(self, status, content):
+        self.status_code, self.content = status, content
+
+
+def test_download_uses_curl_cffi_and_returns_the_bytes(monkeypatch):
+    """Plain `requests` was never a dependency: every thumbnail raised
+    ModuleNotFoundError on a fresh install."""
+    from curl_cffi import requests as creq
+    seen = {}
+
+    def fake_get(url, **kw):
+        seen.update(kw, url=url)
+        return _Resp(200, b"\x89PNG...")
+    monkeypatch.setattr(creq, "get", fake_get)
+    assert product_images._download("https://cdn.example/x.png") == b"\x89PNG..."
+    assert seen["impersonate"] == "chrome"
+
+
+def test_a_failed_or_oversized_download_is_no_picture_not_an_error(monkeypatch):
+    from curl_cffi import requests as creq
+    monkeypatch.setattr(creq, "get", lambda url, **kw: _Resp(404, b""))
+    assert product_images._download("https://cdn.example/x.png") is None
+    monkeypatch.setattr(creq, "get", lambda url, **kw: _Resp(200, b"x" * (product_images.MAX_BYTES + 1)))
+    assert product_images._download("https://cdn.example/x.png") is None
+
+    def boom(url, **kw):
+        raise RuntimeError("network down")
+    monkeypatch.setattr(creq, "get", boom)
+    assert product_images._download("https://cdn.example/x.png") is None
+
+
+
+# ── when the email had no picture: a web search ──────────────────────────────
+
+def _results(*titles):
+    return [{"title": t, "image": f"https://i.ebayimg.com/images/g/{i}/s-l225.jpg", "condition": "New"}
+            for i, t in enumerate(titles)]
+
+
+def test_the_search_result_that_names_the_product_is_chosen():
+    urls = product_images.rank_images("Pokemon TCG: 30th Celebration Ultra-Premium Collection", _results(
+        "Pokemon 151 Ultra Premium Collection",                       # a different set
+        "Pokemon 30th Celebration Ultra Premium Collection UPC Sealed"))
+    assert urls == ["https://i.ebayimg.com/images/g/1/s-l500.jpg"]   # and the sharper size
+
+
+def test_a_different_team_or_a_lot_is_not_the_product():
+    assert product_images.rank_images("Topps Winners Collection - Arsenal 2025/26", _results(
+        "Topps Winners Collection Liverpool 2025/26",
+        "Lot of 3 Topps Winners Collection Arsenal 2025/26",
+        "2x Topps Winners Collection Arsenal")) == []
+
+
+def test_find_uses_the_search_only_when_the_email_had_no_picture(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(product_images, "_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(product_images, "_download", lambda u: _png_bytes())
+    asked = []
+    path = product_images.find(db, "Mega Evolution Elite Trainer Box", "Kmart",
+                               search=lambda n: (asked.append(n), ["https://img/1.jpg"])[1])
+    assert path and asked == ["Mega Evolution Elite Trainer Box"]
+    # found now, so no second search
+    product_images.find(db, "Mega Evolution Elite Trainer Box", search=lambda n: asked.append(n))
+    assert len(asked) == 1
+
+
+def test_a_product_nobody_has_a_photo_of_is_not_searched_on_every_render(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(product_images, "_dir", lambda: str(tmp_path))
+    asked = []
+    for _ in range(3):
+        assert product_images.find(db, "Obscure Thing", search=lambda n: asked.append(n) or []) is None
+    assert len(asked) == 1
+
+
+def test_an_email_picture_is_preferred_and_needs_no_search(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(product_images, "_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(product_images, "_download", lambda u: _png_bytes())
+    product_images.remember(db, "Mini Tin", "https://retailer/tin.jpg", "Kmart")
+    def boom(name):
+        raise AssertionError("searched despite an email picture")
+    assert product_images.find(db, "Mini Tin", search=boom)
+
+
+def _png_bytes():
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 40), (200, 30, 30)).save(buf, format="PNG")
+    return buf.getvalue()

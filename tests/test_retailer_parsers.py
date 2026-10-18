@@ -356,9 +356,12 @@ class TestKmartLifecycle:
         assert rec.order_number == "632500982"
         assert rec.order_date == "2026-06-11"
 
-    def test_non_invoice_emails_have_no_items(self):
-        # Only the invoice lists the item; status emails merge into it by order number
-        assert rp.parse_order_email(load("kmart/shipped.eml")).items == []
+    def test_a_dispatch_lists_only_the_parcel_it_is_about(self):
+        # A dispatch names the lines in that parcel. It merges into the order by
+        # number and never replaces the order's own lines (test_order_lifecycle).
+        rec = rp.parse_order_email(load("kmart/shipped.eml"))
+        assert rec.status == "shipped"
+        assert all(i.sku and i.quantity >= 1 for i in rec.items)
 
 
 # ── BIG W ────────────────────────────────────────────────────────────────────

@@ -306,6 +306,45 @@ def _profile_dir(cfg) -> str:
     return os.path.join(paths.get_data_dir(), "chrome_ebgames")
 
 
+def account_configs(cfg: dict) -> list:
+    """One (name, cfg) per EB Games account, each cfg seeing only its own options.
+
+    Every account needs its own Chrome: a profile holds one EB World session,
+    and two Chromes cannot share a debug port. `ebgames.accounts` lists them;
+    without it there is the one account this always had. The first account
+    keeps the original profile and port, so adding a second never signs the
+    first one out.
+    """
+    opts = _opts(cfg)
+    listed = [a for a in (opts.get("accounts") or []) if isinstance(a, dict)]
+    if not listed:
+        return [("EB Games", cfg)]
+    import paths
+    shared = {k: v for k, v in opts.items() if k != "accounts"}
+    out = []
+    for i, acc in enumerate(listed):
+        name = str(acc.get("name") or f"Account {i + 1}")
+        own = {**shared, **acc}
+        if i > 0:
+            slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or str(i + 1)
+            own.setdefault("chrome_profile",
+                           os.path.join(paths.get_data_dir(), f"chrome_ebgames_{slug}"))
+            own.setdefault("cdp_port", DEFAULT_CDP_PORT + i)
+        out.append((name, {**cfg, "ebgames": own}))
+    return out
+
+
+def account_config(cfg: dict, name=None) -> dict:
+    """The cfg for one named account; the first when no name is given."""
+    accounts = account_configs(cfg)
+    for acc_name, acc_cfg in accounts:
+        if name and acc_name == name:
+            return acc_cfg
+    if name:
+        raise EbGamesError(f"No EB Games account called {name!r}.")
+    return accounts[0][1]
+
+
 def _port_open(port: int) -> bool:
     with socket.socket() as s:
         s.settimeout(1)
@@ -394,7 +433,10 @@ def _launch_chrome(cfg, url=ORDER_HISTORY_URL):
     if os.name == "nt":
         subprocess.Popen(args, creationflags=0x00000008 | 0x00000200)  # DETACHED | NEW_GROUP
     else:
-        subprocess.Popen(args)
+        # Its own session, or Chrome is in the app's process group and goes
+        # down with it -- closing the Terminal that ran start.command, or
+        # restarting the app, would close the window mid sign-in.
+        subprocess.Popen(args, start_new_session=True)
     for _ in range(30):
         if _port_open(port):
             time.sleep(1)
@@ -508,7 +550,12 @@ def fetch_order_history(cfg: dict) -> str:
 
 
 def _norm_name(s):
-    return " ".join((s or "").lower().replace("–", "-").replace("—", "-").split())
+    # A dash standing alone is punctuation, not part of the name: one view says
+    # "Switch 2 - The Legend of Zelda", the other "Switch 2 The Legend of
+    # Zelda", and keeping it filed one console as two preorders. A dash inside
+    # a word ("OP-19") is part of the name and stays.
+    words = (s or "").lower().replace("–", "-").replace("—", "-").split()
+    return " ".join(w for w in words if w != "-")
 
 
 _QTY_UNKNOWN_NOTE = ("Quantity not shown by EB Games — the deposit exceeds the unit "
@@ -666,3 +713,230 @@ def get_open_preorders(cfg: dict) -> list:
                 row["notes"] = _QTY_UNKNOWN_NOTE
             row["quantity"] = 1
     return rows
+
+
+# ── Full order history ───────────────────────────────────────────────────────
+# Open preorders are a sliver of what the account holds. The history also lists
+# in-store purchases -- which no email ever mentions -- deposits taken at the
+# counter, Click & Collect and delivery orders, and cancellations, each line
+# with its own status. Every card links to a page with the real figures: an
+# invoice for an online order, a transaction for one rung up in store.
+
+_CARD_DATE_RE = re.compile(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})")
+_EACH_RE = re.compile(r"\$\s*([\d,]+\.\d{2})")
+
+
+def _card_date(text):
+    m = _CARD_DATE_RE.search(text or "")
+    if not m:
+        return None
+    mo = _MONTHS.get(m.group(2)[:3].lower())
+    return f"{m.group(3)}-{mo:02d}-{int(m.group(1)):02d}" if mo else None
+
+
+def _amount(text):
+    m = _EACH_RE.search(text or "")
+    return float(m.group(1).replace(",", "")) if m else None
+
+
+def parse_history_cards(html: str) -> list:
+    """Every order card on one order-history page, newest first.
+
+    A card is one shipment of one order: {date, href, kind ('invoice' or
+    'transaction'), id, total, location, lines: [(name, status)]}.
+    """
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "lxml")
+    cards = []
+    for order in soup.select("div.order"):
+        date = _card_date(_text(order, ".date"))
+        for a in order.select("a.shipment"):
+            href = a.get("href") or ""
+            m = re.search(r"/(invoice|transaction)/([0-9A-Za-z-]+)", href, re.I)
+            if not m:
+                continue
+            cards.append({
+                "date": date,
+                "href": href,
+                "kind": m.group(1).lower(),
+                "id": m.group(2),
+                "total": _amount(_text(a, ".total")),
+                "location": _text(a, ".location"),
+                "lines": [(_text(p, ".description"), _text(p, ".status"))
+                          for p in a.select(".product")],
+            })
+    return cards
+
+
+def _cell_name(td):
+    """A line's product name: the cell's own text, without the SKU/category
+    sub-lines the mobile layout tucks underneath it."""
+    own = [t.strip() for t in td.find_all(string=True, recursive=False) if t.strip()]
+    return " ".join(own) or td.get_text(" ", strip=True)
+
+
+def parse_detail(html: str) -> dict:
+    """The figures on an invoice or transaction page.
+
+    sections: one per table, each {kind, column, lines: [{name, sku, qty,
+    each}]}. `kind` is what the table heads itself with -- purchase, deposit,
+    cancelled, donation -- and `column` is whether `each` is the price or only
+    the deposit. Money: subtotal, shipping (ex GST, as printed), gst, total,
+    remaining, and tenders as [(label, amount)].
+    """
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "lxml")
+    panel = next((p for p in soup.select("div.panel") if p.select_one(".items")), None)
+    out = {"sections": [], "steps": [], "tenders": [], "fields": {},
+           "subtotal": None, "shipping": None, "gst": None, "total": None,
+           "remaining": None, "release": None, "order_id": None, "tracking": None}
+    text = soup.get_text(" ", strip=True)
+    m = re.search(r"Order ID:\s*#?\s*([0-9A-F]{16}-[A-Z])", text)
+    out["order_id"] = m.group(1) if m else None
+    if panel is None:
+        return out
+
+    out["steps"] = [s.get_text(" ", strip=True) for s in panel.select(".invoice-progress-bar .step")]
+    for f in panel.select(".location .field"):
+        cells = f.find_all("div", recursive=False)
+        if len(cells) >= 2:
+            out["fields"][cells[0].get_text(" ", strip=True).rstrip(":")] = cells[1].get_text(" ", strip=True)
+
+    for table in panel.select(".items table"):
+        heads = [th.get_text(" ", strip=True) for th in table.select("thead th")]
+        if not heads:
+            continue
+        label = heads[0].lower()
+        column = (heads[-1] or "").lower()
+        if "estimated release" in label:
+            kind = "deposit"
+            out["release"] = heads[0].split(":", 1)[-1].strip() or None
+        elif "cancel" in label:
+            kind = "cancelled"
+        elif "donation" in label:
+            kind = "donation"
+        elif "refund" in label or "return" in label:
+            kind = "returned"
+        elif column == "deposit":
+            kind = "deposit"
+        else:
+            kind = "purchase"
+        lines = []
+        for tr in table.select("tbody tr"):
+            tds = tr.find_all("td", recursive=False)
+            if len(tds) < 3:
+                continue
+            qty_txt = tds[-2].get_text(" ", strip=True)
+            lines.append({
+                "name": _cell_name(tds[0]),
+                "sku": tds[1].get_text(" ", strip=True) if len(tds) >= 4 else None,
+                "qty": int(qty_txt) if qty_txt.isdigit() else 1,
+                "each": _amount(tds[-1].get_text(" ", strip=True)),
+            })
+        out["sections"].append({"kind": kind, "column": column, "lines": lines})
+
+    tendering = False
+    for line in panel.select(".summary .summary-line"):
+        spans = line.find_all("span", recursive=False)
+        label = (spans[0].get_text(" ", strip=True) if spans else line.get_text(" ", strip=True))
+        low = label.lower()
+        if "payment tender" in low:
+            tendering = True
+            continue
+        if len(spans) < 2:
+            continue
+        value = _amount(spans[-1].get_text(" ", strip=True))
+        if tendering:
+            out["tenders"].append((label, value))
+        elif low.startswith("sub total"):
+            out["subtotal"] = value
+        elif low.startswith("shipping"):
+            out["shipping"] = value
+        elif low.startswith("gst"):
+            out["gst"] = value
+        elif low.startswith("total"):
+            out["total"] = value
+    if not out["release"]:
+        # Delivery invoices print the date above the table, not in its head.
+        rm = re.search(r"Estimated [Rr]elease:\s*((?:[A-Za-z]{3},?\s*)?\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|Out now)", text)
+        out["release"] = rm.group(1) if rm else None
+    rem = panel.select_one(".items .summary-line")
+    if rem and "remaining" in rem.get_text(" ", strip=True).lower():
+        out["remaining"] = _amount(rem.get_text(" ", strip=True))
+
+    for a in soup.select("a[href]"):
+        h = a["href"]
+        tm = re.search(r"auspost\.com\.au/.*?(?:track|details)[/#=]*([A-Z0-9]{8,})", h, re.I) \
+            or re.search(r"startrack.*?([A-Z0-9]{8,})", h, re.I)
+        if tm:
+            out["tracking"] = tm.group(1)
+            break
+    return out
+
+
+def fetch_history(cfg: dict, since: str, open_too: bool = True) -> list:
+    """Every card dated `since` (YYYY-MM-DD) or later, with its detail page.
+
+    Walks the pages newest first and stops at the first page that reaches back
+    past `since`. With `open_too`, cards older than that are still read when a
+    line on them is open -- a preorder placed in June and released in October
+    is stock still to come -- because a window that dropped it would leave the
+    pickup looking like a fresh purchase with no deposit behind it.
+
+    Raises EbGamesAuthError (never an empty list) when Chrome isn't signed in.
+    """
+    from playwright.sync_api import sync_playwright
+
+    if not _port_open(_cdp_port(cfg)):
+        _launch_chrome(cfg)
+    out = []
+    with sync_playwright() as pw:
+        browser, page = _attach(pw, cfg)
+        try:
+            for n in range(1, 40):
+                html = _goto(page, f"{BASE}/ebworld/order-history?page={n}")
+                if n == 1 and is_signed_out(html):
+                    raise EbGamesAuthError(
+                        "Not signed in to EB Games — click 'Connect EB Games' and sign in once.")
+                cards = parse_history_cards(html)
+                if not cards:
+                    break
+                older = False
+                for card in cards:
+                    if card["date"] and card["date"] < since:
+                        older = True
+                        if not (open_too and card["kind"] == "invoice"
+                                and any(_still_to_come(s) for _, s in card["lines"])):
+                            continue
+                    out.append(card)
+                if older and not open_too:
+                    break
+                if older and n >= 3:
+                    # Open lines far back are rare; three pages past the window
+                    # is a year of history on a busy account.
+                    break
+            for card in out:
+                try:
+                    card["detail"] = parse_detail(_goto(page, BASE + card["href"]))
+                except EbGamesError:
+                    raise
+                except Exception as e:      # one bad page != a failed sync
+                    logger.warning("EB Games detail fetch failed for %s: %s", card["href"], e)
+                    card["detail"] = None
+        finally:
+            browser.close()
+    return out
+
+
+def _still_to_come(status):
+    """Whether a line on an OLD card is still stock to come.
+
+    Only "Pending Release" says so. "Processed" is where a Click & Collect order
+    stays for good once it is released -- December's orders, collected in
+    January, still read Processed -- and a counter deposit card keeps saying
+    "Preorder deposit" after the goods are picked up. Either one, carried in
+    from before the window, would be a preorder that never arrives.
+    """
+    return "pending release" in (status or "").lower()
