@@ -29,6 +29,7 @@ There is **no sign-up, billing or multi-user mode**. Data is a local SQLite file
 | eBay | OAuth + Sell Fulfillment/Inventory APIs (`ebay_api.py`, `ebay_sync.py`, `ebay_listing.py`). OAuth callback on HTTPS port 8771 (self-signed cert). |
 | AI | Anthropic API (user's own key): listing descriptions, cook-report parsing, inventory dedupe. |
 | Scraping | `curl_cffi` (browser impersonation), `playwright` (EB Games via Chrome CDP on port 9223). |
+| Imaging / matching | `pillow` (recap card + animated GIF backgrounds), `rapidfuzz` (fuzzy product matching). |
 | Optional cloud | `cloud/` **FastAPI + SQLAlchemy** (SQLite or Supabase Postgres), `web/` **Next.js** dashboard. Deployed via Dockerfile (Koyeb; `fly.toml` is reference only). |
 | Sync between machines | `db_sync.py` copies the SQLite file through Supabase Storage with checksums/conflict detection (see `SYNC.md`). |
 | Tests | `pytest` (~1,284 tests in `tests/`, `cloud/tests/`), fixture-driven; some JS tested through a jsdom helper (`tests/jsdom.py`). |
@@ -42,7 +43,7 @@ Five top-level sections; pages inside each are reached via a rail across the top
 - **Money** — net profit, split into both income streams (reselling + bot income); reports, FY summary, per-product history (30d/90d/1y/all vs the previous equal window), expenses, subscriptions.
 - **Stock** — inventory, FIFO lots, presales, dedupe/merge.
 - **Buying** — orders, preorders, review queue (unparseable emails), fetcher, (tracking — currently off).
-- **Tools** — eBay listing builder, research/comps, recap graphic, settings, sync, demo data.
+- **Tools** — eBay listing builder, research/comps, drop recap (PNG or animated GIF, with built-in animated backgrounds and user-added GIFs; can save, reveal in folder, or upload for a public Discord link), settings, sync, demo data.
 
 **Themes (4):** Money & Ink (default), Daylight, Midnight, Holo. A theme must be declared in four places: the CSS block, `THEMES` in `app.js`, `_VALID_THEMES` in `app.py`, and a swatch in the settings picker (a test enforces this).
 
@@ -62,10 +63,17 @@ kmart_order.py / kmart_lookup.py / kmart_catalog.py / kmart_stock.py / kmart_tra
 ebgames_account.py     EB Games preorder sync over Chrome CDP
 product_matcher.py / inventory_dedupe.py / product_images.py   Product identity & thumbnails
 bot_message.py         Cook-report (bot income) parsing
-courier_tracker.py (+ tracking_providers in cloud) Courier polling (SHELVED)
+courier_tracker.py     Courier polling: polls open orders with tracking numbers (incl. Kmart order status), records delivered/first-moving times
+tracking_providers.py  Per-courier scrapers (AusPost, CouriersPlease, Shippit, GoPeople, Global-e/epgtrack for Mattel Creations, ...)
+ledger_rules.py        Classifies a bought line as stock / expense / personal (defaults + config.json `ledger_rules`)
+ebay_singles.py        Detects eBay sales of single cards (not tracked) by category/title; `ebay.not_singles` overrides
+recap_backgrounds.py   Built-in looping animated recap backgrounds (inferno, plasma, warp, money rain, synthwave) + user GIFs
+gif_host.py            Uploads a recap GIF to catbox.moe / litterbox (72h) for a public link
+migrate_email_keys.py  One-off: move emails from IMAP-position keys to Message-ID keys (`--apply`)
+install_mac_app.sh     Installs a launcher .app in /Applications that runs this folder's code
 currency_convert.py    Historical FX conversion for foreign orders
 reminders.py / discord_notify.py   Discord webhook nudges
-drop_recap.py          Shareable recap PNG
+drop_recap.py          Shareable recap PNG/GIF renderer
 db_sync.py             Cross-machine DB sync
 paths.py               Data-dir resolution
 seed_demo.py           Demo data loader
@@ -83,17 +91,31 @@ docs/superpowers/      Design specs & implementation plans for larger features
 
 Core ledger: `orders` (+ `order_items`), `inventory`, `inventory_batches` (FIFO lots: `quantity_remaining`, `cost_per_unit`, `received_at`), `sales` (qty, price, cost, fees, `shipping_cost`, `shipping_charged`, platform, status), `sale_lot_consumption` (which lots each sale drained — lets deletes/reversals restore exact lots), `presales`, `preorders` (+ `preorder_payments`), `expenses`, `subscriptions`, `bot_income`.
 
+Newer tables: `order_emails` (which emails have been applied, keyed by Message-ID), `skipped_orders` (orders deliberately kept out), `ebay_label_postage` (postage from eBay-bought labels).
+
 Pipeline/support: `parse_failures` (email review queue), `review_items` & `match_queue` (eBay lines needing manual match), `ebay_match_map`, `ebay_sync_state` (delta cursor), `ebay_listings`, `listing_templates`, `product_cache` (retailer SKU→name), `product_images`, `product_matches`, `dedupe_verdicts`, `fx_rates`, `tracking_snapshots`, `notifications`.
 
 ## 6. Key flows
 
 **Email ingestion.** Search the mailbox by *date only*; fetch FROM/SUBJECT headers in batches; parsers decide locally whether a message is theirs; download the body only after recognition. (Server-side sender filters are avoided because iCloud Hide My Email rewrites senders like `noreply_bigw_at_bigw_com_au_<hash>@icloud.com`; `sender_variants()` handles that.) Gmail Promotions category is skipped first (`imap.skip_promotions`), with fallback to plain search. Unparseable mail → `parse_failures` review queue, never guessed.
 
-**eBay sync.** Delta-cursor poll of Sell Fulfillment API; each line item → a sale, idempotent on (order id, line id). Match by SKU, listing id or exact title → recorded outright; otherwise queued for manual match. Sold-but-unshipped → presale. Cancellations/refunds reverse the sale and restore stock. Bundles: one listing can be split across several products, takings divided by supply cost.
+**Emails are keyed by Message-ID**, not IMAP sequence number (sequence numbers shift when mail is archived/deleted, which once double-applied refunds; each inbox also numbers separately). Ledgers built before this change need `python migrate_email_keys.py --apply` once, with the app closed.
+
+**Plan, then apply.** Every email is first turned into a plan (`EmailChecker._plan`): new/updated order, a courier notice updating the order its parcel belongs to, an expense (membership, supplies), or a personal store kept out. The scheduled scan applies the plan immediately; the Fetcher shows it and applies when ticked — both make the same decision.
+
+**Ledger rules** (`ledger_rules.py`): personal stores/items are kept out, packaging/equipment/memberships become expenses rather than stock. Extend via `config.json` → `ledger_rules`.
+
+Refund and partial-cancel emails (Amazon, JB Hi-Fi, Kmart, Mattel, Target "not processed", etc.) adjust order lines; refunds are applied once.
+
+**eBay sync.** Delta-cursor poll of Sell Fulfillment API; each line item → a sale, idempotent on (order id, line id). Match by SKU, listing id or exact title → recorded outright; otherwise queued for manual match. Sold-but-unshipped → presale. Cancellations/refunds reverse the sale and restore stock. **Singles** (single cards, detected by eBay category/title via `ebay_singles.py`) are skipped, since only sealed product is tracked. **Postage from eBay-bought labels** is synced (`sync_label_postage`) and fills `shipping_cost` where known (stored in `ebay_label_postage`). eBay timestamps are converted to the seller's local calendar date. Sales are matched to a *product*, not to a particular purchase order. Bundles: one listing can be split across several products, takings divided by supply cost.
 
 **FIFO costing.** Selling N units drains oldest `inventory_batches` first; the consumed lots are recorded in `sale_lot_consumption`; deleting a sale returns those exact lots.
 
 **Presales.** Stock shipped/due within 40 business days can be sold before arrival. Marking arrived moves it into inventory and settles against the sale. "Copy for Discord" produces `WTS` + `name xN` lines (markdown-escaped; never includes cost price, merchant or dates).
+
+**Write-offs.** `POST /api/inventory/<id>/write-off` removes lost/damaged stock (FIFO-costed, supports `preview`), and books the cost as a "Stock write-off" expense.
+
+**EB Games.** Supports multiple accounts (`account_configs`), reads the order-history cards, invoices and transaction pages (`apply_ebgames_history`), and takes open preorders from the *union* of the "Open Preorders" and default views (each misses some; names matched on prefix, not substring). Sync takes ~13s; it avoids reporting zero on a transient blip.
 
 **Product dedupe.** Different retailers word the same product differently. The app *asks* rather than auto-merging (string similarity is unreliable: the real pair scored 88, a genuinely different pair scored 93). Verdicts are stored and shared between presale candidate matching and the inventory dedupe tool.
 
@@ -108,7 +130,7 @@ Pipeline/support: `parse_failures` (email review queue), `review_items` & `match
 7. **Parser registry order matters** — generic Shopify parser stays last.
 8. BIG W has two live item layouts; both readers run and the fuller result wins.
 9. Kmart truncates product names at 50 chars at source; real names are in `data/kmart_product_names.json` (applied via `database.apply_product_names()`), written to `product_cache`.
-10. **Courier tracking is OFF** (`TRACKING_ENABLED = False` in `app.py`); one flag restores page, rail entry and the 6-hourly poll.
+10. **Courier tracking** is gated by `TRACKING_ENABLED` in `app.py` (now `True`); the one flag controls the page, its rail entry and the 6-hourly poll. Check the current value before assuming.
 11. EB Games sync stores **no credentials** — attaches to a dedicated Chrome profile via CDP (port 9223), desktop only, cannot run headless (Cloudflare); use `background: true` (off-screen real window).
 12. A stale/disconnected eBay feed must show amber, not look like success ("cleared lane" is ambiguous otherwise).
 13. Desktop is the source of truth; cloud models lack a `fees` column so web profit reads higher.
@@ -116,11 +138,11 @@ Pipeline/support: `parse_failures` (email review queue), `review_items` & `match
 
 ## 8. Supported retailers (email parsers)
 
-Amazon AU, Target, Kmart, BIG W, JB Hi-Fi (AU & NZ), Bandai, EB Games, Toymate, Nike, Mattel Creations, any Shopify store (generic, last). Handles confirmations, dispatch, invoices, cancellations → order number, items, qty, unit price, tracking, carrier.
+Amazon AU, Target, Kmart, BIG W, JB Hi-Fi (AU & NZ), Bandai, EB Games, Toymate, Nike, Mattel Creations (incl. Mattel AU Shopify), Secret Lair, any Shopify store (generic, last). JB Hi-Fi orders split across shipments are read line by line (each shipment's `x qty` block counts). Handles confirmations, dispatch, invoices, cancellations → order number, items, qty, unit price, tracking, carrier.
 
 ## 9. API surface (Flask, `app.py`)
 
-All JSON under `/api/...`. Main groups: `orders` (CRUD, bulk, duplicate, expected-arrival), `inventory` (CRUD, suggestions, duplicates/merge/not-duplicate, fifo-cost), `sales` (CRUD, fulfill), `presales` (CRUD, candidates, same-product, bundle, status, arrived), `matching` (queue, resolve, test), `review` / `review-items`, `preorders` (+ payments, scan-emails, sync-ebgames, ebgames status/connect), `expenses`, `subscriptions` (+ advance), `bot-income` (parse/import/stats), `ebay/*` (status, auth-url, callback, sync-now, sync-status, sync-settings, research, disconnect, category/aspects/policies, listing-image), `listings` (CRUD, from-inventory, images, generate-description, publish, bulk-publish, end), `listing-templates`, `analytics/*` (profit, product, inventory), `summary` (+ `/fy`), `dashboard`, `stats`, `config` (GET/PUT), `email/check|status`, `fetcher/*`, `sync/*` (DB sync), `discord/*`, `reminders/run`, `recap/stats`, `recap.png`, `demo/*`, `dev/*`, `utilities/kmart-stock`.
+All JSON under `/api/...`. Main groups: `orders` (CRUD, bulk, duplicate, expected-arrival), `inventory` (CRUD, suggestions, duplicates/merge/not-duplicate, fifo-cost, write-off), `sales` (CRUD, fulfill), `presales` (CRUD, candidates, same-product, bundle, status, arrived), `matching` (queue, resolve, test), `review` / `review-items`, `preorders` (+ payments, scan-emails, sync-ebgames, ebgames status/connect), `expenses`, `subscriptions` (+ advance), `bot-income` (parse/import/stats), `recap/*` (gif, save, reveal, link, backgrounds), `ebay/*` (status, open-login, auth-url, callback, sync-now, sync-status, sync-settings, research, disconnect, category/aspects/policies, listing-image), `listings` (CRUD, from-inventory, images, generate-description, publish, bulk-publish, end), `listing-templates`, `analytics/*` (profit, product, inventory), `summary` (+ `/fy`), `dashboard`, `stats`, `config` (GET/PUT), `email/check|status`, `fetcher/*`, `sync/*` (DB sync), `discord/*`, `reminders/run`, `recap/stats`, `recap.png`, `demo/*`, `dev/*`, `utilities/kmart-stock`.
 
 Cloud FastAPI (`cloud/`, header `X-API-Key`): `/health`, orders, tracking, product-cache, listings, jobs, plus routers for analytics, expenses, inventory, preorders, reports, research, review, sales, settings, users, utilities. Docs at `/docs`.
 
@@ -134,6 +156,7 @@ Sections: `imap`, `merchants`, `ebay` (client id/secret, RuName, marketplace, `a
 pip install -r requirements.txt
 python app.py              # native window
 python app.py --browser    # browser
+bash install_mac_app.sh    # macOS: /Applications launcher (runs this folder's code and ledger)
 python -m pytest -q        # test suite
 uvicorn cloud.main:app --port 8098   # optional cloud API
 cd web && npm install && npm run dev # optional Next.js dashboard
@@ -151,7 +174,7 @@ cd web && npm install && npm run dev # optional Next.js dashboard
 
 ## 13. Known gaps / caveats
 
-- Courier tracking disabled (unreliable statuses).
+- Courier tracking was shelved for unreliable statuses and has since been re-enabled (`TRACKING_ENABLED = True`); statuses may still need verification.
 - Cloud/web profit overstated (no `fees` column).
 - Cloud API has no login — local only.
 - EB Games sync is desktop-only and needs a visible (off-screen) Chrome.
