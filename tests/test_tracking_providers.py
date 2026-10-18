@@ -191,3 +191,55 @@ def test_couriersplease_parse(monkeypatch):
     assert st.estimated_delivery == "30 Jan 2026"
     assert "melbourne" in (st.events[-1].location or "").lower()
     assert st.events[0].description   # first scan present, HTML stripped
+
+
+# ── Global-e (Mattel Creations US) ───────────────────────────────────────────
+
+_EPG = """
+<div class="tracking-card-active card"><p>EPG000000000000001</p><p class="last-event">Parcel Delivered</p>
+ <span>Delivered</span></div>
+<div class="tracking-details-content container">
+ <div class="progrs"><div class="date-time"><p class="date">22 Sep 2026</p><span class="time">01:22 PM</span></div>
+  <div class="package-status"><p class="arrival-place">Parcel Delivered</p><p>EXAMPLEVILLE VIC,AU</p></div></div>
+ <div class="progrs"><div class="date-time"><p class="date">22 Sep 2026</p><span class="time">08:39 AM</span></div>
+  <div class="package-status"><p class="arrival-place">Parcel Available for Pick Up</p><p>EXAMPLEVILLE, VIC</p></div></div>
+ <div class="progrs"><div class="date-time"><p class="date">11 Sep 2026</p><span class="time">08:46 PM</span></div>
+  <div class="package-status"><p class="arrival-place">Parcel Shipped</p><p>South Hackensack NJ</p></div></div>
+</div>"""
+
+
+def test_global_e_numbers_are_recognised():
+    assert tp.detect_provider("EPG000000000000001").carrier == "Global-e"
+
+
+def test_global_e_reads_the_events_and_delivery():
+    st = tp.get_provider("Global-e")._parse("EPG000000000000001", _EPG)
+    assert st.delivered and st.status == "delivered"
+    assert [e.description for e in st.events] == ["Parcel Shipped", "Parcel Available for Pick Up",
+                                                   "Parcel Delivered"]
+    assert st.events[-1].date == "22 Sep 2026 01:22 PM"
+
+
+def test_global_e_waiting_at_a_locker_is_not_delivered():
+    waiting = _EPG.replace("Parcel Delivered", "In transit").replace("<span>Delivered</span>", "")
+    waiting = waiting.replace('<div class="progrs"><div class="date-time"><p class="date">22 Sep 2026</p><span class="time">01:22 PM</span></div>\n  <div class="package-status"><p class="arrival-place">In transit</p><p>EXAMPLEVILLE VIC,AU</p></div></div>', "")
+    st = tp.get_provider("Global-e")._parse("EPG1", waiting)
+    assert not st.delivered and st.status == "out_for_delivery"
+
+
+# ── ESW (Secret Lair) ────────────────────────────────────────────────────────
+
+def test_esw_pairs_are_recognised():
+    assert tp.detect_provider("6000000000001_00000000-0000-0000-0000-000000000001").carrier == "ESW"
+
+
+def test_esw_reads_events_in_order_and_delivery():
+    raw = {"events": [
+               {"sequence": 15, "eventDateTime": "2026-08-21T14:13:00", "description": "Delivered",
+                "location": "Australia  3999 EXAMPLEVILLE"},
+               {"sequence": 7, "eventDateTime": "2026-08-14T09:00:00", "description": "Shipped", "location": "US"}],
+           "milestones": [{"code": "Delivered", "isCurrentMilestone": True, "sequence": 15}],
+           "estimatedDeliveryDateToDate": "2026-08-21T00:00:00"}
+    st = tp.get_provider("ESW")._parse("1_x", raw)
+    assert st.delivered and [e.description for e in st.events] == ["Shipped", "Delivered"]
+    assert st.events[-1].location == "Australia 3999 EXAMPLEVILLE"

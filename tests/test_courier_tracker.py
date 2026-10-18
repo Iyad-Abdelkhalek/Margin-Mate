@@ -84,11 +84,43 @@ def test_poll_in_transit_updates_snapshot_without_touching_order_status(db):
 
 
 def test_poll_captures_provider_errors(db, monkeypatch):
-    _shipped_order(db, "T1", "36UAR00000001", "Australia Post", "Target:1")
+    _shipped_order(db, "T1", "CPAB12345678", "Couriers Please", "Target:1")
     monkeypatch.setattr(tp, "track", lambda number, carrier_hint=None, verify=None: tp.TrackingStatus(
-        carrier="Australia Post", tracking_number=number, error="bot protection"))
-    report = ct.poll_open_trackings(db)
+        carrier="Couriers Please", tracking_number=number, error="bot protection"))
+    report = ct.poll_open_trackings(db, kmart=False)
     assert any("bot protection" in e["error"] for e in report["errors"])
+
+
+def test_australia_post_is_left_to_its_emails(db, monkeypatch):
+    """Its site turns automated lookups away; its emails say when it lands."""
+    _shipped_order(db, "J1", "36CWQ0000003", "Australia Post", "JBHiFi:1")
+    called = []
+    monkeypatch.setattr(tp, "track", lambda *a, **k: called.append(a))
+    report = ct.poll_open_trackings(db, kmart=False)
+    assert called == [] and report["skipped"] == 1
+
+
+def test_kmart_gives_the_parcel_code_and_shipping(db):
+    db.save_order_record({"merchant": "Kmart", "order_number": "642103981", "status": "confirmed",
+                          "email_uid": "k1", "amount": 162.0},
+                         [{"name": "Booster Bundle", "quantity": 3, "unit_price": 54.0}])
+    db.set_track_ref("Kmart", "642103981", "abc123")
+    fake = lambda ref: {"raw_status": "Fully shipped", "items": [],
+                        "tracking": [{"tracking_number": "PPAaaaaAA0AAC", "carrier": "Shippit",
+                                      "tracking_link": None}]}
+    report = ct.refresh_kmart(db, fetch=fake)
+    assert report["shipped"] == ["642103981"]
+    [o] = [o for o in db.get_orders() if o["order_number"] == "642103981"]
+    assert o["status"] == "shipped" and o["tracking_number"] == "PPAaaaaAA0AAC" and o["carrier"] == "Shippit"
+
+
+def test_kmart_saying_collected_lands_the_stock(db):
+    db.save_order_record({"merchant": "Kmart", "order_number": "1", "status": "confirmed",
+                          "email_uid": "k1", "amount": 72.0},
+                         [{"name": "Ditto Premium Collection", "quantity": 1, "unit_price": 72.0}])
+    db.set_track_ref("Kmart", "1", "ref")
+    ct.refresh_kmart(db, fetch=lambda ref: {"raw_status": "Collected", "items": [], "tracking": []})
+    assert [(i["product_name"], i["quantity"]) for i in db.get_inventory()] == [("Ditto Premium Collection", 1)]
 
 
 # ── Unified timeline ─────────────────────────────────────────────────────────
@@ -122,3 +154,47 @@ def test_get_order_timeline_merges_order_and_snapshot(db):
     assert row["merchant"] == "Target"
     assert row["tracking"]["status"] == "out_for_delivery"
     assert row["tracking"]["events"][0]["description"] == "Out for delivery"
+
+
+def test_gopeople_is_given_the_address_the_order_was_placed_with(db, monkeypatch):
+    """GoPeople asks for the delivery email as proof of recipient; the order's
+    own emails were sent to exactly that address."""
+    db.save_order_record({"merchant": "Target", "order_number": "628487165", "status": "shipped",
+                          "email_uid": "t1", "tracking_number": "GPM00000002", "carrier": "GoPeople",
+                          "contact_email": "buyer@example.com"}, [])
+    seen = []
+    monkeypatch.setattr(tp, "track", lambda number, carrier_hint=None, verify=None: seen.append(verify) or
+                        tp.TrackingStatus(carrier="GoPeople", tracking_number=number, status="in_transit"))
+    ct.poll_open_trackings(db, verify="fallback", kmart=False)
+    assert seen == ["buyer@example.com"]
+
+
+def test_the_order_address_is_who_the_retailer_wrote_to():
+    import email
+    import email_parser
+    msg = email.message_from_string("From: Target <donotreply@targetnewsletter.com.au>\n"
+                                    "To: Buyer <Buyer@Example.com>\nSubject: Your order is now complete\n\nhi")
+    assert email_parser._order_address(msg) == "buyer@example.com"
+    fwd = email.message_from_string("From: me@example.com\nTo: me@example.com\nSubject: Fwd: Order 1\n\nhi")
+    assert email_parser._order_address(fwd) is None
+
+
+def test_courier_event_stamps_are_read_whatever_the_courier():
+    assert ct.event_time("2026-09-21T10:46:37.000+10:00").startswith("2026-09-21T10:46:37")
+    assert ct.event_time("22 Sep 2026 01:22 PM") == "2026-09-22T13:22:00"
+    assert ct.event_time("2026-08-21T14:13:00") == "2026-08-21T14:13:00"
+    assert ct.event_time("nonsense") is None
+    assert ct.event_time("03/10 10:51 AM").endswith("-10-03T10:51:00")     # GoPeople: no year
+
+
+def test_stock_is_dated_by_the_couriers_delivered_event(db, monkeypatch):
+    db.save_order_record({"merchant": "BigW", "order_number": "B1", "status": "shipped", "email_uid": "b1",
+                          "tracking_number": "ppabcdefghijk", "carrier": "Shippit", "amount": 100.0},
+                         [{"name": "ETB", "quantity": 1, "unit_price": 100.0}])
+    monkeypatch.setattr(tp, "track", lambda number, carrier_hint=None, verify=None: tp.TrackingStatus(
+        carrier="Shippit", tracking_number=number, status="delivered", delivered=True,
+        events=[tp.TrackingEvent(date="2026-09-17T16:08:43.000+10:00", description="Delivered - Left in a safe place")]))
+    ct.poll_open_trackings(db, kmart=False)
+    conn = db.get_conn()
+    assert conn.execute("SELECT received_at FROM inventory_batches").fetchone()[0].startswith("2026-09-17")
+    conn.close()

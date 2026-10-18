@@ -7,6 +7,8 @@ pywebview>=4.0
 curl_cffi>=0.7
 anthropic>=0.92
 playwright>=1.40
+pillow>=10.0
+rapidfuzz>=3.0
 
 # Cloud backend (Phase 5)
 fastapi

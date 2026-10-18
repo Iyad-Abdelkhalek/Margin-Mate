@@ -80,7 +80,17 @@ def test_shopifys_own_sending_domain_is_matched():
     p = rp.ShopifyParser()
     assert p.matches("Luna Cards <store+86357737770@t.shopifyemail.com>", "Order #LC1 confirmed")
     assert p.matches("Shop <a@shop.myshopify.com>", "Order #1 confirmed")
-    assert not p.matches("someone@example.com", "Order #1 confirmed")
+    assert not p.matches("someone@gmail.com", "Order #1 confirmed")
+
+
+def test_a_store_on_its_own_domain_is_known_by_shopifys_template():
+    """Downies, Mastercoins, Mattel Creations Australia: Shopify stores that
+    send from their own domain. The template's subjects give them away."""
+    p = rp.ShopifyParser()
+    assert p.matches("Mattel Creations Australia <mattelcreations@retailors.com>", "Order CAP50288 confirmed")
+    assert p.matches("Downies <orders@downies.com>", "A shipment from order #1043 is on the way")
+    assert p.matches("Mastercoins <a@mastercoins.com.au>", "Order #2210 has been canceled")
+    assert not p.matches("Shop <news@shop.com>", "Our biggest sale ever")
 
 
 def test_a_store_with_its_own_parser_still_wins():

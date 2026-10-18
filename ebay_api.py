@@ -18,6 +18,7 @@ _URLS = {
         "orders": "https://api.sandbox.ebay.com/sell/fulfillment/v1/order",
         "browse": "https://api.sandbox.ebay.com/buy/browse/v1/item_summary/search",
         "insights": "https://api.sandbox.ebay.com/buy/marketplace_insights/v1_beta/item_sales/search",
+        "transactions": "https://apiz.sandbox.ebay.com/sell/finances/v1/transaction",
     },
     "production": {
         "auth":   "https://auth.ebay.com/oauth2/authorize",
@@ -25,17 +26,30 @@ _URLS = {
         "orders": "https://api.ebay.com/sell/fulfillment/v1/order",
         "browse": "https://api.ebay.com/buy/browse/v1/item_summary/search",
         "insights": "https://api.ebay.com/buy/marketplace_insights/v1_beta/item_sales/search",
+        "transactions": "https://apiz.ebay.com/sell/finances/v1/transaction",
     },
 }
 
 # Listing (Phase: eBay listing) needs inventory + account on top of order sync.
 # NOTE: refresh tokens are scope-bound — after this change the user must
 # re-connect eBay once to grant the new scopes.
-_SCOPE = " ".join([
+BASE_SCOPE = " ".join([
     "https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly",
     "https://api.ebay.com/oauth/api_scope/sell.inventory",
     "https://api.ebay.com/oauth/api_scope/sell.account.readonly",
 ])
+# Postage bought through eBay is a charge in the seller's finances, not part of
+# the order, so reading it needs its own scope.
+FINANCES_SCOPE = "https://api.ebay.com/oauth/api_scope/sell.finances"
+# What connecting asks for. A refresh must ask for no more than the user
+# actually granted, or eBay refuses it and order sync stops along with it -- so
+# refreshes use the scope saved at connect time (see has_scope), never this.
+_SCOPE = f"{BASE_SCOPE} {FINANCES_SCOPE}"
+
+
+def has_scope(granted, scope):
+    """Whether a token granted `granted` (a space-separated string) covers `scope`."""
+    return scope in (granted or "").split()
 _APP_SCOPE = "https://api.ebay.com/oauth/api_scope"
 
 
@@ -108,8 +122,13 @@ def exchange_code(client_id, client_secret, code, ru_name, env="sandbox"):
     )
 
 
-def refresh_access_token(client_id, client_secret, refresh_tok, env="sandbox"):
-    """Use a refresh token to get a new access token."""
+def refresh_access_token(client_id, client_secret, refresh_tok, env="sandbox", scope=None):
+    """Use a refresh token to get a new access token.
+
+    `scope` is what the refresh token was granted. A token connected before
+    postage was read from eBay was granted BASE_SCOPE, and asking it for more
+    fails the refresh outright.
+    """
     urls = _urls(env)
     return _post(
         urls["token"],
@@ -120,7 +139,7 @@ def refresh_access_token(client_id, client_secret, refresh_tok, env="sandbox"):
         {
             "grant_type":    "refresh_token",
             "refresh_token": refresh_tok,
-            "scope":         _SCOPE,
+            "scope":         scope or BASE_SCOPE,
         },
     )
 
@@ -187,6 +206,49 @@ def get_orders(access_token, env="sandbox", modified_since=None, days_back=30):
             break
         offset += limit
     return all_orders
+
+
+def get_transactions(access_token, env="sandbox", transaction_type="SHIPPING_LABEL",
+                     since=None, until=None, marketplace="EBAY_AU"):
+    """Money movements on the seller's eBay account (Finances API), paginated.
+
+    A postage label bought through eBay is a SHIPPING_LABEL charge carrying the
+    order it was bought for; voiding one comes back as a credit of the same
+    type. `since`/`until` are datetimes. The range is read in 90-day slices so
+    a long backfill never trips a limit on how wide one request may be.
+    """
+    urls = _urls(env)
+    until = until or datetime.now(timezone.utc)
+    since = since or until - timedelta(days=90)
+    headers = {"Authorization": f"Bearer {access_token}",
+               "Content-Type": "application/json",
+               "X-EBAY-C-MARKETPLACE-ID": marketplace}
+    stamp = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    out, start = [], since
+    while start < until:
+        end = min(start + timedelta(days=90), until)
+        offset, limit = 0, 1000
+        while True:
+            qs = urllib.parse.urlencode({
+                "filter": f"transactionType:{{{transaction_type}}},"
+                          f"transactionDate:[{stamp(start)}..{stamp(end)}]",
+                "limit": limit, "offset": offset,
+            })
+            for attempt in range(_MAX_ATTEMPTS):
+                try:
+                    data = _get(f"{urls['transactions']}?{qs}", headers)
+                    break
+                except EbayRateLimited:
+                    if attempt == _MAX_ATTEMPTS - 1:
+                        raise
+                    time.sleep(2 ** attempt)
+            batch = data.get("transactions", []) or []
+            out.extend(batch)
+            if len(batch) < limit:
+                break
+            offset += limit
+        start = end
+    return out
 
 
 # ── Browse / Market Research API (application token) ───────────────────────────

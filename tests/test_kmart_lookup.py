@@ -120,3 +120,62 @@ def test_the_module_imports_what_the_slug_parser_uses():
         "kmart_lookup uses re.search in _name_from_slug; without the import "
         "every live lookup dies with NameError and is silently swallowed."
     )
+
+
+# ── Kmart's gateway, as it answers in October 2026 ──────────────────────────
+
+def test_the_keycode_at_the_end_of_a_slug_is_not_part_of_the_name():
+    """Kmart's URLs now end the slug with the keycode; the name came back as
+    '... Booster Bundle 43756063'."""
+    import kmart_lookup
+    url = "/product/pokemon-trading-card-game:-mega-evolution-chaos-rising-booster-bundle-43756063/"
+    assert kmart_lookup._name_from_slug(url) == \
+        "Pokemon Trading Card Game: Mega Evolution Chaos Rising Booster Bundle"
+    # the older shape, keycode as its own path segment, still reads the same
+    assert kmart_lookup._name_from_slug("/product/pokemon-tcg-booster-bundle/43756063/") == \
+        "Pokemon Tcg Booster Bundle"
+
+
+def test_the_name_lookup_sends_apollos_csrf_headers(monkeypatch):
+    """Without them Kmart answers HTTP 400, and every new Kmart order kept the
+    email's 50-character name."""
+    import kmart_lookup
+    seen = {}
+
+    class Resp:
+        status_code = 200
+        text = '{"data":{"getProductsDetails":[{"data":{"url":"/product/a-b-c-43756063/"}}]}}'
+
+    class Sess:
+        def get(self, url, headers=None, timeout=None):
+            seen.update(headers or {})
+            return Resp()
+    monkeypatch.setattr(kmart_lookup, "_session", Sess())
+    assert kmart_lookup._fetch_product_name("43756063") == "A B C"
+    assert seen["apollo-require-preflight"] == "true"
+    assert seen["x-apollo-operation-name"] == "getProductsDetails"
+
+
+def test_the_stock_check_sends_apollos_csrf_headers(monkeypatch):
+    import kmart_stock
+    seen = {}
+
+    class Resp:
+        status_code = 200
+        text = '{"data":{"getProductAvailability":{"availability":{"HOME_DELIVERY":[]}}}}'
+
+        def json(self):
+            import json
+            return json.loads(self.text)
+
+    class Sess:
+        def get(self, url, headers=None, timeout=None):
+            seen.update(headers or {})
+            return Resp()
+    monkeypatch.setattr(kmart_stock, "_session", Sess())
+    try:
+        kmart_stock.query_availability("43756063", "3000")
+    except Exception:
+        pass                      # only the request is under test here
+    assert seen["apollo-require-preflight"] == "true"
+    assert seen["x-apollo-operation-name"] == "getProductAvailability"

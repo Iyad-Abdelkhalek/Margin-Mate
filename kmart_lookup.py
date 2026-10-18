@@ -66,7 +66,10 @@ def _name_from_slug(url: str):
     m = re.search(r"/product/([^/]+)/", url or "")
     if not m:
         return None
-    words = m.group(1).replace("-", " ").strip()
+    # Kmart's current URLs end the slug with the keycode
+    # (.../chaos-rising-booster-bundle-43756063/), which is not part of the name.
+    slug = re.sub(r"-\d{6,}$", "", m.group(1))
+    words = slug.replace("-", " ").strip()
     return words.title() if words else None
 
 
@@ -89,7 +92,12 @@ def _fetch_product_name(sku):
     variables = {"input": {"product_ids": [str(sku)], "postcode": "3000"}}
     qs = urllib.parse.urlencode({"query": query, "variables": _json.dumps(variables)})
     url = f"{_GRAPHQL}?{qs}"
-    headers = {"Referer": "https://www.kmart.com.au/", "accept": "*/*"}
+    # Kmart's gateway is Apollo with CSRF prevention on: a GET without these
+    # is refused with HTTP 400, which left every new Kmart order with the
+    # email's truncated name. Same fix as kmart_order's order lookup.
+    headers = {"Referer": "https://www.kmart.com.au/", "accept": "*/*",
+               "apollo-require-preflight": "true",
+               "x-apollo-operation-name": "getProductsDetails"}
 
     if _session is None:
         _session = _prime()

@@ -48,7 +48,10 @@ def query_availability(keycode, postcode):
         "variables": json.dumps(variables),
     })
     url = f"{_GQL}?{qs}"
-    headers = {"Referer": "https://www.kmart.com.au/", "accept": "*/*"}
+    # Apollo CSRF prevention: refused with HTTP 400 without these.
+    headers = {"Referer": "https://www.kmart.com.au/", "accept": "*/*",
+               "apollo-require-preflight": "true",
+               "x-apollo-operation-name": "getProductAvailability"}
 
     if _session is None:
         _session = _prime()

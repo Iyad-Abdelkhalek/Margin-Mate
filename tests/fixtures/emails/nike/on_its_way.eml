@@ -1,0 +1,2790 @@
+Content-Type: multipart/alternative;
+ boundary="===============0808759146391239276=="
+MIME-Version: 1.0
+From: "Nike" <nike@ship.notifications.nike.com>
+Subject: Your package is on the way!
+Date: Mon, 17 Aug 2026 09:20:10 +0000
+To: customer@example.com
+
+--===============0808759146391239276==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!doctype html>
+    <html xmlns=3D"http://www.w3.org/1999/xhtml" xmlns:v=3D"urn:schemas-mic=
+rosoft-com:vml" xmlns:o=3D"urn:schemas-microsoft-com:office:office">
+      <head>
+        <title>
+         =20
+        </title>
+        <!--[if !mso]><!-- -->
+        <meta http-equiv=3D"X-UA-Compatible" content=3D"IE=3Dedge">
+        <!--<![endif]-->
+        <meta http-equiv=3D"Content-Type" content=3D"text/html; charset=3DU=
+TF-8">
+        <meta name=3D"viewport" content=3D"width=3Ddevice-width, initial-sc=
+ale=3D1">
+        <style type=3D"text/css">
+          #outlook a { padding:0; }
+          body { margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-=
+size-adjust:100%; }
+          table, td { border-collapse:collapse;mso-table-lspace:0pt;mso-tab=
+le-rspace:0pt; }
+          img { border:0;height:auto;line-height:100%; outline:none;text-de=
+coration:none;-ms-interpolation-mode:bicubic; }
+          p { display:block;margin:13px 0; }
+        </style>
+        <!--[if mso]>
+        <xml>
+        <o:OfficeDocumentSettings>
+          <o:AllowPNG/>
+          <o:PixelsPerInch>96</o:PixelsPerInch>
+        </o:OfficeDocumentSettings>
+        </xml>
+        <![endif]-->
+        <!--[if lte mso 11]>
+        <style type=3D"text/css">
+          .mj-outlook-group-fix { width:100% !important; }
+        </style>
+        <![endif]-->
+       =20
+       =20
+    <style type=3D"text/css">
+      @media only screen and (min-width:480px) {
+        .mj-column-per-100 { width:100% !important; max-width: 100%; }
+.mj-column-per-33 { width:33% !important; max-width: 33%; }
+.mj-column-per-66 { width:66% !important; max-width: 66%; }
+.mj-column-per-40 { width:40% !important; max-width: 40%; }
+.mj-column-per-60 { width:60% !important; max-width: 60%; }
+      }
+    </style>
+   =20
+ =20
+        <style type=3D"text/css">
+       =20
+       =20
+
+    @media only screen and (max-width:480px) {
+      table.mj-full-width-mobile { width: 100% !important; }
+      td.mj-full-width-mobile { width: auto !important; }
+    }
+ =20
+        </style>
+        <style type=3D"text/css">.rounded-border table {
+        border-collapse: separate !important;
+      }
+      .hide_on_mobile {=20
+        display: none !important;
+      }
+      .hide_on_desktop {=20
+        display: block !important;
+      }
+
+      @media only screen and (min-width: 480px) {
+        .hide_on_mobile {=20
+            display: block !important;
+        }
+        .hide_on_desktop {=20
+            display: none !important;
+        }
+      }=20
+     =20
+      @media only screen and (max-width: 480px){
+        .mobile-8,.mobile-8 div {
+          font-size: 8px !important;
+        }
+        .mobile-9,.mobile-9 div {
+          font-size: 9px !important;
+        }
+        .mobile-10,.mobile-10 div {
+          font-size: 10px !important;
+        }
+        .mobile-11,.mobile-11 div {
+          font-size: 11px !important;
+        }
+        .mobile-12,.mobile-12 div {
+          font-size: 12px !important;
+        }
+        .mobile-14,.mobile-14 div {
+          font-size: 14px !important;
+        }
+        .mobile-16,.mobile-16 div {
+          font-size: 16px !important;
+        }
+        .mobile-18,.mobile-18 div {
+          font-size: 18px !important;
+        }
+        .mobile-20,.mobile-20 div {
+          font-size: 20px !important;
+        }
+        .mobile-22,.mobile-22 div {
+          font-size: 22px !important;
+        }
+        .mobile-24,.mobile-24 div {
+          font-size: 24px !important;
+        }
+        .mobile-26,.mobile-26 div {
+          font-size: 26px !important;
+        }
+        .mobile-28,.mobile-28 div {
+          font-size: 28px !important;
+        }
+        .mobile-30,.mobile-30 div {
+          font-size: 30px !important;
+        }
+        .mobile-32,.mobile-32 div {
+          font-size: 32px !important;
+        }
+        .mobile-34,.mobile-34 div {
+          font-size: 34px !important;
+        }
+
+        .text-mobile-padding-0,.text-mobile-padding-0-0 {
+          padding: 0 !important;
+        }
+       =20
+        .mobile-padding > table > tbody > tr > td {
+          padding: 5px 10px !important;
+        }
+       =20
+        .mobile-padding-0 > table > tbody > tr > td {
+          padding: 0 !important;
+        }
+        .mobile-padding-0-5 > table > tbody > tr > td {
+          padding: 0 5px !important;
+        }
+        .mobile-padding-0-8 > table > tbody > tr > td {
+          padding: 0 10px !important;
+        }
+        .mobile-padding-0-8 > table > tbody > tr > td {
+          padding: 0 8px !important;
+        }
+        .mobile-padding-0-9 > table > tbody > tr > td {
+          padding: 0 9px !important;
+        }
+        .mobile-padding-0-10 > table > tbody > tr > td {
+          padding: 0 10px !important;
+        }
+        .mobile-padding-0-15 > table > tbody > tr > td {
+          padding: 0 15px !important;
+        }
+        .mobile-padding-0-20 > table > tbody > tr > td {
+          padding: 0 20px !important;
+        }
+        .mobile-padding-0-25 > table > tbody > tr > td {
+          padding: 0 25px !important;
+        }
+        .mobile-padding-0-30 > table > tbody > tr > td {
+          padding: 0 30px !important;
+        }
+        .mobile-padding-0-35 > table > tbody > tr > td {
+          padding: 0 35px !important;
+        }
+
+        .mobile-padding-5-0 > table > tbody > tr > td {
+          padding: 5px 0 !important;
+        }
+        .mobile-padding-5 > table > tbody > tr > td,.mobile-padding-5-5 > t=
+able > tbody > tr > td {
+          padding: 5px !important;
+        }
+        .mobile-padding-5-10 > table > tbody > tr > td {
+          padding: 5px 10px !important;
+        }
+        .mobile-padding-5-15 > table > tbody > tr > td {
+          padding: 5px 15px !important;
+        }
+        .mobile-padding-5-20 > table > tbody > tr > td {
+          padding: 5px 20px !important;
+        }
+        .mobile-padding-5-25 > table > tbody > tr > td {
+          padding: 5px 25px !important;
+        }
+        .mobile-padding-5-30 > table > tbody > tr > td {
+          padding: 5px 30px !important;
+        }
+        .mobile-padding-5-35 > table > tbody > tr > td {
+          padding: 5px 35px !important;
+        }
+
+       =20
+        .mobile-padding-10-0 > table > tbody > tr > td {
+          padding: 10px 0 !important;
+        }
+        .mobile-padding-10-5 > table > tbody > tr > td {
+          padding: 10px 5px !important;
+        }
+        .mobile-padding-10 > table > tbody > tr > td,.mobile-padding-10-10 =
+> table > tbody > tr > td {
+          padding: 10px !important;
+        }
+        .mobile-padding-10-15 > table > tbody > tr > td {
+          padding: 10px 15px !important;
+        }
+        .mobile-padding-10-20 > table > tbody > tr > td {
+          padding: 10px 20px !important;
+        }
+        .mobile-padding-10-25 > table > tbody > tr > td {
+          padding: 10px 25px !important;
+        }
+        .mobile-padding-10-30 > table > tbody > tr > td {
+          padding: 10px 30px !important;
+        }
+        .mobile-padding-10-35 > table > tbody > tr > td {
+          padding: 10px 35px !important;
+        }
+
+        .mobile-padding-15-0 > table > tbody > tr > td {
+          padding: 15px 0 !important;
+        }
+        .mobile-padding-15-5 > table > tbody > tr > td {
+          padding: 15px 5px !important;
+        }
+        .mobile-padding-15-10 > table > tbody > tr > td {
+          padding: 15px 10px !important;
+        }
+        .mobile-padding-15 > table > tbody > tr > td,.mobile-padding-15-15 =
+> table > tbody > tr > td {
+          padding: 15px !important;
+        }
+        .mobile-padding-15-20 > table > tbody > tr > td {
+          padding: 15px 20px !important;
+        }
+        .mobile-padding-15-25 > table > tbody > tr > td {
+          padding: 15px 25px !important;
+        }
+        .mobile-padding-15-30 > table > tbody > tr > td {
+          padding: 15px 30px !important;
+        }
+        .mobile-padding-15-35 > table > tbody > tr > td {
+          padding: 15px 35px !important;
+        }
+
+        .mobile-padding-20-0 > table > tbody > tr > td {
+          padding: 20px 0 !important;
+        }
+        .mobile-padding-20-5 > table > tbody > tr > td {
+          padding: 20px 5px !important;
+        }
+        .mobile-padding-20-10 > table > tbody > tr > td {
+          padding: 20px 10px !important;
+        }
+        .mobile-padding-20-15 > table > tbody > tr > td {
+          padding: 20px 15px !important;
+        }
+        .mobile-padding-20 > table > tbody > tr > td,.mobile-padding-20-20 =
+> table > tbody > tr > td {
+          padding: 20px !important;
+        }
+        .mobile-padding-20-25 > table > tbody > tr > td {
+          padding: 20px 25px !important;
+        }
+        .mobile-padding-20-30 > table > tbody > tr > td {
+          padding: 20px 30px !important;
+        }
+        .mobile-padding-20-35 > table > tbody > tr > td {
+          padding: 20px 35px !important;
+        }
+
+        .mobile-padding-25-0 > table > tbody > tr > td {
+          padding: 25px 0 !important;
+        }
+        .mobile-padding-25-5 > table > tbody > tr > td {
+          padding: 25px 5px !important;
+        }
+        .mobile-padding-25-10 > table > tbody > tr > td {
+          padding: 25px 10px !important;
+        }
+        .mobile-padding-25-15 > table > tbody > tr > td {
+          padding: 25px 15px !important;
+        }
+        .mobile-padding-25-20 > table > tbody > tr > td {
+          padding: 25px 20px !important;
+        }
+        .mobile-padding-25 > table > tbody > tr > td,.mobile-padding-25-25 =
+> table > tbody > tr > td {
+          padding: 25px !important;
+        }
+        .mobile-padding-25-30 > table > tbody > tr > td {
+          padding: 25px 30px !important;
+        }
+        .mobile-padding-25-35 > table > tbody > tr > td {
+          padding: 25px 35px !important;
+        }
+       =20
+        .mobile-padding-30-0 > table > tbody > tr > td {
+          padding: 30px 0 !important;
+        }
+        .mobile-padding-30-5 > table > tbody > tr > td {
+          padding: 30px 5px !important;
+        }
+        .mobile-padding-30-10 > table > tbody > tr > td {
+          padding: 30px 10px !important;
+        }
+        .mobile-padding-30-15 > table > tbody > tr > td {
+          padding: 30px 15px !important;
+        }
+        .mobile-padding-30-30 > table > tbody > tr > td {
+          padding: 30px 30px !important;
+        }
+        .mobile-padding-30-25 > table > tbody > tr > td {
+          padding: 30px 25px !important;
+        }
+        .mobile-padding-30 > table > tbody > tr > td,.mobile-padding-30-30 =
+> table > tbody > tr > td {
+          padding: 30px !important;
+        }
+        .mobile-padding-30-35 > table > tbody > tr > td {
+          padding: 30px 35px !important;
+        }
+
+        .mobile-padding-35-0 > table > tbody > tr > td {
+          padding: 35px 0 !important;
+        }
+        .mobile-padding-35-5 > table > tbody > tr > td {
+          padding: 35px 5px !important;
+        }
+        .mobile-padding-35-10 > table > tbody > tr > td {
+          padding: 35px 10px !important;
+        }
+        .mobile-padding-35-15 > table > tbody > tr > td {
+          padding: 35px 15px !important;
+        }
+        .mobile-padding-35-35 > table > tbody > tr > td {
+          padding: 35px 35px !important;
+        }
+        .mobile-padding-35-25 > table > tbody > tr > td {
+          padding: 35px 25px !important;
+        }
+        .mobile-padding-35-30 > table > tbody > tr > td {
+          padding: 35px 30px !important;
+        }
+        .mobile-padding-35 > table > tbody > tr > td,.mobile-padding-35-35 =
+> table > tbody > tr > td {
+          padding: 35px !important;
+        }
+
+        .mobile-height-25 {
+          height: 25px !important;
+        }
+        .mobile-height-29 {
+          height: 29px !important;
+        }
+        .mobile-height-36 {
+          height: 36px !important;
+        }
+        .mobile-height-43 {
+          height: 43px !important;
+        }
+        .mobile-height-48 {
+          height: 48px !important;
+        }
+        .mobile-height-60 {
+          height: 60px !important;
+        }
+        .mobile-height-75 {
+          height: 75px !important;
+        }
+        .mobile-height-100 {
+          height: 100px !important;
+        }
+        .mobile-height-125 {
+          height: 125px !important;
+        }
+        .mobile-height-186 {
+          height: 186px !important;
+        }
+
+        .mobile-width-100 {
+          width: 100px !important;
+        }
+        .mobile-width-120 {
+          width: 120px !important;
+        }
+        .mobile-width-126 {
+          width: 126px !important;
+        }
+        .mobile-width-150 {
+          width: 150px !important;
+        }
+        .mobile-width-175 {
+          width: 175px !important;
+        }
+        .mobile-width-193 {
+          width: 193px !important;
+        }
+        .mobile-width-200 {
+          width: 200px !important;
+        }
+
+        .mobile-width-5-percent {
+          width: 5% !important;
+        }
+        .mobile-width-10-percent {
+          width: 10% !important;
+        }
+        .mobile-width-15-percent {
+          width: 15% !important;
+        }
+        .mobile-width-18-percent {
+          width: 18% !important;
+        }
+        .mobile-width-19-percent {
+          width: 19% !important;
+        }
+        .mobile-width-20-percent {
+          width: 20% !important;
+        }
+        .mobile-width-23-percent {
+          width: 23% !important;
+        }
+        .mobile-width-24-percent {
+          width: 24% !important;
+        }
+        .mobile-width-25-percent {
+          width: 25% !important;
+        }
+        .mobile-width-30-percent {
+          width: 30% !important;
+        }
+        .mobile-width-35-percent {
+          width: 35% !important;
+        }
+        .mobile-width-40-percent {
+          width: 40% !important;
+        }
+        .mobile-width-45-percent {
+          width: 45% !important;
+        }
+        .mobile-width-50-percent {
+          width: 50% !important;
+        }
+        .mobile-width-55-percent {
+          width: 55% !important;
+        }
+        .mobile-width-60-percent {
+          width: 60% !important;
+        }
+        .mobile-width-65-percent {
+          width: 65% !important;
+        }
+        .mobile-width-70-percent {
+          width: 70% !important;
+        }
+        .mobile-width-75-percent {
+          width: 75% !important;
+        }
+        .mobile-width-80-percent {
+          width: 80% !important;
+        }
+        .mobile-width-85-percent {
+          width: 85% !important;
+        }
+        .mobile-width-90-percent {
+          width: 90% !important;
+        }
+        .mobile-width-95-percent {
+          width: 95% !important;
+        }
+        .mobile-width-100-percent {
+          width: 100% !important;
+        }
+
+        .mobile-width-100 {
+          width: 100% !important;
+        }
+       =20
+        .vertical-mobile-items {
+          width: 100%;=20
+          width: 100% !important;=20
+          display: block;=20
+          display: block !important;=20
+          padding: 0;=20
+          padding: 0 !important;
+        }=20
+      }
+      .primary-button a {
+          width: 100%;
+      }
+      .MsoNormal {
+        background: #FFFFFF !important;
+        line-height: 0px !important;
+        height: 0px !important;
+      }</style>
+       =20
+      </head>
+      <body style=3D"background-color:#f3f3f3;">
+<div style=3D"color:transparent;visibility:hidden;opacity:0;font-size:0px;b=
+order:0;max-height:1px;width:1px;margin:0px;padding:0px;border-width:0px!im=
+portant;display:none!important;line-height:0px!important;"><img border=3D"0=
+" width=3D"1" height=3D"1" src=3D"https://cta.narvar.com/q/REDACTED" alt=3D""/></div>
+
+       =20
+       =20
+      <div
+         style=3D"background-color:#f3f3f3;"
+      >
+       =20
+     =20
+      <!--[if mso | IE]>
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-outlook" style=3D"vertical-align:top=
+;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding" st=
+yle=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block;ver=
+tical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:15px 0px 15px 0px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"center" style=3D"font-size:0px;padding:0px;word-b=
+reak:break-word;"
+              >
+               =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"border-collapse:collapse;border-spacing:0px;"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"width:69px;">
+             =20
+      <img
+         alt=3D"" height=3D"" src=3D"https://cdn.domain-freighter.prod20.na=
+rvar.com/nike/c8e16188-0188-422d-80c4-53615298bd67" style=3D"border:0;displ=
+ay:block;outline:none;text-decoration:none;height:;width:100%;font-size:13p=
+x;" width=3D"69"
+      />
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-0-outlook" style=3D"vertical-align:t=
+op;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-0" =
+style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block;v=
+ertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 style=3D"font-size:0px;word-break:break-word;"
+              >
+               =20
+     =20
+    <!--[if mso | IE]>
+   =20
+        <table role=3D"presentation" border=3D"0" cellpadding=3D"0" cellspa=
+cing=3D"0"><tr><td height=3D"25" style=3D"height:25px;">
+     =20
+    <![endif]-->
+ =20
+      <div
+         style=3D"height:25px;"
+      >
+        &nbsp;
+      </div>
+     =20
+    <!--[if mso | IE]>
+   =20
+        </td></tr></table>
+     =20
+    <![endif]-->
+ =20
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-outlook" style=3D"vertical-align:top=
+;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding" st=
+yle=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block;ver=
+tical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"24px" style=3D"font-size:0px;paddi=
+ng:8px 0px 8px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:24px;f=
+ont-style:normal;font-weight:700;letter-spacing:0px;line-height:32px;text-a=
+lign:left;text-transform:none;color:#333333;"
+      >On its way!</div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:5px 0px 5px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:16px;f=
+ont-weight:500;letter-spacing:0px;line-height:24px;text-align:left;text-dec=
+oration:none;text-transform:none;color:#333333;"
+      >Hi Alex,</div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:5px 0px 5px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:16px;f=
+ont-weight:500;letter-spacing:0px;line-height:24px;text-align:left;text-dec=
+oration:none;text-transform:none;color:#333333;"
+      >Your gear is on its way! You excited? We=E2=80=99re excited. Use the=
+ button below to track your shipment.</div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-outlook" style=3D"vertical-align:top=
+;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding" st=
+yle=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block;ver=
+tical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"center" vertical-align=3D"middle" class=3D"primar=
+y-button mobile-14" style=3D"font-size:0px;padding:15px 0px 15px 0px;word-b=
+reak:break-word;"
+              >
+               =20
+        <table
+           border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"present=
+ation" style=3D"border-collapse:separate;width:200px;line-height:100%;"
+        >
+          <tr>
+            <td
+               align=3D"center" bgcolor=3D"#030100" role=3D"presentation" s=
+tyle=3D"border:0px solid #050200;border-radius:15px;cursor:auto;height:40px=
+;mso-padding-alt:10px 0;background:#030100;" valign=3D"middle"
+            >
+              <a
+                 href=3D"https://cta.narvar.com/f/a/REDACTED" style=3D"display:inline-block=
+;width:200px;background:#030100;color:#FFFFFF;font-family:Arial, Helvetica,=
+ sans-serif;font-size:14px;font-weight:400;line-height:120%;letter-spacing:=
+0px;margin:0;text-decoration:none;text-transform:none;padding:10px 0;mso-pa=
+dding-alt:0px;border-radius:15px;" target=3D"_blank" role=3D"button"=20
+              >
+                Track Your Items
+              </a>
+            </td>
+          </tr>
+        </table>
+     =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:30px 0px 10px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:16px;f=
+ont-weight:700;letter-spacing:0px;line-height:20px;text-align:left;color:#0=
+00000;"
+      >In This Package</div>
+   =20
+              </td>
+            </tr>
+         =20
+            <tr>
+              <td
+                 style=3D"font-size:0px;padding:0;word-break:break-word;"
+              >
+               =20
+      <p
+         style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px aut=
+o;width:100%;"
+      >
+      </p>
+     =20
+      <!--[if mso | IE]>
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px auto;width=
+:520px;" role=3D"presentation" width=3D"520px"
+        >
+          <tr>
+            <td style=3D"height:0;line-height:0;">
+              &nbsp;
+            </td>
+          </tr>
+        </table>
+      <![endif]-->
+   =20
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"mobile-padding-outlook" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  class=3D"mobile-padding" style=3D"background:#ffffff;background=
+-color:#ffffff;margin:0px auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0px 40px;text=
+-align:center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"" style=3D"width:520px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix" style=3D"font-siz=
+e:0;line-height:0;text-align:left;display:inline-block;width:100%;direction=
+:ltr;"
+      >
+        <!--[if mso | IE]>
+        <table
+           border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"present=
+ation"
+        >
+          <tr>
+       =20
+              <td
+                 style=3D"vertical-align:top;width:171px;"
+              >
+              <![endif]-->
+               =20
+      <div
+         class=3D"mj-column-per-33 mj-outlook-group-fix mobile-padding-5-10=
+" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block=
+;vertical-align:top;width:33%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:20px 0px 20px 0px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" style=3D"font-size:0px;padding:0px 20px 0px=
+ 0px;word-break:break-word;"
+              >
+               =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"border-collapse:collapse;border-spacing:0px;"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"width:151px;">
+             =20
+      <img
+         alt=3D"" height=3D"auto" src=3D"https://static.nike.com/a/images/c=
+_limit,h_500,w_500,f_jpg,q_auto:eco/d04a34a0-f36d-4b75-bdb7-ae4196796efb/im=
+age.jpg" style=3D"border:0;display:block;outline:none;text-decoration:none;=
+height:auto;width:100%;font-size:13px;" width=3D"151"
+      />
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+              <!--[if mso | IE]>
+              </td>
+             =20
+              <td
+                 style=3D"vertical-align:top;width:343px;"
+              >
+              <![endif]-->
+               =20
+      <div
+         class=3D"mj-column-per-66 mj-outlook-group-fix mobile-padding-5-10=
+" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block=
+;vertical-align:top;width:66%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:20px 0px 20px 0px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:0;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:18px;f=
+ont-style:normal;font-weight:600;letter-spacing:0px;line-height:24px;text-a=
+lign:left;text-decoration:none;text-transform:none;color:#333333;"
+      >Air Jordan 1 Low OG SP Men&#x27;s Shoes</div>
+   =20
+              </td>
+            </tr>
+         =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:0;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:14px;f=
+ont-style:normal;letter-spacing:0px;line-height:24px;text-align:left;text-d=
+ecoration:none;text-transform:none;color:#767676;"
+      >Size: 10.5
+<br/>
+Quantity: 1
+<br/></div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+              <!--[if mso | IE]>
+              </td>
+             =20
+          </tr>
+          </table>
+        <![endif]-->
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 style=3D"font-size:0px;padding:10px 25px;padding-top:10px;=
+padding-right:25px;padding-bottom:10px;padding-left:25px;word-break:break-w=
+ord;"
+              >
+               =20
+      <p
+         style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px aut=
+o;width:100%;"
+      >
+      </p>
+     =20
+      <!--[if mso | IE]>
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px auto;width=
+:470px;" role=3D"presentation" width=3D"470px"
+        >
+          <tr>
+            <td style=3D"height:0;line-height:0;">
+              &nbsp;
+            </td>
+          </tr>
+        </table>
+      <![endif]-->
+   =20
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-outlook" style=3D"vertical-align:top=
+;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding" st=
+yle=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block;ver=
+tical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:5px 0px 5px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:14px;l=
+etter-spacing:0px;line-height:1;text-align:left;color:#767676;"
+      >Order #: C01607555612</div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 style=3D"font-size:0px;padding:10px 25px;padding-top:10px;=
+padding-right:25px;padding-bottom:10px;padding-left:25px;word-break:break-w=
+ord;"
+              >
+               =20
+      <p
+         style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px aut=
+o;width:100%;"
+      >
+      </p>
+     =20
+      <!--[if mso | IE]>
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px auto;width=
+:470px;" role=3D"presentation" width=3D"470px"
+        >
+          <tr>
+            <td style=3D"height:0;line-height:0;">
+              &nbsp;
+            </td>
+          </tr>
+        </table>
+      <![endif]-->
+   =20
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-outlook" style=3D"vertical-align:top=
+;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding" st=
+yle=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block;ver=
+tical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:5px 0px 5px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:14px;l=
+etter-spacing:0px;line-height:1;text-align:left;color:#767676;"
+      >Order date: Aug 15, 2026</div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 style=3D"font-size:0px;padding:10px 25px;padding-top:10px;=
+padding-right:25px;padding-bottom:10px;padding-left:25px;word-break:break-w=
+ord;"
+              >
+               =20
+      <p
+         style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px aut=
+o;width:100%;"
+      >
+      </p>
+     =20
+      <!--[if mso | IE]>
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px auto;width=
+:470px;" role=3D"presentation" width=3D"470px"
+        >
+          <tr>
+            <td style=3D"height:0;line-height:0;">
+              &nbsp;
+            </td>
+          </tr>
+        </table>
+      <![endif]-->
+   =20
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:5px 0px 5px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:16px;f=
+ont-weight:500;letter-spacing:0px;line-height:24px;text-align:left;text-dec=
+oration:none;text-transform:none;color:#333333;"
+      ><table width=3D"100%">
+  <tbody>
+    <tr>
+      <td align=3D'center' style=3D'padding: 45px 0px 28px 0px; color: #000=
+000; font-family: Helvetica,Arial,sans-serif; font-size: 24px; line-height:=
+ 28px; text-align: center;' colspan=3D"4">
+        <h1 style=3D'Margin:0px;padding:0; word-wrap:normal; color: #000000=
+; font-size: 24px; line-height: 28px;' align=3D'center'>
+          <a href=3D"https://cta.narvar.com/f/a/REDACTED" alias=3D'Nav - Headline' target=
+=3D'_blank' style=3D'Margin:0px; color: #000000; font-family: Helvetica,Ari=
+al,sans-serif; font-size: 24px; line-height: 28px; text-decoration:none; fo=
+nt-weight:700;'><span style=3D"-moz-hyphens:none;-ms-hyphens:none;-webkit-h=
+yphens:none;hyphens:none;" >NIKE.COM</span></a>
+        </h1>
+      </td>
+    </tr>
+    <tr>
+      <td align=3D'center' style=3D'min-width: 70px; text-align:center; max=
+-width: 25%; color: #111111; font-family: Helvetica,Arial,sans-serif; font-=
+size: 12px; line-height: 16px; padding: 0px 0px 5px 0px;'></div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 style=3D"font-size:0px;padding:10px 25px;padding-top:10px;=
+padding-right:25px;padding-bottom:10px;padding-left:25px;word-break:break-w=
+ord;"
+              >
+               =20
+      <p
+         style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px aut=
+o;width:100%;"
+      >
+      </p>
+     =20
+      <!--[if mso | IE]>
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" style=3D"border-top:solid 1px #CCCCCC;font-size:1px;margin:0px auto;width=
+:470px;" role=3D"presentation" width=3D"470px"
+        >
+          <tr>
+            <td style=3D"height:0;line-height:0;">
+              &nbsp;
+            </td>
+          </tr>
+        </table>
+      <![endif]-->
+   =20
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-5-10-outlook" style=3D"vertical-alig=
+n:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-5-1=
+0" style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-bloc=
+k;vertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"left" class=3D"mobile-14" style=3D"font-size:0px;=
+padding:5px 0px 5px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:16px;f=
+ont-weight:500;letter-spacing:0px;line-height:24px;text-align:left;text-dec=
+oration:none;text-transform:none;color:#333333;"
+      ><div>
+  <a href=3D"https://cta.narvar.com/f/a/REDACTED"=
+ alias=3D'Footer - Privacy Policy' target=3D'_blank' style=3D'white-space: =
+nowrap; color: #AAAAAA; font-family: Helvetica,Arial,sans-serif; font-size:=
+ 12px; line-height: 26px; text-decoration:none;'> Privacy Policy </a>
+</div>
+<br/>
+<div> Please=20
+  <a href=3D"https://cta.narvar.com/f/a/REDACTED" target=3D'_blank' ali=
+as=3D'Footer - Contact Nike' style=3D'white-space: nowrap; color: #AAAAAA; =
+font-family: Helvetica,Arial,sans-serif; font-size: 12px; line-height: 26px=
+; text-decoration:underline;'>contact us</a> if you have any questions. (If=
+ you reply to this email, we won't be able to see it.)=20
+</div>
+<br/>
+<div style=3D'margin:0px auto; color: #AAAAAA; font-family: Helvetica,Arial=
+,sans-serif; font-size: 11px; line-height: 22px; padding: 0px; text-align:c=
+enter;'> =C2=A9 2025 Nike, Inc. All Rights Reserved.=20
+</div>=20
+<div style=3D'margin:0px auto; color: #AAAAAA; font-family: Helvetica,Arial=
+,sans-serif; font-size: 11px; line-height: 22px; padding: 0px; text-align:c=
+enter;'> NIKE, INC.=20
+  <span style=3D'text-decoration: none; color:#aaa; cursor: default;'> Aust=
+ralia Pty. Ltd. Level 3, 161 Collins Street Melbourne VIC 3000</span>
+</div></div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"mobile-padding-0-outlook" style=3D"vertical-align:t=
+op;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix mobile-padding-0" =
+style=3D"font-size:0px;text-align:left;direction:ltr;display:inline-block;v=
+ertical-align:top;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:0px 40px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 style=3D"font-size:0px;word-break:break-word;"
+              >
+               =20
+     =20
+    <!--[if mso | IE]>
+   =20
+        <table role=3D"presentation" border=3D"0" cellpadding=3D"0" cellspa=
+cing=3D"0"><tr><td height=3D"40" style=3D"height:40px;">
+     =20
+    <![endif]-->
+ =20
+      <div
+         style=3D"height:40px;"
+      >
+        &nbsp;
+      </div>
+     =20
+    <!--[if mso | IE]>
+   =20
+        </td></tr></table>
+     =20
+    <![endif]-->
+ =20
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"" style=3D"vertical-align:top;width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix" style=3D"font-siz=
+e:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top=
+;width:100%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"vertical-align:top;" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 style=3D"font-size:0px;padding:5px 20px;word-break:break-w=
+ord;"
+              >
+               =20
+      <p
+         style=3D"border-top:solid 1px #999999;font-size:1px;margin:0px aut=
+o;width:100%;"
+      >
+      </p>
+     =20
+      <!--[if mso | IE]>
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" style=3D"border-top:solid 1px #999999;font-size:1px;margin:0px auto;width=
+:560px;" role=3D"presentation" width=3D"560px"
+        >
+          <tr>
+            <td style=3D"height:0;line-height:0;">
+              &nbsp;
+            </td>
+          </tr>
+        </table>
+      <![endif]-->
+   =20
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+     =20
+      <table
+         align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" =
+class=3D"" style=3D"width:600px;" width=3D"600"
+      >
+        <tr>
+          <td style=3D"line-height:0px;font-size:0px;mso-line-height-rule:e=
+xactly;">
+      <![endif]-->
+   =20
+     =20
+      <div  style=3D"background:#ffffff;background-color:#ffffff;margin:0px=
+ auto;max-width:600px;">
+       =20
+        <table
+           align=3D"center" border=3D"0" cellpadding=3D"0" cellspacing=3D"0=
+" role=3D"presentation" style=3D"background:#ffffff;background-color:#fffff=
+f;width:100%;"
+        >
+          <tbody>
+            <tr>
+              <td
+                 style=3D"direction:ltr;font-size:0px;padding:0;text-align:=
+center;"
+              >
+                <!--[if mso | IE]>
+                  <table role=3D"presentation" border=3D"0" cellpadding=3D"=
+0" cellspacing=3D"0">
+               =20
+        <tr>
+     =20
+            <td
+               class=3D"" style=3D"width:600px;"
+            >
+          <![endif]-->
+           =20
+      <div
+         class=3D"mj-column-per-100 mj-outlook-group-fix" style=3D"font-siz=
+e:0;line-height:0;text-align:left;display:inline-block;width:100%;direction=
+:ltr;"
+      >
+        <!--[if mso | IE]>
+        <table
+           border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"present=
+ation"
+        >
+          <tr>
+       =20
+              <td
+                 style=3D"vertical-align:top;width:240px;"
+              >
+              <![endif]-->
+               =20
+      <div
+         class=3D"mj-column-per-40 mj-outlook-group-fix" style=3D"font-size=
+:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;=
+width:40%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding:10px 0 0 20px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+        <a href=3D"https://cta.narvar.com/f/a/REDACTED" target=3D"_blank">
+         =20
+          <img src=3D'https://narvar-freighter-prod01.s3.us-west-2.amazonaw=
+s.com/narvar/d811573e-b9e3-44ce-9e58-41ead6773f2d' width=3D'130' height=3D'=
+20' style=3D"width:130px; height:20px;"/>
+         =20
+          </a>
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+              <!--[if mso | IE]>
+              </td>
+             =20
+              <td
+                 style=3D"vertical-align:top;width:360px;"
+              >
+              <![endif]-->
+               =20
+      <div
+         class=3D"mj-column-per-60 mj-outlook-group-fix" style=3D"font-size=
+:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;=
+width:60%;"
+      >
+       =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" width=3D"100%"
+      >
+        <tbody>
+          <tr>
+            <td  style=3D"vertical-align:top;padding-right:20px;">
+             =20
+      <table
+         border=3D"0" cellpadding=3D"0" cellspacing=3D"0" role=3D"presentat=
+ion" style=3D"" width=3D"100%"
+      >
+       =20
+            <tr>
+              <td
+                 align=3D"right" class=3D"mobile-10" style=3D"font-size:0px=
+;padding:12px 0px;word-break:break-word;"
+              >
+               =20
+      <div
+         style=3D"font-family:Arial, Helvetica, sans-serif;font-size:10px;l=
+ine-height:16px;text-align:right;color:#999999;"
+      ><a href=3D"https://cta.narvar.com/f/a/REDACTED" style=3D'color: #999999; text-decoration: none;'>Privacy Policy</a>=
+</div>
+   =20
+              </td>
+            </tr>
+         =20
+      </table>
+   =20
+            </td>
+          </tr>
+        </tbody>
+      </table>
+   =20
+      </div>
+   =20
+              <!--[if mso | IE]>
+              </td>
+             =20
+          </tr>
+          </table>
+        <![endif]-->
+      </div>
+   =20
+          <!--[if mso | IE]>
+            </td>
+         =20
+        </tr>
+     =20
+                  </table>
+                <![endif]-->
+              </td>
+            </tr>
+          </tbody>
+        </table>
+       =20
+      </div>
+   =20
+     =20
+      <!--[if mso | IE]>
+          </td>
+        </tr>
+      </table>
+      <![endif]-->
+   =20
+   =20
+      </div>
+   =20
+      </body>
+    </html>
+<img border=3D"0" width=3D"1" height=3D"1" alt=3D"" src=3D"https://cta.narv=
+ar.com/q/REDACTED">
+
+--===============0808759146391239276==--

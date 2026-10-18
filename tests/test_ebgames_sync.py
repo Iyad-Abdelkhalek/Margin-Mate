@@ -65,3 +65,39 @@ def test_matches_existing_manual_preorder_by_order_number(db):
     result = db.sync_ebgames_preorders([_rec()])
     assert result["created"] == 0                       # merged, not duplicated
     assert len(db.get_preorders()) == 1
+
+
+def test_the_same_product_on_two_orders_is_two_preorders(db):
+    """The same set preordered on two accounts, or twice on one. Matching the
+    second by name overwrote the first's quantity and cost and dropped it."""
+    db.sync_ebgames_preorders([_rec()])
+    result = db.sync_ebgames_preorders([_rec(), _rec(order_number="EB555", quantity=4)])
+    assert result["created"] == 1
+    rows = {r["order_number"]: r for r in db.get_preorders()}
+    assert set(rows) == {"EB123456789", "EB555"}
+    assert rows["EB123456789"]["quantity"] == 2
+    assert rows["EB555"]["quantity"] == 4
+
+
+def test_a_preorder_entered_without_a_number_is_still_found_by_name(db):
+    db.add_preorder({
+        "product_name": "Prismatic Evolutions ETB", "supplier": "EB Games",
+        "order_number": None, "quantity": 1, "unit_cost": 0,
+        "amount_paid": 0, "expected_date": None, "status": "pending",
+    })
+    result = db.sync_ebgames_preorders([_rec()])
+    assert result["created"] == 0
+    rows = db.get_preorders()
+    assert len(rows) == 1 and rows[0]["order_number"] == "EB123456789"
+
+
+def test_two_lines_on_one_order_stay_two_preorders(db):
+    """One order, a White and a Black controller. Keyed on the number alone,
+    the second line overwrote the first and the ledger held two Whites."""
+    white = _rec(order_number="EB777", product_name="DualSense GTA VI - White", quantity=1)
+    black = _rec(order_number="EB777", product_name="DualSense GTA VI - Black", quantity=1)
+    assert db.sync_ebgames_preorders([white, black])["created"] == 2
+    result = db.sync_ebgames_preorders([white, black])
+    assert result["created"] == 0 and result["updated"] == 0
+    names = sorted(r["product_name"] for r in db.get_preorders())
+    assert names == ["DualSense GTA VI - Black", "DualSense GTA VI - White"]

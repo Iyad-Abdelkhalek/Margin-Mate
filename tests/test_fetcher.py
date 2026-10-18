@@ -29,13 +29,18 @@ def client(db) -> FlaskClient:
 
 def test_build_candidate_parses_without_writing(db):
     checker = ep.EmailChecker({"merchants": {}})
-    cand = checker._build_candidate(load("target/confirmed.eml"), "101", "Target")
+    msg = load("target/confirmed.eml")
+    cand = checker._build_candidate(msg, "101", "Target")
 
+    # named by the email's own Message-ID, not its position in the inbox
+    uid = f"Target:{ep.email_key(msg)}"
     assert cand["merchant"] == "Target"
     assert cand["order_number"] == "582131072"
-    assert cand["email_uid"] == "Target:101"
+    assert cand["email_uid"] == uid
     assert cand["already_imported"] is False
-    assert cand["order"]["email_uid"] == "Target:101"     # full payload for commit
+    assert cand["order"]["email_uid"] == uid              # full payload for commit
+    assert cand["action"] == "save" and cand["selectable"] is True
+    assert cand["note"] == "New order"
     assert cand["items"]                                  # line items carried through
 
     # nothing was persisted by building a candidate

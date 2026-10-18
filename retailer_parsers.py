@@ -118,7 +118,7 @@ class OrderItem:
 @dataclass
 class OrderRecord:
     merchant: str
-    status: str | None = None            # confirmed | shipped | delivered | cancelled
+    status: str | None = None            # confirmed | shipped | delivered | cancelled | refunded
     order_number: str | None = None
     order_date: str | None = None        # YYYY-MM-DD
     items: list = field(default_factory=list)
@@ -133,6 +133,14 @@ class OrderRecord:
     tracking_url: str | None = None
     needs_review: bool = False
     review_reasons: list = field(default_factory=list)
+    # What a cancellation took away, when it was not the whole order. A
+    # cancellation's own `items` are read the same way, so this is only needed
+    # where an email lists the order AND says which part of it went.
+    cancelled_items: list = field(default_factory=list)
+    refund_amount: float | None = None   # money back, for status "refunded"
+    # A courier's notice: who the parcel is from ("TOYMATE"), for when its
+    # tracking number was never on the retailer's own email.
+    courier_from: str | None = None
 
     def flag(self, reason: str):
         self.needs_review = True
@@ -216,7 +224,46 @@ class BaseRetailerParser:
             rec.items[0].image_url = url
 
 
+_FWD_SUBJECT_RE = re.compile(r"^\s*(?:fwd?|fw)\s*:\s*", re.IGNORECASE)
+_FWD_FROM_RE = re.compile(r"(?mi)^\s*\*?From:\*?\s*(.+?)\s*$")
+_FWD_SUBJ_LINE_RE = re.compile(r"(?mi)^\s*\*?Subject:\*?\s*(.+?)\s*$")
+
+
+def is_forward(msg) -> bool:
+    return bool(_FWD_SUBJECT_RE.match(_decode_header(msg.get("Subject", "")) or ""))
+
+
+def unwrap_forward(msg):
+    """An order email someone forwarded, as the retailer sent it.
+
+    Orders placed on another account are often forwarded on to this inbox --
+    36 BIG W ones since July -- and arrive "From" the forwarder with "Fwd:" on
+    the subject, so no parser ever recognised them. The body still holds the
+    retailer's original From and Subject lines and the email itself; those
+    headers are put back so the right parser reads it. Returns the message
+    unchanged when it is not a forward.
+    """
+    if not is_forward(msg):
+        return msg
+    plain, html = _get_bodies(msg)
+    text = plain or (_html_to_text(html) if html else "")
+    marker = re.search(r"(?i)forwarded message|begin forwarded message|original message", text)
+    region = text[marker.end():] if marker else text
+    fm, sm = _FWD_FROM_RE.search(region), _FWD_SUBJ_LINE_RE.search(region)
+    if not fm:
+        return msg
+    import copy
+    out = copy.deepcopy(msg)
+    del out["From"]
+    out["From"] = fm.group(1).replace("mailto:", "")
+    subject = sm.group(1) if sm else _FWD_SUBJECT_RE.sub("", _decode_header(msg.get("Subject", "")))
+    del out["Subject"]
+    out["Subject"] = subject
+    return out
+
+
 def find_parser(msg):
+    msg = unwrap_forward(msg)
     from_addr = _decode_header(msg.get("From", ""))
     subject = _clean(_decode_header(msg.get("Subject", "")))
     for parser in PARSER_REGISTRY:
@@ -227,6 +274,7 @@ def find_parser(msg):
 
 def parse_order_email(msg):
     """Parse an email Message into an OrderRecord, or None if no parser matches."""
+    msg = unwrap_forward(msg)
     parser = find_parser(msg)
     if parser is None:
         return None
@@ -260,6 +308,9 @@ class AmazonParser(BaseRetailerParser):
         re.IGNORECASE,
     )
     _TOTAL_RE = re.compile(r"^\s*Total\s*\n\s*([\d,]+\.\d{2})\s*([A-Z]{3})", re.MULTILINE)
+    _HTML_ITEM_RE = re.compile(
+        r"^(?P<name>[^\n$]{4,}?)\s*\n\s*Quantity:\s*(?P<qty>\d+)\s*\n\s*\$\s*\n?\s*(?P<dollars>[\d,]+)"
+        r"(?:\s*\n\s*(?P<cents>\d{2})\b)?", re.MULTILINE)
     _ARRIVING_RE = re.compile(r"\bArriving\s+([A-Za-z]+)", re.IGNORECASE)
     _TRACK_URL_RE = re.compile(r"https://www\.amazon\.com(?:\.au)?/progress-tracker/\S+")
 
@@ -278,10 +329,21 @@ class AmazonParser(BaseRetailerParser):
         sl = subject.lower()
         if sl.startswith("ordered"):
             rec.status = "confirmed"
-        elif sl.startswith("shipped"):
+        elif sl.startswith("shipped") or sl.startswith("out for delivery"):
             rec.status = "shipped"
         elif sl.startswith("delivered"):
             rec.status = "delivered"
+        elif "refund" in sl:
+            # "the refund of $ 9.99 for your order D01-..." -- money back.
+            rec.status = "refunded"
+            body = _clean(_html_to_text(_get_bodies(msg)[1] or "")) or _clean(_get_bodies(msg)[0] or "")
+            m = re.search(r"refund of\s*\$\s*([\d,]+\.\d{2})", body, re.I)
+            if m:
+                rec.refund_amount = float(m.group(1).replace(",", ""))
+            m = re.search(r"\b([A-Z0-9]\d{2}-\d{7}-\d{7})\b", body)
+            if m:
+                rec.order_number = m.group(1)
+            return rec
         elif "cancelled" in sl or "canceled" in sl:
             rec.status = "cancelled"
         elif self._CANCEL_BODY_RE.search(text):
@@ -311,10 +373,34 @@ class AmazonParser(BaseRetailerParser):
             if m:
                 rec.items.append(OrderItem(name=re.sub(r"\s+", " ", m.group(1)).strip()))
 
+        _, html = _get_bodies(msg)
+        htext = _clean(_html_to_text(html)) if html else ""
+        if not rec.items and rec.status != "cancelled" and htext:
+            # The HTML-only emails print the price in pieces: "$", "49", "50".
+            for m in self._HTML_ITEM_RE.finditer(htext):
+                cents = m.group("cents") or "00"
+                rec.items.append(OrderItem(
+                    name=re.sub(r"\s+", " ", m.group("name")).strip().rstrip(".…").strip(),
+                    quantity=int(m.group("qty")),
+                    unit_price=float(f"{m.group('dollars').replace(',', '')}.{cents}")))
+        if not rec.items and rec.status in ("confirmed", "shipped", "delivered"):
+            # Only the subject names the product: 'Shipped: "Monster Energy
+            # Drink..."'. Cut short, but enough to know what the order is.
+            m = re.search(r"[\"“‘'](.+?)[\"”’']", subject)
+            if m:
+                name = m.group(1).rstrip(".…").strip()
+                qm = re.search(r"\bx\s*(\d+)\b", subject) or re.search(r":\s*\u2066?(\d+)\u2069?\s*[\"“‘]", subject)
+                if name:
+                    rec.items.append(OrderItem(name=name, quantity=int(qm.group(1)) if qm else 1))
+
         m = self._TOTAL_RE.search(text)
         if m:
             rec.total = float(m.group(1).replace(",", ""))
             rec.currency = m.group(2)
+        elif htext:
+            m = re.search(r"(?m)^\s*Total\s*\n\s*\$\s*([\d,]+\.\d{2})", htext)
+            if m:
+                rec.total = float(m.group(1).replace(",", ""))
 
         m = self._ARRIVING_RE.search(text)
         if m and email_date:
@@ -328,7 +414,9 @@ class AmazonParser(BaseRetailerParser):
 
         if not rec.order_number:
             rec.flag("no order number found")
-        if not rec.status:
+        if not rec.status and "payment declined" not in sl:
+            # A declined card is Amazon chasing payment, not a change to the
+            # order; the cancellation that follows is the one that counts.
             rec.flag("could not determine status")
 
         return rec
@@ -374,14 +462,19 @@ class TargetParser(BaseRetailerParser):
             email_date = None
 
         sl = subject.lower()
-        if "confirmed" in sl:
+        if "confirmed" in sl or "awaiting review" in sl:
+            # "Awaiting review" is Target's fraud check: placed, not yet accepted.
             rec.status = "confirmed"
-        elif "shipped" in sl or "on its way" in sl:
+        elif "shipped" in sl or "on its way" in sl or "now complete" in sl:
+            # "Your order is now complete" is Target finishing ITS part -- it
+            # carries the ship date, an ETA a week out and the tracking ID. The
+            # parcel has not arrived; the courier says when it does.
             rec.status = "shipped"
-        elif "cancel" in sl:
+        elif "cancel" in sl or "could not be processed" in sl:
+            # A rejected order: payment is refunded and nothing ships.
             rec.status = "cancelled"
 
-        m = self._ORDER_RE.search(text)
+        m = self._ORDER_RE.search(text) or re.search(r"Order\s*#\s*(\d{6,})", text)
         if m:
             rec.order_number = m.group(1)
 
@@ -475,11 +568,27 @@ class KmartParser(BaseRetailerParser):
         # item table) only in the HTML — scan both.
         text = _clean(plain) + "\n" + (_clean(_html_to_text(html)) if html else "")
 
+        # The plain part wraps every figure in asterisks; the HTML's text does not.
+        htext = _clean(_html_to_text(html)) if html else _clean(plain)
+
         sl = subject.lower()
-        if "cancel" in sl or "unavailable" in sl:
+        if "refund" in sl:
+            # Money back for what a cancellation already took off the order.
+            rec.status = "refunded"
+            m = re.search(r"(?m)^\s*Total\s*\n\s*\$\s*([\d,]+\.\d{2})", htext)
+            if m:
+                rec.refund_amount = float(m.group(1).replace(",", ""))
+        elif "cancel" in sl or "unavailable" in sl:
             rec.status = "cancelled"
         elif "shipped" in sl or "on its way" in sl or "on the way" in sl:
             rec.status = "shipped"
+            m = re.search(r"(?m)^\s*Shipped\s*\n\s*([A-Za-z0-9]{8,20})\s*$", htext)
+            if m:
+                rec.tracking_number = m.group(1)
+                # Kmart's parcels go through Shippit, whose codes ("PPaaAa0AAAA0B")
+                # look like a Couriers Please number but are tracked on Shippit.
+                rec.carrier = "Shippit"
+                rec.tracking_url = f"https://app.shippit.com/tracking/{m.group(1)}"
         else:                       # received / confirmed / invoice
             rec.status = "confirmed"
 
@@ -503,10 +612,35 @@ class KmartParser(BaseRetailerParser):
 
         if html:
             rec.items = self._extract_items(html)
+        if not rec.items:
+            rec.items = self._extract_listed(htext)
+        if rec.status == "refunded":
+            rec.items = []      # the cancellation email already took them off
 
         if not rec.order_number:
             rec.flag("no order number found")
         return rec
+
+    # The shipped / cancelled / refunded emails list lines as
+    #     Short Extended Sleeve V-Neck T-shirt
+    #     #73509400
+    #     Quantity : 1
+    #     $3.00
+    _LISTED_RE = re.compile(
+        r"(?m)^\s*(?P<name>[^\n#$]{6,}?)\s*\n\s*#(?P<sku>\d{6,9})\s*\n\s*Quantity\s*:\s*(?P<qty>\d+)"
+        r"\s*\n\s*\$\s*(?P<price>[\d,]+\.\d{2})")
+
+    def _extract_listed(self, text: str) -> list:
+        # The figure under "Quantity : 3" is the LINE total ($195.00 for three
+        # $65 binders), not the unit price -- read as one, it costed every unit
+        # at three times what it cost.
+        out = []
+        for m in self._LISTED_RE.finditer(text):
+            qty = int(m.group("qty")) or 1
+            line = float(m.group("price").replace(",", ""))
+            out.append(OrderItem(name=_clean(m.group("name")), sku=m.group("sku"),
+                                 quantity=qty, unit_price=round(line / qty, 2)))
+        return out
 
     def _extract_items(self, html: str) -> list:
         from bs4 import BeautifulSoup
@@ -542,7 +676,9 @@ class BigWParser(BaseRetailerParser):
     _ORDER_RE   = re.compile(r"\b(AUBW\d{6,})\b")
     _DATE_RE    = re.compile(r"\b(\d{1,2})\s+([A-Z][a-z]{2})[a-z]*\s+(\d{4})")   # 27 Aug 2025
     _RELEASE_RE = re.compile(r"Release Date:\s*(\d{2})\.(\d{2})\.(\d{4})")        # 10.10.2025
-    _TOTAL_RE   = re.compile(r"Order total[^$]*\$([\d,]+\.\d{2})")
+    # "Order total:" with its colon is the figure; the bare "Order total"
+    # heading sits above "Items Subtotal: $0.00" and read that instead.
+    _TOTAL_RE   = re.compile(r"Order total:\s*\$([\d,]+\.\d{2})|Order total[^$]*\$([\d,]+\.\d{2})")
     _CANCEL_TOTAL_RE = re.compile(r"\bTotal:\s*\$?([\d,]+\.\d{2})")
     _SHIPPIT_RE = re.compile(r"app\.shippit\.com/tracking/([A-Za-z0-9]+)")
     _AWSTRACK_RE = re.compile(r"awstrack\.me/L0/(.+?)/\d+/")
@@ -559,14 +695,27 @@ class BigWParser(BaseRetailerParser):
         sl = subject.lower()
         if "cancel" in sl:
             rec.status = "cancelled"
-        elif "on its way" in sl or "shipped" in sl or "on the way" in sl:
+        elif ("on its way" in sl or "shipped" in sl or "on the way" in sl
+              or "delivered today" in sl or "awaiting collection" in sl):
+            # Shippit's notices for BIG W: in transit, out for delivery, or
+            # waiting at a pickup point. None of them is in hand yet.
             rec.status = "shipped"
+        elif "has been delivered" in sl:
+            rec.status = "delivered"
         else:                               # "received" / confirmation
             rec.status = "confirmed"
 
         m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
         if m:
             rec.order_number = m.group(1)
+        elif html and rec.status in ("shipped", "delivered"):
+            # Shippit's own notices name only the parcel. Its tracking code is
+            # the one the "on its way (AUBW...)" email recorded, which is how
+            # the importer finds the order.
+            slug = re.search(r"shippit\.com/tracking/([A-Za-z0-9]{8,})", html)
+            if slug:
+                rec.tracking_number, rec.carrier = slug.group(1), "Shippit"
+                rec.tracking_url = f"https://app.shippit.com/tracking/{slug.group(1)}"
 
         m = self._DATE_RE.search(text)
         if m:
@@ -580,7 +729,7 @@ class BigWParser(BaseRetailerParser):
 
         m = self._TOTAL_RE.search(text) or self._CANCEL_TOTAL_RE.search(text)
         if m:
-            rec.total = float(m.group(1).replace(",", ""))
+            rec.total = float(next(g for g in m.groups() if g).replace(",", ""))
 
         if html:
             rec.items = self._extract_items(html)
@@ -740,10 +889,19 @@ class JBHifiParser(BaseRetailerParser):
         text = _clean(_html_to_text(html)) if html else ""
 
         sl = subject.lower()
-        if "cancel" in sl:
+        if "refund" in sl:
+            # "Refund for: <item> / Total: $17.98". Money back, which the order
+            # matches to the line it covers if the goods never arrived.
+            rec.status = "refunded"
+            m = re.search(r"Total:\s*\n?\s*\$\s*([\d,]+\.\d{2})", text)
+            if m:
+                rec.refund_amount = float(m.group(1).replace(",", ""))
+        elif "cancel" in sl:
             rec.status = "cancelled"
         elif "on the way" in sl or "on its way" in sl or "shipped" in sl or "dispatched" in sl:
             rec.status = "shipped"
+        elif "ticket" in sl or "what do you think" in sl or "rate your" in sl:
+            return rec          # a support ticket or a review request: not the order
         else:                               # confirmed / tax invoice
             rec.status = "confirmed"
 
@@ -777,7 +935,7 @@ class JBHifiParser(BaseRetailerParser):
         # on 10 Sept 2026 were $134.00 x 1 twice, and the second unit was never
         # tracked. The quantity on the order is the sum of the lines, so finding
         # them all is what makes it right.
-        matches = list(self._ITEM_RE.finditer(text)) if rec.status != "cancelled" else []
+        matches = list(self._ITEM_RE.finditer(text)) if rec.status not in ("cancelled", "refunded") else []
         items = []
         for i, im in enumerate(matches):
             name = re.sub(r"\s+", " ", im.group(1)).strip()
@@ -961,10 +1119,71 @@ class EbGamesParser(BaseRetailerParser):
     _ITEM_RE    = re.compile(r"\n([^\n$]{6,160}?)\s*\n\s*x\s*(\d+)\b")
     _EACH_RE    = re.compile(r"\$([\d,]+\.\d{2})\s*each", re.IGNORECASE)
 
+    # The current emails (2026) name the order only in their "View Order" link,
+    # carry no prices at all, and put the quantity BEFORE the product:
+    #     x 24 / One Piece - TCG - [OP-19] Booster
+    # The account's own invoice is where the money is -- the account sync reads
+    # it -- so all an email has to get right is which order, what, how many.
+    _INVOICE_ID_RE = re.compile(r"\b(10[0-9A-F]{14}-[A-Z])\b")
+    _QTY_FIRST_RE = re.compile(r"(?m)^\s*x\s*(\d+)\s*$")
+    _NOT_STOCK_RE = re.compile(r"^\s*GWP\b|EB World PLUS|Digital Download|Donation|Gift ?Card", re.I)
+    _WHEN_RE = re.compile(r"(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})")
+
     def parse(self, msg) -> OrderRecord:
-        rec = OrderRecord(merchant=self.merchant)
         subject = _clean(_decode_header(msg.get("Subject", "")))
         text, html = _get_bodies(msg)
+        flat = _html_to_text(html) if html else (text or "")
+        ids = sorted(set(self._INVOICE_ID_RE.findall(html or "")) | set(self._INVOICE_ID_RE.findall(flat)))
+        if ids:
+            return self._parse_current(subject, flat, ids)
+        return self._parse_legacy(msg, subject, text, html)
+
+    def _parse_current(self, subject, flat, ids):
+        rec = OrderRecord(merchant=self.merchant)
+        sl, tl = subject.lower(), flat.lower()
+        if "cancel" in sl:
+            rec.status = "cancelled"
+        elif "ready" in sl and "collect" in sl:
+            # At the store, not yet in hand: on its way, as far as stock goes.
+            rec.status = "shipped"
+            rec.delivery_method = "pickup"
+        elif "shipped" in sl or "on its way" in sl or "dispatched" in sl:
+            rec.status = "shipped"
+        else:
+            rec.status = "confirmed"
+        rec.is_preorder = "balance of your preorder" in tl or "preorder" in sl
+        if len(ids) > 1:
+            # One email, two orders (a delivery and a Click & Collect), and the
+            # lines are not marked with which is which. Guessing would put
+            # stock on the wrong order; the account sync reads each invoice.
+            rec.flag("email covers several orders; left to the EB Games account sync")
+            return rec
+        rec.order_number = ids[0]
+        if "click & collect" in tl or "in store pickup" in tl:
+            rec.delivery_method = "pickup"
+        elif "standard delivery" in tl or "express delivery" in tl:
+            rec.delivery_method = "delivery"
+        lines = [l.strip() for l in flat.splitlines() if l.strip()]
+        for i, line in enumerate(lines):
+            m = self._QTY_FIRST_RE.match(line)
+            if not m or i + 1 >= len(lines):
+                continue
+            name = re.sub(r"\s+", " ", lines[i + 1]).strip()
+            if self._NOT_STOCK_RE.search(name) or name.lower() in ("view order", "view store"):
+                continue
+            rec.items.append(OrderItem(name=name, quantity=int(m.group(1))))
+        if "when" in tl:
+            after = flat[tl.find("when"):]
+            w = self._WHEN_RE.search(after[:400])
+            if w and _MONTHS.get(w.group(2).lower()):
+                rec.estimated_delivery = f"{w.group(3)}-{_MONTHS[w.group(2).lower()]:02d}-{int(w.group(1)):02d}"
+        if not rec.items and rec.status == "confirmed":
+            # A membership or a download: an order, but nothing on it is stock.
+            rec.order_number = None
+        return rec
+
+    def _parse_legacy(self, msg, subject, text, html):
+        rec = OrderRecord(merchant=self.merchant)
         if not text and html:
             text = _clean(_html_to_text(html))
 
@@ -1157,9 +1376,16 @@ class NikeParser(BaseRetailerParser):
         text = text.replace("\u200c", "").replace("\u00a0", " ")
 
         sl = subject.lower()
-        if "cancel" in sl or "refund" in sl:
+        if "cancel" in sl:
             rec.status = "cancelled"
-        elif "shipped" in sl or "on its way" in sl or "dispatch" in sl or "delivered" in sl:
+        elif "refund" in sl:
+            rec.status = "refunded"
+        elif "delivery confirmed" in sl or "delivered" in sl:
+            # "Delivery confirmed" is the parcel arriving -- reading it as a
+            # dispatch left every pair of shoes in transit for good.
+            rec.status = "delivered"
+        elif ("shipped" in sl or "on its way" in sl or "on the way" in sl
+              or "dispatch" in sl or "out for delivery" in sl):
             rec.status = "shipped"
         else:
             rec.status = "confirmed"
@@ -1167,6 +1393,11 @@ class NikeParser(BaseRetailerParser):
         m = self._ORDER_RE.search(text) or self._ORDER_RE.search(subject)
         if m:
             rec.order_number = m.group(1)
+        else:
+            # The shipping emails name the order only inside their markup.
+            m = re.search(r"\b(C0\d{10})\b", html or "")
+            if m:
+                rec.order_number = m.group(1)
 
         m = self._DATE_RE.search(text)
         if m:
@@ -1185,7 +1416,9 @@ class NikeParser(BaseRetailerParser):
 
         if not rec.order_number:
             rec.flag("no order number found")
-        if not rec.items:
+        if not rec.items and rec.status == "confirmed" and "payment details" not in sl:
+            # Only the confirmation lists what was bought, with prices; the
+            # shipping and delivery emails are status updates to that order.
             rec.flag("no line items found")
         return rec
 
@@ -1255,15 +1488,35 @@ class MattelCreationsParser(BaseRetailerParser):
         text = (plain or "") or (_html_to_text(html) if html else "")
         text = text.replace("\u200c", "").replace("\u00a0", " ")
 
+        flat = text + "\n" + (_html_to_text(html).replace("\u00a0", " ") if html else "")
         sl = subject.lower()
-        if "cancel" in sl or "refund" in sl:
+        if "refund" in sl:
+            # "Total Amount Refunded AUD 92.00" -- often part of the order (the
+            # cars, not the membership), so it is money, and the lines it
+            # covers are worked out against the order (database).
+            rec.status = "refunded"
+            m = re.search(r"Total Amount Refunded\s*\n?\s*(?:[A-Z]{3})?\s*\$?\s*([\d,]+\.\d{2})", flat, re.I)
+            if m:
+                rec.refund_amount = float(m.group(1).replace(",", ""))
+        elif "cancel" in sl:
             rec.status = "cancelled"
-        elif "shipped" in sl or "on its way" in sl or "on the way" in sl:
+        elif ("shipped" in sl or "on its way" in sl or "on the way" in sl
+              or "shipping update" in sl):
+            # "Shipping update for order X" is the dispatch: it carries the
+            # Global-e tracking number and the items in the parcel.
             rec.status = "shipped"
+            m = re.search(r"(?:(Global-e|Australia Post|DHL|FedEx|UPS|StarTrack)\s+)?tracking number:\s*\n?\s*([A-Z0-9]{8,30})", flat, re.I)
+            if m:
+                rec.tracking_number = m.group(2)
+                rec.carrier = m.group(1) or _carrier_for(m.group(2))[0]
+        elif "delay" in sl or "action required" in sl or "link to order" in sl:
+            # A delay notice or a sign-in link changes nothing the ledger records.
+            return rec
         else:
             rec.status = "confirmed"
 
-        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text) \
+            or re.search(r"order\s+(CHP\d{6,})", subject, re.I)
         if m:
             rec.order_number = m.group(1)
 
@@ -1279,16 +1532,20 @@ class MattelCreationsParser(BaseRetailerParser):
             if m.group(1):
                 rec.currency = m.group(1).upper()
 
+        # The Red Line Club membership rides along on RLC orders; it stays a
+        # line here, and ledger_rules books it as a subscription, not stock.
         rec.items, item_currency = self._extract_items(text)
         self._attach_image(rec, html)
         # The line prices are what the cost basis is built from, so their
         # currency wins over the summary's if the two ever disagree.
         if item_currency:
             rec.currency = item_currency
+        if rec.status in ("refunded",):
+            rec.items = []
 
         if not rec.order_number:
             rec.flag("no order number found")
-        if not rec.items:
+        if not rec.items and rec.status == "confirmed":
             rec.flag("no line items found")
         return rec
 
@@ -1308,6 +1565,140 @@ class MattelCreationsParser(BaseRetailerParser):
                 unit_price=float(m.group("price").replace(",", "")),
             ))
         return items, currency
+
+
+# ── Couriers: Australia Post, StarTrack, Shippit, Starshipit ─────────────────
+
+@register
+class CarrierNoticeParser(BaseRetailerParser):
+    """A courier's own notice about a parcel: on its way, waiting at a locker,
+    delivered.
+
+    These name the parcel, never the order -- so the record carries only a
+    tracking number and a status, and the importer finds the order that
+    parcel belongs to. They are the most reliable delivery signal there is:
+    Australia Post's website turns away automated lookups, but it emails
+    every parcel's progress, and so do Shippit (Kmart) and Starshipit.
+
+    A retailer's own Shippit-branded mail (BIG W) is claimed earlier by that
+    retailer's parser; only mail from the couriers' domains reaches this one.
+    """
+    merchant = "Courier"
+    sender_domains = ("notifications.auspost.com.au", "auspost.com.au", "shippit.com",
+                      "starshipit.com")
+
+    _NUMBER_RE = re.compile(
+        r"(?:Tracking number|Carrier'?s Reference|Consignment number)\s*:?\s*\n?\s*([A-Za-z0-9]{8,30})", re.I)
+    _DELIVERED = ("has been delivered", "been collected", "how was your recent delivery",
+                  "delivery completed", "delivered to your letterbox")
+    _MOVING = ("on its way", "out for delivery", "coming today", "with driver", "ready for collection",
+               "ready to collect", "awaiting collection", "tried to deliver", "we've got your parcel",
+               "being prepared", "in-transit", "in transit", "has been booked")
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        text = _clean(_html_to_text(html)) if html else _clean(plain)
+        sl = subject.lower()
+        if any(k in sl for k in self._DELIVERED):
+            rec.status = "delivered"
+        elif any(k in sl for k in self._MOVING):
+            rec.status = "shipped"
+        else:
+            return rec          # tariffs, safe-drop settings, marketing
+        if "letter" in sl:
+            return rec          # a letter is not an order's parcel
+        m = self._NUMBER_RE.search(text)
+        if not m:
+            return rec
+        rec.tracking_number = m.group(1)
+        fm = re.search(r"\bfrom\s+(?:\(\d+\)\s*)?(.+?)\s+(?:is|has|will)\b", subject, re.I)
+        if fm:
+            rec.courier_from = fm.group(1).strip()
+        frm = (msg.get("From") or "").lower()
+        if "startrack" in subject.lower() or "startrack" in frm:
+            rec.carrier = "StarTrack"
+        elif "starshipit" in frm or "shippit" in frm:
+            cm = re.search(r"(?:Carrier|\n)\s*:?\s*\n?\s*(Australia Post|CouriersPlease|Couriers Please|GoPeople[^\n]*|"
+                           r"Aramex|StarTrack|DHL[^\n]*|Toll[^\n]*)", text, re.I)
+            rec.carrier = (cm.group(1).strip() if cm else None) or _carrier_for(rec.tracking_number)[0]
+        else:
+            rec.carrier = "Australia Post"
+        return rec
+
+
+# ── Secret Lair (Wizards of the Coast) ───────────────────────────────────────
+
+@register
+class SecretLairParser(BaseRetailerParser):
+    """Secret Lair drops, sold through ESW (Scalefast) and shipped by FedEx.
+
+    Both the confirmation and the dispatch carry the same block:
+
+        Product name / Delivery / Quantity
+        Secret Lair Commander Deck: Hatsune Miku
+        Shipping
+        1
+
+    and the total is the whole order including delivery, in AUD.
+    """
+    merchant = "Secret Lair"
+    sender_domains = ("secretlair.wizards.com", "wizards.com")
+
+    _ORDER_RE = re.compile(r"Order number:?\s*#?\s*(\d{6,})", re.I)
+    _TOTAL_RE = re.compile(r"Total:\s*\n?\s*\$\s*([\d,]+\.\d{2})", re.I)
+    _DATE_RE = re.compile(r"Order date:\s*(\d{4}-\d{2}-\d{2})", re.I)
+    _TRACK_RE = re.compile(r"https://tracking\.eshopworld\.com/\S+")
+
+    def parse(self, msg) -> OrderRecord:
+        rec = OrderRecord(merchant=self.merchant)
+        subject = _clean(_decode_header(msg.get("Subject", "")))
+        plain, html = _get_bodies(msg)
+        text = _clean(_html_to_text(html)) if html else _clean(plain)
+        sl = subject.lower()
+        if "cancel" in sl:
+            rec.status = "cancelled"
+        elif "refund" in sl:
+            rec.status = "refunded"
+        elif "on its way" in sl or "shipped" in sl:
+            rec.status = "shipped"
+            m = self._TRACK_RE.search(text) or self._TRACK_RE.search(html or "")
+            if m:
+                rec.tracking_url = m.group(0)
+                rec.carrier = "ESW"
+                # ESW tracks by the reference AND the order's id, together.
+                pair = re.search(r"/tracking/(\d{8,}_[0-9a-f-]{36})", m.group(0))
+                if pair:
+                    rec.tracking_number = pair.group(1)
+        elif "confirmation" in sl or "thanks for your order" in text.lower():
+            rec.status = "confirmed"
+        else:
+            return rec
+        m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
+        if m:
+            rec.order_number = m.group(1)
+        m = self._DATE_RE.search(text)
+        if m:
+            rec.order_date = m.group(1)
+        m = self._TOTAL_RE.search(text)
+        if m:
+            rec.total = float(m.group(1).replace(",", ""))
+        block = re.search(r"Product name\s*\n\s*Delivery\s*\n\s*Quantity\s*\n(.*?)(?:SHIPPING INFORMATION|Click here|SUPPORT)",
+                          text, re.S | re.I)
+        if block:
+            lines = [l.strip() for l in block.group(1).splitlines() if l.strip()]
+            for i, line in enumerate(lines):
+                if line.lower() in ("shipping", "digital") or line.isdigit():
+                    continue
+                qty = next((int(x) for x in lines[i + 1:i + 3] if x.isdigit()), 1)
+                rec.items.append(OrderItem(name=line, quantity=qty))
+        if len(rec.items) == 1 and rec.total and rec.status == "confirmed":
+            # One product: the total is what it cost, delivery included.
+            rec.items[0].unit_price = round(rec.total / rec.items[0].quantity, 2)
+        if not rec.order_number:
+            rec.flag("no order number found")
+        return rec
 
 
 # ── Generic Shopify ───────────────────────────────────────────────────────────
@@ -1373,8 +1764,38 @@ class ShopifyParser(BaseRetailerParser):
         + _SYM + r"(?P<line_total>[\d,]+\.\d{2})",
         re.MULTILINE)
 
+    # Shopify's own notification subjects. A store sending from its own domain
+    # (Downies, Mastercoins, Mattel Creations Australia via retailors.com) is
+    # still recognisable by these, so the sender list stops being the only way
+    # in. Registered last, so any store with a parser of its own still wins.
+    _TEMPLATE_SUBJECT_RE = re.compile(
+        r"^(?:re:\s*)?(?:"
+        r"order\s+#?\s*[A-Za-z0-9-]*\d[A-Za-z0-9-]*\s+(?:confirmed|received|has been cancell?ed|is confirmed)"
+        r"|a shipment from order\s+#?\s*[A-Za-z0-9-]*\d[A-Za-z0-9-]*\s+(?:is|has)\b"
+        r"|your .{0,60}\border\b.{0,30}\b(?:has been received|is confirmed|has been refunded|is being refunded)"
+        r"|refund notification"
+        r")", re.IGNORECASE)
+
+    # A person's mailbox is never a store, whatever the subject says.
+    _PERSONAL_RE = re.compile(r"@(?:gmail|googlemail|outlook|hotmail|live|yahoo|bigpond)\.", re.I)
+
     def matches(self, from_addr: str, subject: str) -> bool:
-        return any(d in (from_addr or "").lower() for d in self.sender_domains)
+        fa = (from_addr or "").lower()
+        if any(d in fa for d in self.sender_domains):
+            return True
+        if self._PERSONAL_RE.search(fa):
+            return False
+        return bool(self._TEMPLATE_SUBJECT_RE.search(_clean(subject or "")))
+
+    # "Australia Post tracking number: 34NTQ0000001",
+    # "Global-e tracking number: EPG000000000000001", "Tracking number: ..."
+    _TRACKING_RE = re.compile(
+        r"(?:(?P<carrier>[A-Z][A-Za-z.&\- ]{1,30}?)\s+)?tracking\s+(?:number|#)\s*:?\s*\n?\s*"
+        r"(?P<num>[A-Z0-9]{8,30})\b", re.IGNORECASE)
+    _SHIPMENT_ITEM_RE = re.compile(r"^(?P<name>[^\n$£€]{3,}?)\s*[×x]\s*(?P<qty>\d+)\s*$", re.MULTILINE)
+    _REFUND_RE = re.compile(
+        r"(?:refund(?:ed)?\s*(?:total|amount)?|total\s+(?:amount\s+)?refunded|amount\s+refunded)"
+        r"\s*:?\s*\n?\s*(?:[A-Z]{3}\s*)?" + r"[$£€¥]?\s*" + r"([\d,]+\.\d{2})", re.IGNORECASE)
 
     def _store_name(self, from_addr: str) -> str:
         """The display name in "Luna Cards <store+123@t.shopifyemail.com>"."""
@@ -1384,6 +1805,13 @@ class ShopifyParser(BaseRetailerParser):
             return m.group(1).strip()
         return self.merchant
 
+    # Not orders, whatever the subject: a raffle entry ("you won't be charged
+    # unless your entry is successful"), Shopify billing the store owner, the
+    # "link to your order" sign-in email.
+    _NOT_ORDER_RE = re.compile(
+        r"thanks for entering|entry confirmation|your entry is confirmed|bill for\b|link to order",
+        re.IGNORECASE)
+
     def parse(self, msg) -> OrderRecord:
         from_addr = msg.get("From", "")
         rec = OrderRecord(merchant=self._store_name(from_addr))
@@ -1391,18 +1819,40 @@ class ShopifyParser(BaseRetailerParser):
         plain, html = _get_bodies(msg)
         text = (plain or "") or (_html_to_text(html) if html else "")
         text = text.replace("\u200c", "").replace("\u00a0", " ")
+        head = subject + "\n" + text[:1500] + "\n" + (_html_to_text(html)[:1500] if html else "")
+        if self._NOT_ORDER_RE.search(head) or "billing@shopify.com" in (from_addr or "").lower():
+            return rec          # no number, no items: not an order
+
+        flat = text + "\n" + (_html_to_text(html) if html and plain else "")
+        flat = flat.replace("\u200c", "").replace("\u00a0", " ")
 
         sl = subject.lower()
-        if "cancel" in sl or "refund" in sl:
+        if "refund" in sl:
+            rec.status = "refunded"
+            m = self._REFUND_RE.search(flat)
+            if m:
+                rec.refund_amount = float(m.group(1).replace(",", ""))
+        elif "cancel" in sl:
             rec.status = "cancelled"
-        elif "shipped" in sl or "on its way" in sl or "out for delivery" in sl:
+        elif "has been delivered" in sl or "was delivered" in sl:
+            rec.status = "delivered"
+        elif ("shipped" in sl or "on its way" in sl or "on the way" in sl
+              or "out for delivery" in sl):
             rec.status = "shipped"
         else:
+            # confirmed / received / "is being processed" / "is under processing"
             rec.status = "confirmed"
 
         m = self._ORDER_RE.search(subject) or self._ORDER_RE.search(text)
         if m:
             rec.order_number = m.group(1)
+
+        m = self._TRACKING_RE.search(flat)
+        if m and rec.status in ("shipped", "delivered"):
+            rec.tracking_number = m.group("num")
+            guessed, rec.tracking_url = _carrier_for(rec.tracking_number)
+            named = _clean(m.group("carrier") or "").strip()
+            rec.carrier = guessed or (named if named and named.lower() not in ("your", "the") else None)
 
         m = self._TOTAL_RE.search(text)
         if m:
@@ -1414,14 +1864,111 @@ class ShopifyParser(BaseRetailerParser):
             if m:
                 rec.total = float(m.group(1).replace(",", ""))
 
-        rec.items = self._extract_items(text)
+        htext = _html_to_text(html).replace("\u200c", "").replace("\u00a0", " ") if html else ""
+        rec.items = next((found for found in (
+            self._tidy(src()) for src in (lambda: self._html_items(html), lambda: self._extract_items(text),
+                                          lambda: self._listed_items(htext), lambda: self._listed_items(text)))
+            if found), [])
+        if rec.total is None:
+            # WooCommerce prints "Total:" then "$" then the figure, a line each.
+            m = re.search(r"(?m)^\s*Total:?\s*\n?\s*[$£€]?\s*\n?\s*([\d,]+\.\d{2})", htext or text)
+            if m:
+                rec.total = float(m.group(1).replace(",", ""))
+        if rec.status in ("shipped", "delivered"):
+            rec.items = (self._tidy(self._html_items(html)) or self._tidy(self._shipment_items(flat))
+                         or rec.items)
+        if rec.status in ("refunded",):
+            rec.items = []
         self._attach_image(rec, html)
 
         if not rec.order_number:
             rec.flag("no order number found")
-        if not rec.items:
+        if not rec.items and rec.status == "confirmed":
             rec.flag("no line items found")
         return rec
+
+    @staticmethod
+    def _tidy(items):
+        """Plain-text parts carry the product's link and the layout's tabs
+        inside the name; neither is part of it."""
+        for it in items:
+            it.name = re.sub(r"\s+", " ", re.sub(r"\(?\s*https?://\S+\s*\)?", " ", it.name)).strip(" -–—")
+        return [it for it in items if it.name]
+
+    def _html_items(self, html) -> list:
+        """Shopify's notification markup: one .order-list__item per line, the
+        title "Name × 2" (a long name wraps in plain text, which is how the
+        Skyline came out as "(BNR32)"), and the LINE price."""
+        if not html or "order-list__item" not in html:
+            return []
+        from bs4 import BeautifulSoup
+        items = []
+        for tr in BeautifulSoup(html, "lxml").select("tr.order-list__item"):
+            t = tr.select_one(".order-list__item-title")
+            if not t:
+                continue
+            title = re.sub(r"\s+", " ", t.get_text(" ", strip=True).replace("\xa0", " "))
+            m = re.match(r"^(.*?)\s*[×x]\s*(\d+)$", title)
+            name, qty = (m.group(1), int(m.group(2))) if m else (title, 1)
+            pr = tr.select_one(".order-list__item-price")
+            pm = re.search(r"([\d,]+\.\d{2})", pr.get_text(" ", strip=True)) if pr else None
+            line = float(pm.group(1).replace(",", "")) if pm else None
+            if name.strip():
+                items.append(OrderItem(name=_clean(name).strip(" -–—"), quantity=qty or 1,
+                                       unit_price=round(line / qty, 2) if line is not None and qty else None))
+        return items
+
+    _QTY_LINE_RE = re.compile(r"^(?:(?P<name>.*\S)\s+)?[×x]\s*(?P<qty>\d{1,4})$")
+    _ITEMS_START_RE = re.compile(r"^(?:order summary|items ordered|product)\s*$", re.I | re.M)
+    _ITEMS_STOP_RE = re.compile(r"^\s*(?:subtotal|sub total)\b", re.I | re.M)
+    _NOT_ITEM_RE = re.compile(r"^(?:subtotal|total|shipping|quantity|price|product|qty)\b", re.I)
+
+    def _listed_items(self, text: str) -> list:
+        """Any other store's list: a name, "x 1" / "×1", then a price -- the
+        layout Downies' own template and WooCommerce shops both use."""
+        start = self._ITEMS_START_RE.search(text)
+        if not start:
+            return []
+        block = text[start.end():]
+        stop = self._ITEMS_STOP_RE.search(block)
+        block = block[:stop.start()] if stop else block
+        lines = [l.strip() for l in block.splitlines()]
+        items = []
+        for i, l in enumerate(lines):
+            m = self._QTY_LINE_RE.match(l)
+            if not m:
+                continue
+            name = m.group("name")
+            if not name:
+                j = i - 1
+                while j >= 0 and not lines[j]:
+                    j -= 1
+                name = lines[j] if j >= 0 else None
+            if not name or self._NOT_ITEM_RE.match(name) or name.startswith("$"):
+                continue
+            after = " ".join([x for x in lines[i + 1:i + 12] if x][:3])
+            pm = re.search(r"[$£€]\s*([\d,]+\.\d{2})", after)
+            qty = int(m.group("qty")) or 1
+            line = float(pm.group(1).replace(",", "")) if pm else None
+            name = re.sub(r"\(?\s*https?://\S+\s*\)?", "", name)
+            name = re.sub(r"\s+", " ", _clean(name)).strip(" -–—")
+            if not name:
+                continue
+            items.append(OrderItem(name=name, quantity=qty,
+                                   unit_price=round(line / qty, 2) if line is not None else None))
+        return items
+
+    def _shipment_items(self, text: str) -> list:
+        """"Items in this shipment": names and quantities, no prices."""
+        start = re.search(r"^Items in this shipment\s*$", text, re.IGNORECASE | re.MULTILINE)
+        if not start:
+            return []
+        block = text[start.end():start.end() + 2000]
+        stop = re.search(r"^(?:If you have any questions|Customer information|Shipping address)",
+                         block, re.IGNORECASE | re.MULTILINE)
+        block = block[:stop.start()] if stop else block
+        return [OrderItem(name=_clean(m.group("name")).strip(" -–—"), quantity=int(m.group("qty")))
+                for m in self._SHIPMENT_ITEM_RE.finditer(block) if _clean(m.group("name")).strip()]
 
     def _extract_items(self, text: str) -> list:
         """Only what's inside the Order summary block.

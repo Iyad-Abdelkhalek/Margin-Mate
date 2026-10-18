@@ -106,3 +106,12 @@ def test_an_empty_name_matches_nothing():
     """Otherwise a blank row would swallow the first real product it met."""
     assert not eb._same_product("", GO_PLUS)
     assert not eb._same_product(GO_PLUS, None)
+
+
+def test_a_dash_between_words_does_not_make_a_second_product():
+    """One view writes "Switch 2 - The Legend of Zelda", the other leaves the
+    dash out, and the console was recorded twice."""
+    a = "Nintendo Switch 2 - The Legend of Zelda 40th Anniversary Edition Console - Nintendo Switch 2"
+    b = "Nintendo Switch 2 The Legend of Zelda 40th Anniversary Edition Console"
+    assert eb._same_product(a, b)
+    assert not eb._same_product("One Piece - TCG - [OP-19] Booster", "One Piece - TCG - [OP18] Booster")

@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 import json
 import logging
@@ -232,6 +233,44 @@ def init_db():
             conn.commit()
         except sqlite3.OperationalError:
             pass  # column already exists
+    # Orders the ledger keeps out on purpose: all expenses (a mailer order) or
+    # personal (hot sauce). Remembered so the dispatch and delivery emails that
+    # follow do not open them again as empty orders.
+    c.execute("""CREATE TABLE IF NOT EXISTS skipped_orders (
+        merchant TEXT NOT NULL,
+        order_number TEXT NOT NULL,
+        reason TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (merchant, order_number))""")
+    # Every email applied to an order, not just the latest. orders.email_uid only
+    # remembers the last one, so a re-scan re-applied the earlier ones -- harmless
+    # while a cancellation just set a status, double-counting once it subtracts
+    # cancelled units.
+    c.execute("""CREATE TABLE IF NOT EXISTS order_emails (
+        email_uid TEXT PRIMARY KEY,
+        order_id INTEGER,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    # Cancellations are per line and refunds per dollar, not per order: one
+    # cancelled line out of three must leave the other two to arrive, and a
+    # partial refund must not read as the whole order coming back.
+    for tbl, col_def in (("order_items", "quantity_cancelled INTEGER DEFAULT 0"),
+                         ("orders", "amount_refunded REAL"),
+                         # A retailer's own handle on the order for status
+                         # lookups -- Kmart's guest-tracking hash.
+                         ("orders", "track_ref TEXT"),
+                         # The address the order was placed with -- what a
+                         # courier asks for as proof (GoPeople: "your delivery
+                         # email or your mobile's last 4").
+                         ("orders", "contact_email TEXT"),
+                         # When the goods actually arrived -- the courier's
+                         # delivered event, the delivered email, the pickup. Stock
+                         # lots are dated by it, so FIFO sells what came first.
+                         ("orders", "delivered_at TEXT")):
+        try:
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
 
     # eBay listing pipeline (Phase: automated listing)
     c.executescript("""
@@ -380,6 +419,16 @@ def init_db():
         CREATE INDEX IF NOT EXISTS ix_presales_order ON presales(order_id);
     """)
 
+    # Where a product's picture came from (its order email, or a web search
+    # when the email had none) and when it was last looked for, so a product
+    # nobody sells a photo of isn't searched for on every render.
+    for col_def in ("source TEXT", "searched_at TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE product_images ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+
     # Where it sold and what that cost, so arrival can write a real sale rather
     # than a bare price; sale_id/arrived_at record what fulfilment produced.
     for col_def in ("platform TEXT", "fees REAL DEFAULT 0", "shipping_cost REAL DEFAULT 0",
@@ -425,7 +474,11 @@ def init_db():
                     "buyer_state TEXT", "buyer_postcode TEXT",
                     "fees_estimated INTEGER DEFAULT 0",
                     "provisional INTEGER DEFAULT 0",
-                    "tracking_number TEXT", "carrier TEXT"):
+                    "tracking_number TEXT", "carrier TEXT",
+                    # 'ebay_label' when the postage came from a label bought
+                    # through eBay, so a later sync may correct it (a voided
+                    # label) while postage the seller typed is never touched.
+                    "postage_source TEXT"):
         try:
             conn.execute(f"ALTER TABLE sales ADD COLUMN {col_def}")
             conn.commit()
@@ -444,6 +497,17 @@ def init_db():
         last_success_at TEXT, last_error TEXT
     )""")
     conn.execute("INSERT OR IGNORE INTO ebay_sync_state (id) VALUES (1)")
+    # What eBay's postage labels cost per order, kept even for an order with no
+    # sale yet: the matching screen offers it for a line still waiting there.
+    conn.execute("""CREATE TABLE IF NOT EXISTS ebay_label_postage (
+        order_id TEXT PRIMARY KEY, amount REAL, updated_at TEXT
+    )""")
+    for col_def in ("labels_checked_at TEXT", "labels_error TEXT"):
+        try:
+            conn.execute(f"ALTER TABLE ebay_sync_state ADD COLUMN {col_def}")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass  # column already exists
 
     # A line we will not guess at. Keeping the payload means it can be actioned
     # later without re-fetching the order.
@@ -635,13 +699,18 @@ def _seed_listing_templates(conn):
 
 # ── FIFO helpers ──────────────────────────────────────────────────────────────
 
-def _insert_inventory_batch(conn, inventory_id, qty, cost_per_unit, order_id=None):
+def _insert_inventory_batch(conn, inventory_id, qty, cost_per_unit, order_id=None, received_at=None):
     """Record a FIFO lot. `order_id` ties the lot back to the order that created
-    it, so editing that order later can correct the stock it produced."""
+    it, so editing that order later can correct the stock it produced.
+
+    Dated by when the goods arrived, not when the app heard: importing a
+    season of emails at once made every lot "today", in import order, and a
+    sale took the $141.57 Amazon box ahead of the $100 BIG W ones that had
+    landed a week earlier."""
     conn.execute(
         "INSERT INTO inventory_batches (inventory_id, quantity_remaining, cost_per_unit, "
         "received_at, quantity_received, order_id) VALUES (?, ?, ?, ?, ?, ?)",
-        (inventory_id, qty, cost_per_unit, _now(), qty, order_id),
+        (inventory_id, qty, cost_per_unit, received_at or _now(), qty, order_id),
     )
 
 
@@ -867,7 +936,7 @@ def _load_app_config():
 
 
 def _auto_add_inventory(conn, data: dict):
-    """Create or update an inventory entry — only for delivered orders.
+    """Create or update inventory for a delivered order — one stock line per item.
 
     Idempotent per order: an order that already produced a FIFO lot is skipped.
     Eleven call sites can reach this (a delivery email, a status upgrade, the
@@ -875,10 +944,11 @@ def _auto_add_inventory(conn, data: dict):
     order. Without this guard the second pass stocks the goods again and leaves
     a phantom lot in the FIFO queue, which a later sale then consumes — costing
     that sale at a price for stock the user never bought.
+
+    Per item, not per order: an order of a Black and a White controller is two
+    products, and stocking it as one row called "Black; White" at the averaged
+    price left nothing a sale could be matched to. Cancelled units never land.
     """
-    product_name = (data.get("item_description") or "").strip()
-    if not product_name:
-        return
     if (data.get("status") or "") != "delivered":
         return
     order_id = data.get("id")
@@ -886,9 +956,53 @@ def _auto_add_inventory(conn, data: dict):
         "SELECT 1 FROM inventory_batches WHERE order_id = ? LIMIT 1", (order_id,)
     ).fetchone():
         return
-    qty = int(data.get("quantity") or 1)
+
+    lines = []
+    if order_id is not None:
+        lines = [dict(r) for r in conn.execute(
+            "SELECT name, sku, quantity, unit_price, COALESCE(quantity_cancelled, 0) AS gone "
+            "FROM order_items WHERE order_id = ? ORDER BY id", (order_id,)).fetchall()]
+    live = [l for l in lines if (l["name"] or "").strip()
+            and int(l["quantity"] or 1) - int(l["gone"] or 0) > 0]
     amount = float(data.get("amount") or 0)
-    cost_per_unit = round(amount / qty, 2) if qty > 0 else 0
+
+    if not live:
+        if lines:
+            return          # every line was cancelled: nothing arrived
+        product_name = (data.get("item_description") or "").strip()
+        if not product_name:
+            return
+        qty = int(data.get("quantity") or 1)
+        _stock_line(conn, product_name, qty, round(amount / qty, 2) if qty > 0 else 0, data)
+        return
+
+    for l in live:
+        l["live"] = int(l["quantity"] or 1) - int(l["gone"] or 0)
+    priced = all(l["unit_price"] and float(l["unit_price"]) > 0 for l in lines)
+    if priced:
+        # What was paid for the lines that arrived: the total, less what the
+        # cancelled lines cost. Spread over the live lines by their price, so
+        # shipping lands in the cost of the goods it carried.
+        live_value = sum(float(l["unit_price"]) * l["live"] for l in live)
+        gone_value = sum(float(l["unit_price"]) * int(l["gone"] or 0) for l in lines)
+        paid = amount - gone_value if amount else live_value
+        factor = paid / live_value if live_value and paid > 0 else 1.0
+        # A total that disagrees wildly with its own lines is a parse problem,
+        # not a shipping charge; trust the line prices instead.
+        if not 0.8 <= factor <= 1.5:
+            factor = 1.0
+        for l in live:
+            _stock_line(conn, l["name"].strip(), l["live"],
+                        round(float(l["unit_price"]) * factor, 2), data)
+    else:
+        units = sum(l["live"] for l in live)
+        each = round(amount / units, 2) if units and amount else 0
+        for l in live:
+            _stock_line(conn, l["name"].strip(), l["live"], each, data)
+
+
+def _stock_line(conn, product_name, qty, cost_per_unit, data):
+    """Add `qty` units of one product at `cost_per_unit`, as a FIFO lot."""
     existing = conn.execute(
         "SELECT id, quantity, cost_price FROM inventory WHERE product_name = ? LIMIT 1", (product_name,)
     ).fetchone()
@@ -897,7 +1011,7 @@ def _auto_add_inventory(conn, data: dict):
     # worded differently, so consult the matcher before creating a duplicate
     # row that would split this product's stock and cost basis.
     if not existing:
-        matched_id = _matched_inventory_id(conn, product_name, data)
+        matched_id = _matched_inventory_id(conn, product_name, {**data, "item_description": product_name})
         if matched_id:
             existing = conn.execute(
                 "SELECT id, quantity, cost_price FROM inventory WHERE id = ?", (matched_id,)
@@ -912,7 +1026,8 @@ def _auto_add_inventory(conn, data: dict):
             "UPDATE inventory SET quantity = ?, cost_price = ?, updated_at = ? WHERE id = ?",
             (new_qty, avg_cost, _now(), existing["id"]),
         )
-        _insert_inventory_batch(conn, existing["id"], qty, cost_per_unit, data.get("id"))
+        _insert_inventory_batch(conn, existing["id"], qty, cost_per_unit, data.get("id"),
+                                data.get("delivered_at"))
     else:
         conn.execute(
             """INSERT INTO inventory (product_name, retailer, order_number, quantity, cost_price, sale_price)
@@ -920,7 +1035,8 @@ def _auto_add_inventory(conn, data: dict):
             (product_name, data.get("merchant"), data.get("order_number"), qty, cost_per_unit),
         )
         inv_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        _insert_inventory_batch(conn, inv_id, qty, cost_per_unit, data.get("id"))
+        _insert_inventory_batch(conn, inv_id, qty, cost_per_unit, data.get("id"),
+                                data.get("delivered_at"))
 
 
 def get_orders(status=None, merchant=None, search=None):
@@ -1752,9 +1868,16 @@ def mark_presale_arrived(presale_id, sale_date=None, shipping_cost=None):
 
         # 2. Find the stock the order produced.
         if not inventory_id and order:
-            b = conn.execute(
-                "SELECT inventory_id FROM inventory_batches WHERE order_id = ? "
-                "ORDER BY id DESC LIMIT 1", (order["id"],)).fetchone()
+            # An order now stocks one line per product, so take the batch for
+            # the product that was presold -- the order's last batch is only
+            # right when the order held one thing.
+            lots = conn.execute(
+                "SELECT b.inventory_id, i.product_name FROM inventory_batches b "
+                "JOIN inventory i ON i.id = b.inventory_id WHERE b.order_id = ? "
+                "ORDER BY b.id DESC", (order["id"],)).fetchall()
+            want = {"name": presale.get("product_name")}
+            b = next((l for l in lots if _same_line({"name": l["product_name"]}, want)),
+                     lots[0] if lots else None)
             if b:
                 inventory_id = b["inventory_id"]
             else:
@@ -2327,22 +2450,158 @@ def upsert_order_by_uid(data: dict):
     return True
 
 
-_STATUS_RANK = {"confirmed": 1, "shipped": 2, "delivered": 3, "cancelled": 4, "refunded": 4}
+_STATUS_RANK = {"preorder": 1, "confirmed": 1, "shipped": 2, "delivered": 3, "cancelled": 4, "refunded": 4}
+
+
+_REVERSAL_STATUS = ("cancelled", "refunded")
+
+
+def _norm_line(s):
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).split())
+
+
+def _same_line(a, b):
+    """Whether two emails' lines are the same product on one order.
+
+    By SKU when both carry one; otherwise by name, allowing one to be cut short
+    -- Kmart stops at 50 characters and Amazon's subject lines trail off -- but
+    never on a fragment so short that it would match anything.
+    """
+    if a.get("sku") and b.get("sku"):
+        return str(a["sku"]).strip().lower() == str(b["sku"]).strip().lower()
+    x, y = _norm_line(a.get("name")), _norm_line(b.get("name"))
+    if not x or not y:
+        return False
+    return x == y or (min(len(x), len(y)) >= 12 and (x.startswith(y) or y.startswith(x)))
+
+
+def _cancel_lines(c, order_id, cancelled):
+    """Mark what a cancellation email names as cancelled; an empty list is the
+    whole order. Returns True when nothing on the order is left to arrive."""
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order_id,)).fetchall()]
+    if not cancelled:
+        c.execute("UPDATE order_items SET quantity_cancelled = quantity WHERE order_id = ?",
+                  (order_id,))
+        return True
+    for it in cancelled:
+        want = int(it.get("quantity") or 1)
+        for r in rows:
+            live = int(r["quantity"] or 1) - int(r["quantity_cancelled"] or 0)
+            if want <= 0 or live <= 0 or not _same_line(r, it):
+                continue
+            take = min(live, want)
+            r["quantity_cancelled"] = int(r["quantity_cancelled"] or 0) + take
+            c.execute("UPDATE order_items SET quantity_cancelled = ? WHERE id = ?",
+                      (r["quantity_cancelled"], r["id"]))
+            want -= take
+        if want > 0:
+            # Named but not on the order as we know it -- the confirmation never
+            # arrived, or listed it differently. Keep it, cancelled, so the
+            # record says what went; it cannot be counted as stock either way.
+            c.execute("INSERT INTO order_items (order_id, name, sku, quantity, unit_price, "
+                      "quantity_cancelled) VALUES (?,?,?,?,?,?)",
+                      (order_id, it.get("name") or "(cancelled item)", it.get("sku"), want,
+                       it.get("unit_price"), want))
+    left = c.execute("SELECT COALESCE(SUM(quantity - COALESCE(quantity_cancelled, 0)), 0) "
+                     "FROM order_items WHERE order_id = ?", (order_id,)).fetchone()[0]
+    return left <= 0
+
+
+def _refund_cancels_lines(c, order_id, refunded):
+    """Money back on goods that never arrived is those goods cancelled.
+
+    Mattel refunded AUD 92.00 on a $140 order -- exactly its two cars -- and
+    sent no cancellation: read as money only, the cars stayed due forever. So a
+    refund that the cancelled lines do not already explain cancels the live
+    lines that add up to it, when exactly one set of them does. Returns True
+    when that leaves nothing on the order.
+    """
+    from itertools import combinations
+    rows = [dict(r) for r in c.execute(
+        "SELECT id, quantity, unit_price, COALESCE(quantity_cancelled, 0) AS gone "
+        "FROM order_items WHERE order_id = ?", (order_id,)).fetchall()]
+    if not rows or any(r["unit_price"] is None for r in rows):
+        return False
+    explained = sum(float(r["unit_price"]) * r["gone"] for r in rows)
+    owed = round(refunded - explained, 2)
+    if owed <= 0.05:
+        return False
+    live = [r for r in rows if r["quantity"] - r["gone"] > 0]
+    fits = [combo for n in range(1, len(live) + 1) for combo in combinations(live, n)
+            if abs(sum(float(r["unit_price"]) * (r["quantity"] - r["gone"]) for r in combo) - owed) <= 0.05]
+    if len(fits) != 1:
+        return False        # ambiguous or no fit: money only, never a guess
+    for r in fits[0]:
+        c.execute("UPDATE order_items SET quantity_cancelled = quantity WHERE id = ?", (r["id"],))
+    left = c.execute("SELECT COALESCE(SUM(quantity - COALESCE(quantity_cancelled, 0)), 0) "
+                     "FROM order_items WHERE order_id = ?", (order_id,)).fetchone()[0]
+    return left <= 0
+
+
+def _replace_lines(c, order_id, items):
+    """A fuller email's line items replace the old ones, keeping what has
+    already been cancelled -- a dispatch notice re-listing the order must not
+    bring a cancelled line back to life."""
+    old = [dict(r) for r in c.execute(
+        "SELECT * FROM order_items WHERE order_id = ?", (order_id,)).fetchall()]
+    c.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
+    for it in items:
+        qty = int(it.get("quantity") or 1)
+        gone, price, sku = 0, it.get("unit_price"), it.get("sku")
+        for r in old:
+            if r.get("_used") or not _same_line(r, it):
+                continue
+            gone = min(qty, int(r.get("quantity_cancelled") or 0))
+            # JB's tax invoice re-lists the order without prices; taking it at
+            # its word left every JB line at $0 and every JB sale pure profit.
+            if price is None:
+                price = r.get("unit_price")
+            sku = sku or r.get("sku")
+            r["_used"] = True
+            break
+        c.execute("INSERT INTO order_items (order_id, name, sku, quantity, unit_price, "
+                  "quantity_cancelled) VALUES (?,?,?,?,?,?)",
+                  (order_id, it.get("name"), sku, qty, price, gone))
+    # A cancelled line the fuller email no longer lists is still a cancellation.
+    for r in old:
+        if not r.get("_used") and int(r.get("quantity_cancelled") or 0) > 0:
+            c.execute("INSERT INTO order_items (order_id, name, sku, quantity, unit_price, "
+                      "quantity_cancelled) VALUES (?,?,?,?,?,?)",
+                      (order_id, r["name"], r.get("sku"), r["quantity"], r.get("unit_price"),
+                       r["quantity_cancelled"]))
 
 
 def save_order_record(order: dict, items: list):
     """Persist a parsed retailer email (order + line items) from the parser registry.
 
-    Dedup by email_uid; merge into an existing (merchant, order_number) row with
-    status-rank upgrade + backfill of fields the earlier email lacked; else insert.
-    Line items replace existing ones only when the new email actually carries items
-    (a delivered notice without an item block must not wipe the confirmation's items).
+    Each email is applied once (order_emails), and merged into the existing
+    (merchant, order_number) row:
+
+    - confirmed / shipped / delivered move the status up, never down, and
+      backfill fields the earlier email lacked. Their line items replace the
+      old ones, keeping what was already cancelled.
+    - cancelled marks the lines it names as cancelled -- the email's own items,
+      or `cancelled_items` -- and the order only becomes cancelled once nothing
+      is left to arrive. No items means the whole order went.
+    - refunded adds `refund_amount` to amount_refunded; the order reads as
+      refunded only once the refunds cover what it cost.
+
     Returns the order id, or None when this email was already recorded."""
     conn = get_conn()
     c = conn.cursor()
-    if c.execute("SELECT 1 FROM orders WHERE email_uid = ?", (order.get("email_uid"),)).fetchone():
+    uid = order.get("email_uid")
+    if uid and (c.execute("SELECT 1 FROM order_emails WHERE email_uid = ?", (uid,)).fetchone()
+                or c.execute("SELECT 1 FROM orders WHERE email_uid = ?", (uid,)).fetchone()):
         conn.close()
         return None
+
+    status = order.get("status") or ""
+    reversal = status in _REVERSAL_STATUS
+    cancelled = list(order.get("cancelled_items") or [])
+    if status == "cancelled" and not cancelled:
+        cancelled = list(items or [])
+    refund = order.get("refund_amount")
 
     existing = None
     if order.get("order_number") and order.get("merchant"):
@@ -2353,17 +2612,46 @@ def save_order_record(order: dict, items: list):
 
     if existing:
         order_id = existing["id"]
-        updates = {"email_uid": order.get("email_uid"), "updated_at": _now()}
-        new_status = order.get("status") or ""
-        if _STATUS_RANK.get(new_status, 0) > _STATUS_RANK.get(existing["status"], 0):
-            updates["status"] = new_status
-            if new_status == "shipped":
-                updates["shipped_date"] = order.get("shipped_date") or _now()
+        current = existing["status"] or ""
+        updates = {"email_uid": uid, "updated_at": _now()}
+        if not reversal:
+            if (current not in _REVERSAL_STATUS
+                    and _STATUS_RANK.get(status, 0) > _STATUS_RANK.get(current, 0)):
+                updates["status"] = status
+                if status == "shipped":
+                    updates["shipped_date"] = order.get("shipped_date") or _now()
+            # Only a confirmation speaks for the whole order. A dispatch notice
+            # lists the parcel it is about -- Kmart's "part of your order is on
+            # its way" names two lines of three -- and letting it replace the
+            # lines dropped the third. Later emails only fill an empty order.
+            has_lines = c.execute("SELECT 1 FROM order_items WHERE order_id = ? LIMIT 1",
+                                  (order_id,)).fetchone()
+            if items and (status == "confirmed" or not has_lines):
+                _replace_lines(c, order_id, items)
+        if status == "cancelled" and current not in _REVERSAL_STATUS:
+            if _cancel_lines(c, order_id, cancelled):
+                updates["status"] = "cancelled"
+        if refund:
+            total_refunded = round(float(existing["amount_refunded"] or 0) + float(refund), 2)
+            updates["amount_refunded"] = total_refunded
+            if (current not in _REVERSAL_STATUS + ("delivered",)
+                    and _refund_cancels_lines(c, order_id, total_refunded)):
+                updates["status"] = "cancelled"
+            paid = float(existing["amount"] or order.get("amount") or 0)
+            if (status == "refunded" and paid and total_refunded >= paid - 0.01
+                    and current not in _REVERSAL_STATUS and current != "delivered"):
+                # Every dollar back on goods that never came: none of them is
+                # still due, whatever the email listed.
+                updates["status"] = "refunded"
+                c.execute("UPDATE order_items SET quantity_cancelled = quantity WHERE order_id = ?",
+                          (order_id,))
         # Backfill fields the earlier email lacked — never blank existing data
         for f in ("item_description", "amount", "order_date", "delivery_method",
                   "estimated_delivery", "pickup_location", "quantity"):
-            if order.get(f) is not None and existing[f] in (None, ""):
+            if order.get(f) is not None and existing[f] in (None, "") and not reversal:
                 updates[f] = order[f]
+        if order.get("contact_email") and not existing["contact_email"]:
+            updates["contact_email"] = order["contact_email"]
         # Fresh tracking / delivery estimate always wins
         if order.get("tracking_number"):
             updates["tracking_number"] = order["tracking_number"]
@@ -2371,6 +2659,8 @@ def save_order_record(order: dict, items: list):
             updates["carrier"] = order.get("carrier")
         if order.get("estimated_delivery"):
             updates["estimated_delivery"] = order["estimated_delivery"]
+        if updates.get("status") == "delivered":
+            updates["delivered_at"] = order.get("delivered_at") or _now()
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         c.execute(f"UPDATE orders SET {set_clause} WHERE id = ?", list(updates.values()) + [order_id])
         if updates.get("status") == "delivered":
@@ -2383,25 +2673,44 @@ def save_order_record(order: dict, items: list):
             "order_date", "shipped_date", "tracking_number", "tracking_url", "carrier",
             "email_subject", "email_from", "email_received_date", "email_uid", "notes", "quantity",
         "original_amount", "original_currency", "fx_rate", "fx_mid_rate", "fx_margin_pct",
-            "delivery_method", "estimated_delivery", "pickup_location",
+            "delivery_method", "estimated_delivery", "pickup_location", "amount_refunded",
+            "contact_email", "delivered_at",
         ]
+        row = {**order, "amount_refunded": refund}
+        if status == "delivered":
+            row["delivered_at"] = order.get("delivered_at") or _now()
+            order = {**order, "delivered_at": row["delivered_at"]}
         placeholders = ", ".join("?" for _ in cols)
         c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES ({placeholders})",
-                  [order.get(col) for col in cols])
+                  [row.get(col) for col in cols])
         order_id = c.lastrowid
-        if order.get("status") == "delivered":
-            _auto_add_inventory(conn, {**order, "id": order_id})
+        if status == "cancelled":
+            # First word of this order is that it went: what it names is all
+            # there is to record, and all of it is cancelled.
+            for it in cancelled:
+                q = int(it.get("quantity") or 1)
+                c.execute("INSERT INTO order_items (order_id, name, sku, quantity, unit_price, "
+                          "quantity_cancelled) VALUES (?,?,?,?,?,?)",
+                          (order_id, it.get("name"), it.get("sku"), q, it.get("unit_price"), q))
+            items = []
+        elif reversal:
+            items = []
 
-    images = []
-    if items:
-        c.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
+    if uid:
+        c.execute("INSERT OR IGNORE INTO order_emails (email_uid, order_id) VALUES (?, ?)",
+                  (uid, order_id))
+
+    images = [(it.get("name"), it["image_url"], it.get("sku"))
+              for it in (items or []) if it.get("image_url")]
+    if items and not existing:
         for it in items:
             c.execute(
                 "INSERT INTO order_items (order_id, name, sku, quantity, unit_price) VALUES (?,?,?,?,?)",
                 (order_id, it.get("name"), it.get("sku"), it.get("quantity", 1), it.get("unit_price")),
             )
-            if it.get("image_url"):
-                images.append((it.get("name"), it["image_url"], it.get("sku")))
+    # Stock lands per line, so the lines have to be written first.
+    if not existing and status == "delivered":
+        _auto_add_inventory(conn, {**order, "id": order_id})
     conn.commit()
     conn.close()
 
@@ -2490,11 +2799,13 @@ def apply_product_names(names, merchant="Kmart"):
         future order of the same SKU is named correctly at ingestion with no
         network call and no repeat of this exercise.
     """
+    # The names file carries a "_comment" block; it is notes, not a product.
+    names = {k: v for k, v in (names or {}).items() if not str(k).startswith("_")}
     conn = get_conn()
     updated = cached = 0
     unmatched = []
     try:
-        for sku, name in (names or {}).items():
+        for sku, name in names.items():
             sku, name = str(sku).strip(), " ".join(str(name or "").split())
             if not sku or not name:
                 continue
@@ -2641,8 +2952,12 @@ def update_order(order_id, data: dict):
     allowed = [
         "status", "order_number", "item_description", "amount", "currency",
         "order_date", "shipped_date", "tracking_number", "tracking_url",
-        "carrier", "notes", "quantity", "updated_at", "expected_arrival",
+        "carrier", "notes", "quantity", "updated_at", "expected_arrival", "delivered_at",
     ]
+    if transitioning_to_delivered and not data.get("delivered_at"):
+        data["delivered_at"] = _now()
+        if merged is not None:
+            merged["delivered_at"] = data["delivered_at"]
     fields = {k: v for k, v in data.items() if k in allowed}
     if not fields:
         conn.close()
@@ -3511,7 +3826,8 @@ def get_ebay_sync_state():
 
 def set_ebay_sync_state(**fields):
     """Update the single sync-state row. Unknown keys are ignored."""
-    allowed = ("cursor_modified_at", "last_run_at", "last_success_at", "last_error")
+    allowed = ("cursor_modified_at", "last_run_at", "last_success_at", "last_error",
+               "labels_checked_at", "labels_error")
     sets = {k: v for k, v in fields.items() if k in allowed}
     if not sets:
         return False
@@ -3699,6 +4015,137 @@ def set_ebay_sale_shipping_cost(order_id, line_item_id, shipping_cost):
     n = cur.rowcount
     conn.close()
     return n
+
+
+def earliest_unknown_postage_sale():
+    """The oldest eBay sale whose postage is still unknown, as 'YYYY-MM-DD', or None."""
+    conn = get_conn()
+    row = conn.execute("SELECT MIN(sale_date) FROM sales "
+                       "WHERE platform = 'eBay' AND shipping_cost IS NULL").fetchone()
+    conn.close()
+    return (row[0] or "")[:10] or None
+
+
+def save_label_postage(by_order):
+    """Remember what each order's eBay postage labels cost, net of voids."""
+    conn = get_conn()
+    conn.executemany("INSERT INTO ebay_label_postage (order_id, amount, updated_at) VALUES (?,?,?) "
+                     "ON CONFLICT(order_id) DO UPDATE SET amount = excluded.amount, "
+                     "updated_at = excluded.updated_at",
+                     [(oid, round(amt, 2), _now()) for oid, amt in by_order.items()])
+    conn.commit()
+    conn.close()
+
+
+def _order_lines(conn, oid):
+    """An eBay order's sales and its lines still waiting to be matched.
+
+    Returns (sales, waiting): the sale rows, and what the waiting lines sold
+    for. Both count when a label is split, so a line matched before the rest of
+    its parcel takes only its own share rather than the whole label.
+    """
+    sales = conn.execute(
+        "SELECT id, quantity_sold, sale_price, shipping_cost, postage_source FROM sales "
+        "WHERE ebay_order_id = ? OR (ebay_order_id IS NULL AND platform = 'eBay' "
+        "AND notes LIKE ?) ORDER BY id", (oid, f"%{oid}%")).fetchall()
+    waiting = [float(r["sale_price"] or 0) for r in conn.execute(
+        "SELECT sale_price FROM review_items WHERE source = 'ebay' AND status = 'open' AND ref LIKE ?",
+        (f"{oid}:%",))]
+    return sales, waiting
+
+
+def label_postage_share(ref):
+    """What the eBay label for this waiting line's order comes to for the line.
+
+    `ref` is the review item's "order:line". None when no label is known. A
+    parcel's label is split across its lines by what each sold for, the same
+    split apply_label_postage makes once they are all sales.
+    """
+    oid = (ref or "").split(":")[0]
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT amount FROM ebay_label_postage WHERE order_id = ?", (oid,)).fetchone()
+        if not row or (row["amount"] or 0) <= 0:
+            return None
+        mine = conn.execute("SELECT sale_price FROM review_items WHERE source = 'ebay' AND ref = ?",
+                            (ref,)).fetchone()
+        sales, waiting = _order_lines(conn, oid)
+    finally:
+        conn.close()
+    total = sum(max(0.0, (r["sale_price"] or 0) * (r["quantity_sold"] or 0)) for r in sales) + sum(waiting)
+    line = float(mine["sale_price"] or 0) if mine else 0.0
+    if total <= 0 or line <= 0:
+        return round(row["amount"], 2)
+    return round(row["amount"] * line / total, 2)
+
+
+def mark_label_postage(order_id, line_item_id):
+    """The postage just set on this sale is its eBay label's, so later syncs may correct it."""
+    conn = get_conn()
+    conn.execute("UPDATE sales SET postage_source = 'ebay_label' "
+                 "WHERE ebay_order_id = ? AND ebay_line_item_id = ?", (order_id, line_item_id))
+    conn.commit()
+    conn.close()
+
+
+def apply_label_postage(by_order):
+    """Postage from labels bought through eBay, onto the sales they were bought for.
+
+    `by_order` maps an eBay order id to what its labels cost net of any voided
+    one. An order's sales are found by their eBay ids, or -- for one recorded by
+    hand before sync existed -- by the order id in their notes. A label covers
+    the whole parcel, so an order sold as several lines is split by what each
+    line sold for, to the cent, with the rounding left on the largest. A line
+    still waiting to be matched keeps its share back for when it is.
+
+    Postage the seller entered themselves is never overwritten: that order is
+    reported under kept_yours instead, beside what eBay says, so a difference
+    can be seen rather than silently resolved. Returns a summary dict.
+    """
+    out = {"orders": 0, "updated": 0, "kept_yours": [], "unmatched": []}
+    conn = get_conn()
+    try:
+        for oid, amount in by_order.items():
+            rows, waiting = _order_lines(conn, oid)
+            if not rows:
+                out["unmatched"].append(oid)
+                continue
+            typed = [r for r in rows if r["shipping_cost"] is not None
+                     and (r["postage_source"] or "") != "ebay_label"]
+            if typed:
+                out["kept_yours"].append({"order_id": oid,
+                                          "yours": round(sum(r["shipping_cost"] for r in typed), 2),
+                                          "ebay": round(amount, 2)})
+                continue
+            out["orders"] += 1
+            if round(amount, 2) <= 0:
+                # every label on it was voided: back to "not known yet"
+                for r in rows:
+                    if r["postage_source"] == "ebay_label":
+                        conn.execute("UPDATE sales SET shipping_cost = NULL, postage_source = NULL "
+                                     "WHERE id = ?", (r["id"],))
+                        out["updated"] += 1
+                continue
+            weights = [max(0.0, (r["sale_price"] or 0) * (r["quantity_sold"] or 0)) for r in rows]
+            if not sum(weights) and not sum(waiting):
+                weights = [1.0] * len(rows)
+            cents = round(amount * 100)
+            total = sum(weights) + sum(waiting)
+            if waiting:
+                shares = [round(cents * w / total) for w in weights]
+            else:
+                shares = [int(cents * w / total) for w in weights]
+                shares[weights.index(max(weights))] += cents - sum(shares)
+            for r, c in zip(rows, shares):
+                if r["shipping_cost"] is None or r["postage_source"] != "ebay_label" \
+                        or abs(r["shipping_cost"] - c / 100) > 0.004:
+                    conn.execute("UPDATE sales SET shipping_cost = ?, postage_source = 'ebay_label' "
+                                 "WHERE id = ?", (c / 100, r["id"]))
+                    out["updated"] += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return out
 
 
 _EBAY_SALE_UPDATABLE = ("status", "provisional", "fees", "fees_estimated",
@@ -4127,7 +4574,16 @@ def sync_ebgames_preorders(records: list):
         "SELECT * FROM preorders WHERE supplier = 'EB Games'"
     ).fetchall()]
 
-    by_number = {r["order_number"]: r for r in existing if r.get("order_number")}
+    from ebgames_account import _same_product
+
+    # One order number can carry several lines -- a White and a Black
+    # controller, a Booster and a Hangsell Booster -- so the number alone is
+    # not a preorder. Keying on it alone made every line of an order overwrite
+    # the one before, renaming the Black controller to White.
+    by_number = {}
+    for r in existing:
+        if r.get("order_number"):
+            by_number.setdefault(r["order_number"], []).append(r)
     by_name = {(r.get("product_name") or "").strip().lower(): r for r in existing}
 
     created = updated = unchanged = 0
@@ -4137,9 +4593,17 @@ def sync_ebgames_preorders(records: list):
         number = rec.get("order_number")
         if number:
             seen_numbers.add(number)
-        match = by_number.get(number) if number else None
+        match = next((r for r in by_number.get(number, [])
+                      if _same_product(r.get("product_name"), rec.get("product_name"))),
+                     None) if number else None
         if match is None:
-            match = by_name.get((rec.get("product_name") or "").strip().lower())
+            # The name is only a fallback for a side that has no number. Two
+            # numbered orders of one product are two orders -- the same set on
+            # two accounts, or bought twice -- and folding the second into the
+            # first overwrote its quantity and cost and never created the row.
+            named = by_name.get((rec.get("product_name") or "").strip().lower())
+            if named is not None and (not number or not named.get("order_number")):
+                match = named
 
         if match is None:
             c = conn.cursor()
@@ -4161,6 +4625,8 @@ def sync_ebgames_preorders(records: list):
             row = dict(conn.execute(
                 "SELECT * FROM preorders WHERE id = ?", (new_id,)).fetchone())
             _ensure_preorder_order(conn, row)
+            if number:
+                by_number.setdefault(number, []).append(row)
             continue
 
         # Once the user has logged payments, that ledger owns amount_paid — the
@@ -4295,8 +4761,11 @@ def get_expense_stats():
     }
 
 
+# Whop, Proxies and Bots are the running costs of buying at release: the groups
+# and monitors (mostly paid through Whop), the proxies and the checkout bots.
 EXPENSE_CATEGORIES = ("Shipping", "Packaging", "Platform Fees", "Subscriptions",
-                      "Equipment", "Other")
+                      "Whop", "Proxies", "Bots",
+                      "Equipment", "Stock write-off", "Other")
 
 
 def validate_expense(data: dict, partial=False) -> dict:
@@ -4588,7 +5057,8 @@ def get_drop_recap(since, before=None, merchant=None, top_n=6):
                    COALESCE(SUM(CASE WHEN status IN ({dead}) THEN 0
                                      ELSE IFNULL(amount, 0) END), 0) AS spend,
                    COALESCE(SUM(CASE WHEN status IN ({dead}) THEN 0
-                                     ELSE IFNULL(quantity, 1) END), 0) AS units
+                                     ELSE IFNULL(quantity, 1) END), 0) AS units,
+                   SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS delivered
             FROM orders {where}
         """, list(_DEAD_STATUSES) * 3 + params).fetchone()   # cancels, spend, units
 
@@ -4615,6 +5085,8 @@ def get_drop_recap(since, before=None, merchant=None, top_n=6):
     return {
         "since": since, "before": before, "merchant": merchant,
         "orders": total, "cancels": cancels, "alive": alive,
+        # Of what stuck: in hand, and still on its way.
+        "delivered": int(row["delivered"] or 0), "pending": alive - int(row["delivered"] or 0),
         "stick_rate": round(alive / total * 100, 1) if total else 0.0,
         "spend": round(row["spend"] or 0, 2),
         "units": int(row["units"] or 0),
@@ -5459,3 +5931,663 @@ def load_demo_data():
     conn.commit()
     conn.close()
     return counts
+
+
+# ── EB Games account history ─────────────────────────────────────────────────
+# The account is the authority on its own orders: its invoices carry the real
+# quantities, prices, shipping and totals that no EB Games email does, and its
+# in-store transactions are the only record at all of what was bought over the
+# counter. So these write the order outright rather than merging an email.
+
+_EB_SKIP = re.compile(r"^\s*GWP\b|Donation\b|Gift ?Card", re.I)
+_EB_DONE = ("collected", "picked up", "complete", "delivered", "purchase")
+_EB_CXL = ("cancel",)
+
+
+def _eb_line_state(status):
+    s = (status or "").lower()
+    if any(k in s for k in _EB_CXL):
+        return "cancelled"
+    if "ship" in s or "dispatch" in s:
+        return "shipped"
+    if any(k in s for k in _EB_DONE):
+        return "delivered"
+    return "open"
+
+
+def _eb_iso(text):
+    import ebgames_account as eb
+    return eb._card_date(text) if text else None
+
+
+def _eb_tag(account):
+    return f"EB Games account: {account}"
+
+
+def _eb_find(conn, number):
+    return conn.execute("SELECT * FROM orders WHERE merchant = 'EB Games' AND order_number = ?",
+                        (number,)).fetchone()
+
+
+def _eb_write(conn, number, account, *, status, lines, amount, order_date,
+              delivery_method=None, pickup_location=None, estimated=None, tracking=None,
+              delivered_at=None):
+    """Create or update one EB Games order from the account's own pages.
+
+    `lines`: [{name, sku, quantity, unit_price, cancelled}]. Status never moves
+    back from delivered, and a cancellation the account shows always lands.
+    Returns the order id.
+    """
+    c = conn.cursor()
+    row = _eb_find(conn, number)
+    items = [{"name": l["name"], "sku": l.get("sku"), "quantity": l["quantity"],
+              "unit_price": l.get("unit_price")} for l in lines]
+    live = sum(l["quantity"] - l.get("cancelled", 0) for l in lines)
+    fields = {
+        "status": status, "amount": amount, "order_date": order_date,
+        "item_description": "; ".join(l["name"] for l in lines) or None,
+        "quantity": live or None, "delivery_method": delivery_method,
+        "pickup_location": pickup_location, "estimated_delivery": estimated,
+    }
+    if tracking:
+        fields.update(tracking_number=tracking, carrier="Australia Post")
+    if status == "delivered" and (row is None or (row["status"] or "") != "delivered"):
+        # In hand on the day of the purchase or the pickup.
+        fields["delivered_at"] = delivered_at or (f"{order_date}T12:00:00" if order_date else _now())
+    if row is None:
+        cols = ["merchant", "order_number", "notes"] + list(fields)
+        c.execute(f"INSERT INTO orders ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                  ["EB Games", number, _eb_tag(account)] + list(fields.values()))
+        oid = c.lastrowid
+        was = ""
+        for it in items:
+            c.execute("INSERT INTO order_items (order_id, name, sku, quantity, unit_price) "
+                      "VALUES (?,?,?,?,?)", (oid, it["name"], it["sku"], it["quantity"], it["unit_price"]))
+    else:
+        oid, was = row["id"], (row["status"] or "")
+        if was == "delivered" and status != "delivered":
+            fields["status"] = "delivered"
+        elif was == "cancelled" and status != "cancelled":
+            # Cancelled at the counter while the online invoice still says
+            # Processed: the invoice is the one that is out of date.
+            fields["status"] = "cancelled"
+        if was == "delivered":
+            # Stock already landed at the old figures; leave the cost basis be.
+            fields.pop("amount")
+            items = []
+        notes = row["notes"] or ""
+        if _eb_tag(account) not in notes:
+            fields["notes"] = (notes + "\n" if notes else "") + _eb_tag(account)
+        fields = {k: v for k, v in fields.items() if v is not None}
+        fields["updated_at"] = _now()
+        c.execute(f"UPDATE orders SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+                  list(fields.values()) + [oid])
+        if items:
+            _replace_lines(c, oid, items)
+    for l in lines:
+        if l.get("cancelled"):
+            c.execute("UPDATE order_items SET quantity_cancelled = MAX(COALESCE(quantity_cancelled, 0), ?) "
+                      "WHERE order_id = ? AND name = ? AND COALESCE(sku, '') = COALESCE(?, '')",
+                      (l["cancelled"], oid, l["name"], l.get("sku")))
+    if status != "delivered":
+        _eb_settle(conn, oid)
+    if status == "delivered" and was != "delivered":
+        _auto_add_inventory(conn, dict(conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone()))
+    return oid
+
+
+def _eb_preorder(conn, oid, number, account, line, *, deposit_each, expected, status="pending"):
+    """Keep the Pre-orders tab's row for one open line in step with the order."""
+    row = conn.execute("SELECT * FROM preorders WHERE supplier = 'EB Games' AND order_id = ? "
+                       "AND product_name = ?", (oid, line["name"])).fetchone()
+    qty = line["quantity"] - line.get("cancelled", 0)
+    vals = {"quantity": qty or line["quantity"], "unit_cost": line.get("unit_price") or 0,
+            "amount_paid": round((deposit_each or 0) * (qty or line["quantity"]), 2),
+            "expected_date": expected, "status": status, "order_number": number}
+    if row is None:
+        if status != "pending":
+            return
+        conn.execute("INSERT INTO preorders (product_name, supplier, order_id, notes, "
+                     + ", ".join(vals) + ") VALUES (?, 'EB Games', ?, ?, "
+                     + ", ".join("?" for _ in vals) + ")",
+                     [line["name"], oid, f"Added by EB Games sync ({account})"] + list(vals.values()))
+        return
+    if row["status"] == "arrived" or (row["status"] == "cancelled" and status == "pending"):
+        # Collected or cancelled is final. The online invoice of an order
+        # cancelled at the counter still says Processed; it must not revive it.
+        return
+    has_ledger = conn.execute("SELECT 1 FROM preorder_payments WHERE preorder_id = ? LIMIT 1",
+                              (row["id"],)).fetchone()
+    if has_ledger:
+        vals.pop("amount_paid")
+    if status == "arrived":
+        # Collected means paid in full -- the same rule _settle_preorder_for_order
+        # applies -- so the deposit owed does not linger on a finished preorder.
+        vals["arrived_at"] = _now()
+        vals["amount_paid"] = round((line.get("unit_price") or row["unit_cost"] or 0)
+                                    * (qty or line["quantity"]), 2)
+    elif status == "cancelled":
+        vals["amount_paid"] = 0      # the deposit came back
+    conn.execute(f"UPDATE preorders SET {', '.join(f'{k} = ?' for k in vals)}, updated_at = ? "
+                 "WHERE id = ?", list(vals.values()) + [_now(), row["id"]])
+
+
+def _eb_open_lines(conn, account, sku, name):
+    """This account's order lines still waiting on goods, oldest order first."""
+    rows = conn.execute(
+        "SELECT o.id AS order_id, o.order_number, i.id AS item_id, i.name, i.sku, i.quantity, "
+        "COALESCE(i.quantity_cancelled, 0) AS gone FROM orders o JOIN order_items i ON i.order_id = o.id "
+        "WHERE o.merchant = 'EB Games' AND o.status IN ('preorder', 'confirmed', 'shipped') "
+        "AND o.notes LIKE ? ORDER BY o.order_date, o.id, i.id", (f"%{_eb_tag(account)}%",)).fetchall()
+    out = []
+    for r in rows:
+        if r["quantity"] - r["gone"] <= 0:
+            continue
+        if (sku and r["sku"] and str(r["sku"]) == str(sku)) or (
+                not (sku and r["sku"]) and _same_line({"name": r["name"]}, {"name": name})):
+            out.append(dict(r))
+    return out
+
+
+def _eb_order_lines(conn, oid):
+    return [{"name": r["name"], "sku": r["sku"], "quantity": r["quantity"],
+             "unit_price": r["unit_price"], "cancelled": r["quantity_cancelled"] or 0}
+            for r in conn.execute("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (oid,))]
+
+
+def _eb_settle(conn, oid):
+    """An order whose every line is cancelled or in hand is finished."""
+    row = conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone()
+    lines = _eb_order_lines(conn, oid)
+    live = [l for l in lines if l["quantity"] - l["cancelled"] > 0]
+    if not live and row["status"] != "cancelled":
+        conn.execute("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ?", (_now(), oid))
+        # The deposit comes back with a cancellation, so nothing stays owed.
+        conn.execute("UPDATE preorders SET status = 'cancelled', amount_paid = 0, updated_at = ? "
+                     "WHERE order_id = ? AND status = 'pending'", (_now(), oid))
+
+
+def _eb_rules(rules):
+    import ledger_rules
+    return rules or ledger_rules.rules()
+
+
+def _eb_keep(conn, rules, number, line, date):
+    """Whether an EB line is stock. A membership is booked as an expense on
+    the way past; a personal line is simply left out."""
+    import ledger_rules
+    kind, cat = ledger_rules.classify("EB Games", line["name"], rules)
+    if kind == "expense" and (line.get("each") or 0) >= 0.5:
+        record_order_expense("EB Games", number, line["name"], line["each"] * line["qty"], cat, date, conn=conn)
+    return kind == "stock"
+
+
+def apply_ebgames_history(account: str, cards: list, rules=None) -> dict:
+    """Write one EB Games account's history (from ebgames_account.fetch_history).
+
+    Online orders come from their invoices: quantities, the total paid
+    including shipping, and each line's status. In-store transactions are
+    applied oldest first, and within one transaction cancellations, then
+    deposits, then purchases -- so a purchase that redeems a deposit fulfils
+    that preorder instead of being bought a second time, and a counter
+    cancellation closes the online order it belongs to.
+    """
+    conn = get_conn()
+    rules = _eb_rules(rules)
+    report = {"orders": 0, "in_store": 0, "fulfilled": 0, "cancelled_lines": 0, "skipped": 0}
+    try:
+        for card in sorted(cards, key=lambda k: (k.get("date") or "", k.get("kind") != "invoice")):
+            d = card.get("detail")
+            if not d:
+                report["skipped"] += 1
+                continue
+            if card["kind"] == "invoice":
+                _eb_apply_invoice(conn, account, card, d, rules)
+                report["orders"] += 1
+            else:
+                # A transaction's effects -- a cancellation, a pickup -- land on
+                # OTHER orders, so applying one twice would cancel twice. Each
+                # is applied once and remembered.
+                marker = f"ebgames-transaction:{card['id']}"
+                if conn.execute("SELECT 1 FROM order_emails WHERE email_uid = ?", (marker,)).fetchone():
+                    continue
+                r = _eb_apply_transaction(conn, account, card, d, rules)
+                conn.execute("INSERT INTO order_emails (email_uid) VALUES (?)", (marker,))
+                report["in_store"] += 1
+                report["fulfilled"] += r["fulfilled"]
+                report["cancelled_lines"] += r["cancelled"]
+        conn.commit()
+    finally:
+        conn.close()
+    return report
+
+
+def _eb_apply_invoice(conn, account, card, d, rules=None):
+    number = d.get("order_id") or card["id"]
+    rules = _eb_rules(rules)
+    states = {}
+    for name, st in card.get("lines") or []:
+        states[_norm_line(name)] = _eb_line_state(st)
+    # A membership, a download, a free gift: none of it is stock. A line paid
+    # for in full at under 50c is the membership's gift, not a purchase.
+    raw = [(sec, l) for sec in d["sections"] for l in sec["lines"]
+           if sec["kind"] in ("deposit", "purchase") and not _EB_SKIP.search(l["name"])
+           and not (sec["column"] == "price" and (l["each"] or 0) < 0.5)
+           and _eb_keep(conn, rules, number, l, card.get("date"))]
+    if not raw:
+        # Nothing on it is stock. An email may already have opened an order for
+        # it (the "ready to collect" notice for a free gift does); with no
+        # stock, sale or presale behind it, that order is noise -- remove it.
+        row = _eb_find(conn, d.get("order_id") or card["id"])
+        if row and row["status"] != "delivered" and not conn.execute(
+                "SELECT 1 FROM inventory_batches WHERE order_id = ? UNION ALL "
+                "SELECT 1 FROM presales WHERE order_id = ? LIMIT 1", (row["id"], row["id"])).fetchone():
+            conn.execute("DELETE FROM order_items WHERE order_id = ?", (row["id"],))
+            conn.execute("DELETE FROM orders WHERE id = ?", (row["id"],))
+        return
+    total = d.get("total") or card.get("total") or 0
+    shipping = round((d.get("shipping") or 0) * 1.1, 2)
+    goods = max(0.0, total - shipping)
+    priced = all(sec["column"] == "price" and l["each"] for sec, l in raw)
+    weight = sum((l["each"] or 0) * l["qty"] for _, l in raw)
+    units = sum(l["qty"] for _, l in raw) or 1
+    lines, line_states = [], []
+    for sec, l in raw:
+        if priced:
+            unit = l["each"]
+        elif weight:
+            unit = round(goods * (l["each"] or 0) / weight, 2)
+        else:
+            unit = round(goods / units, 2)
+        state = next((v for k, v in states.items()
+                      if _same_line({"name": k}, {"name": l["name"]})), "open")
+        raw_status = next((st for n, st in card.get("lines") or []
+                           if _same_line({"name": n}, {"name": l["name"]})), "")
+        if state == "open" and sec["kind"] == "purchase" and "processed" in raw_status.lower():
+            # Paid in full and Processed is as far as EB's tracker goes: the
+            # order is done. Only a preorder still owes its balance at the
+            # counter, and that one stays open until the pickup shows up.
+            state = "delivered"
+        lines.append({"name": l["name"], "sku": l["sku"], "quantity": l["qty"], "unit_price": unit,
+                      "cancelled": l["qty"] if state == "cancelled" else 0,
+                      "_deposit": l["each"] if sec["kind"] == "deposit" else None})
+        line_states.append(state)
+    live = [s for s in line_states if s != "cancelled"]
+    if not live:
+        status = "cancelled"
+    elif all(s == "delivered" for s in live):
+        status = "delivered"
+    elif any(s == "shipped" for s in live):
+        status = "shipped"
+    elif any(sec["kind"] == "deposit" for sec, _ in raw) and \
+            any("pending" in (st or "").lower() for _, st in card.get("lines") or []):
+        status = "preorder"
+    else:
+        status = "confirmed"
+    location = card.get("location") or ""
+    pickup = "click & collect" in location.lower()
+    expected = _eb_iso(d.get("release")) if d.get("release") and "out now" not in d["release"].lower() else None
+    oid = _eb_write(conn, number, account, status=status, lines=lines, amount=total or None,
+                    order_date=card.get("date"), delivery_method="pickup" if pickup else "delivery",
+                    pickup_location=d["fields"].get("Store") if pickup else None,
+                    estimated=expected, tracking=d.get("tracking"))
+    for l, st in zip(lines, line_states):
+        if l["_deposit"] is not None:
+            _eb_preorder(conn, oid, number, account, l, deposit_each=l["_deposit"], expected=expected,
+                         status={"delivered": "arrived", "cancelled": "cancelled"}.get(st, "pending"))
+
+
+def _eb_apply_transaction(conn, account, card, d, rules=None):
+    txn = card["id"]
+    rules = _eb_rules(rules)
+    r = {"fulfilled": 0, "cancelled": 0}
+    by_kind = {}
+    for sec in d["sections"]:
+        by_kind.setdefault(sec["kind"], []).extend(sec["lines"])
+
+    # 1. Cancellations close whatever open line they name, online or in store.
+    for l in by_kind.get("cancelled", []):
+        want = l["qty"]
+        for ol in _eb_open_lines(conn, account, l["sku"], l["name"]):
+            take = min(want, ol["quantity"] - ol["gone"])
+            conn.execute("UPDATE order_items SET quantity_cancelled = COALESCE(quantity_cancelled, 0) + ? "
+                         "WHERE id = ?", (take, ol["item_id"]))
+            _eb_settle(conn, ol["order_id"])
+            r["cancelled"] += take
+            want -= take
+            if want <= 0:
+                break
+
+    # 2. A deposit at the counter is a preorder of its own, one per product, so
+    #    each can be picked up -- or cancelled -- on its own day.
+    for l in by_kind.get("deposit", []):
+        if _EB_SKIP.search(l["name"]):
+            continue
+        number = f"T{txn}-{l['sku'] or len(l['name'])}"
+        line = {"name": l["name"], "sku": l["sku"], "quantity": l["qty"], "unit_price": None}
+        oid = _eb_write(conn, number, account, status="preorder", lines=[line], amount=None,
+                        order_date=card.get("date"), delivery_method="pickup",
+                        pickup_location=d["fields"].get("Store"))
+        _eb_preorder(conn, oid, number, account, line, deposit_each=l["each"], expected=None)
+
+    # 3. Purchases: a redemption picks up an open preorder; the rest is new stock.
+    redeeming = any((t or "").lower().startswith("preorder redemption") for t, _ in d["tenders"])
+    fresh = []
+    for l in by_kind.get("purchase", []):
+        if _EB_SKIP.search(l["name"]) or (l["each"] or 0) < 0.5:
+            continue
+        if not _eb_keep(conn, rules, f"T{txn}", l, card.get("date")):
+            continue
+        want = l["qty"]
+        if redeeming:
+            for ol in _eb_open_lines(conn, account, l["sku"], l["name"]):
+                take = min(want, ol["quantity"] - ol["gone"])
+                _eb_pick_up(conn, account, ol, take, l["each"], card.get("date"))
+                r["fulfilled"] += take
+                want -= take
+                if want <= 0:
+                    break
+        if want > 0:
+            fresh.append({"name": l["name"], "sku": l["sku"], "quantity": want, "unit_price": l["each"]})
+    if fresh:
+        _eb_write(conn, f"T{txn}", account, status="delivered", lines=fresh,
+                  amount=round(sum(f["quantity"] * f["unit_price"] for f in fresh), 2),
+                  order_date=card.get("date"), delivery_method="pickup",
+                  pickup_location=d["fields"].get("Store"))
+    return r
+
+
+def _eb_pick_up(conn, account, ol, qty, each, date):
+    """Collect `qty` of an open line at the counter, at the price actually paid."""
+    oid = ol["order_id"]
+    row = dict(conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone())
+    lines = _eb_order_lines(conn, oid)
+    target = next(l for l in lines if l["name"] == ol["name"] and (l["sku"] or None) == (ol["sku"] or None))
+    open_qty = target["quantity"] - target["cancelled"]
+    if qty < open_qty:
+        # Part of it collected today: the rest stays a preorder of its own.
+        rest = {**target, "quantity": open_qty - qty, "cancelled": 0}
+        _eb_write(conn, f"{row['order_number']}-R", account, status=row["status"], lines=[rest],
+                  amount=None, order_date=row["order_date"], delivery_method=row["delivery_method"],
+                  pickup_location=row["pickup_location"])
+        target["quantity"] = target["cancelled"] + qty
+    target["unit_price"] = each
+    others_open = [l for l in lines if l is not target and l["quantity"] - l["cancelled"] > 0]
+    if others_open:
+        # Only some of a multi-line order collected: leave it open until the
+        # rest is, rather than stocking goods still on the shelf.
+        _replace_lines(conn.cursor(), oid, [{k: v for k, v in l.items() if k != "cancelled"} for l in lines])
+        return
+    amount = round(sum((l["quantity"] - l["cancelled"]) * (l["unit_price"] or 0) for l in lines), 2)
+    _eb_write(conn, row["order_number"], account, status="delivered", lines=lines,
+              amount=amount or row["amount"], order_date=row["order_date"],
+              delivery_method=row["delivery_method"], pickup_location=row["pickup_location"],
+              delivered_at=f"{date}T12:00:00" if date else None)
+    for l in lines:
+        _eb_preorder(conn, oid, row["order_number"], account, l, deposit_each=None,
+                     expected=None, status="arrived")
+
+
+def find_order_by_tracking(tracking_number):
+    """The order a parcel belongs to, by its tracking number (any case)."""
+    if not tracking_number:
+        return None
+    num = tracking_number.strip().upper()
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM orders WHERE UPPER(tracking_number) = ? "
+                       "ORDER BY id DESC LIMIT 1", (num,)).fetchone()
+    if row is None and len(num) >= 10:
+        # Australia Post writes the consignment (36CWQ0000002) on the
+        # retailer's email and the full article id (36CWQ000000201000930306)
+        # on its own, so one is often the start of the other.
+        row = conn.execute(
+            "SELECT * FROM orders WHERE LENGTH(tracking_number) >= 10 AND "
+            "(? LIKE UPPER(tracking_number) || '%' OR UPPER(tracking_number) LIKE ? || '%') "
+            "ORDER BY id DESC LIMIT 1", (num, num)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+# ── Orders kept out of the ledger, and the expenses that come from orders ────
+
+def is_skipped_order(merchant, order_number):
+    if not (merchant and order_number):
+        return None
+    conn = get_conn()
+    row = conn.execute("SELECT reason FROM skipped_orders WHERE merchant = ? AND order_number = ?",
+                       (merchant, order_number)).fetchone()
+    conn.close()
+    return row["reason"] if row else None
+
+
+def skip_order(merchant, order_number, reason):
+    if not (merchant and order_number):
+        return
+    conn = get_conn()
+    conn.execute("INSERT OR IGNORE INTO skipped_orders (merchant, order_number, reason) VALUES (?, ?, ?)",
+                 (merchant, order_number, reason))
+    conn.commit()
+    conn.close()
+
+
+def _auto_expense_marker(merchant, order_number, name):
+    return f"auto:{merchant}:{order_number}:{name}"
+
+
+def record_order_expense(merchant, order_number, name, amount, category, date, conn=None):
+    """An expense that came off an order (a mailer, a membership), written once.
+
+    Keyed on the order and the line, so re-reading the email -- or the EB
+    Games sync running again -- never books it twice.
+    """
+    own = conn is None
+    conn = conn or get_conn()
+    marker = _auto_expense_marker(merchant, order_number, name)
+    new = not conn.execute("SELECT 1 FROM expenses WHERE notes = ?", (marker,)).fetchone()
+    if new:
+        conn.execute("INSERT INTO expenses (description, amount, category, expense_date, notes) "
+                     "VALUES (?, ?, ?, ?, ?)",
+                     (f"{merchant}: {name}", round(float(amount or 0), 2),
+                      category if category in EXPENSE_CATEGORIES else "Other",
+                      (date or _now())[:10], marker))
+    if own:
+        conn.commit()
+        conn.close()
+    return new
+
+
+def drop_order_expenses(merchant, order_number):
+    """A cancelled supplies order is money that never left: take its expenses back out."""
+    conn = get_conn()
+    n = conn.execute("DELETE FROM expenses WHERE notes LIKE ?",
+                     (_auto_expense_marker(merchant, order_number, "") + "%",)).rowcount
+    conn.commit()
+    conn.close()
+    return n
+
+
+def order_expenses_exist(merchant, order_number):
+    """Whether any expense booked off this order is still on the books."""
+    conn = get_conn()
+    row = conn.execute("SELECT 1 FROM expenses WHERE notes LIKE ? LIMIT 1",
+                       (_auto_expense_marker(merchant, order_number, "") + "%",)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def email_applied(email_uid):
+    """Whether this email has already been applied to the ledger."""
+    if not email_uid:
+        return False
+    conn = get_conn()
+    try:
+        return bool(conn.execute("SELECT 1 FROM order_emails WHERE email_uid = ?", (email_uid,)).fetchone()
+                    or conn.execute("SELECT 1 FROM orders WHERE email_uid = ?", (email_uid,)).fetchone())
+    finally:
+        conn.close()
+
+
+def mark_email_applied(email_uid, order_id):
+    """Record that an email's effect is already in the ledger without applying
+    it again -- used once, to carry emails read under the old inbox-position
+    names over to their permanent ones."""
+    conn = get_conn()
+    conn.execute("INSERT OR IGNORE INTO order_emails (email_uid, order_id) VALUES (?, ?)",
+                 (email_uid, order_id))
+    conn.commit()
+    conn.close()
+
+
+def find_order(merchant, order_number):
+    """The latest order with this merchant and number, or None."""
+    if not (merchant and order_number):
+        return None
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM orders WHERE merchant = ? AND order_number = ? "
+                       "ORDER BY created_at DESC LIMIT 1", (merchant, order_number)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def order_on_record(merchant, order_number):
+    if not (merchant and order_number):
+        return False
+    conn = get_conn()
+    row = conn.execute("SELECT 1 FROM orders WHERE merchant = ? AND order_number = ? LIMIT 1",
+                       (merchant, order_number)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def set_track_ref(merchant, order_number, ref):
+    if not (merchant and order_number and ref):
+        return
+    conn = get_conn()
+    conn.execute("UPDATE orders SET track_ref = ? WHERE merchant = ? AND order_number = ? "
+                 "AND (track_ref IS NULL OR track_ref = '')", (ref, merchant, order_number))
+    conn.commit()
+    conn.close()
+
+
+def get_track_ref(merchant, order_number):
+    conn = get_conn()
+    row = conn.execute("SELECT track_ref FROM orders WHERE merchant = ? AND order_number = ?",
+                       (merchant, order_number)).fetchone()
+    conn.close()
+    return row["track_ref"] if row else None
+
+
+def sole_untracked_order_from(store):
+    """The one open order from `store` with no tracking number, or None.
+
+    For a courier's notice whose number was never on the retailer's email:
+    "Your parcel from TOYMATE has been delivered". Only when exactly one order
+    fits -- two open Toymate orders and the parcel could be either.
+    """
+    key = re.sub(r"[^a-z0-9]", "", (store or "").lower())
+    if len(key) < 4:
+        return None
+    conn = get_conn()
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM orders WHERE status IN ('confirmed', 'shipped', 'preorder') "
+        "AND (tracking_number IS NULL OR tracking_number = '')").fetchall()]
+    conn.close()
+    fits = [r for r in rows
+            if re.sub(r"[^a-z0-9]", "", (r["merchant"] or "").lower()).startswith(key)]
+    return fits[0] if len(fits) == 1 else None
+
+
+def dismiss_review_line(source, ref, reason, **fields):
+    """Queue a line already settled as not ours to match -- a single card --
+    so it is remembered (dismissed_refs) and never offered again."""
+    add_review_item(source, ref, reason, **fields)
+    conn = get_conn()
+    conn.execute("UPDATE review_items SET status = 'dismissed', reason = ? WHERE source = ? AND ref = ?",
+                 (reason, source, ref))
+    conn.commit()
+    conn.close()
+
+
+def write_off_stock(inventory_id, qty, reason, date=None, dry_run=False):
+    """Take units out of stock that will never be sold -- opened, damaged, lost.
+
+    They leave the oldest lots first, exactly as a sale would, so what remains
+    keeps its true cost; and what they cost becomes a "Stock write-off"
+    expense, so the loss shows in the profit instead of the stock quietly
+    shrinking. Returns {written_off, cost} or raises ValueError.
+
+    `dry_run` works out the cost the same way and then undoes it, so a
+    confirmation can name the exact amount before anything is written.
+    """
+    qty = int(qty or 0)
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT product_name, quantity FROM inventory WHERE id = ?",
+                           (inventory_id,)).fetchone()
+        if row is None:
+            raise ValueError("no such stock")
+        if qty <= 0:
+            raise ValueError("Write off at least 1")
+        if qty > int(row["quantity"] or 0):
+            raise ValueError(f"only {row['quantity']} in stock")
+        cost, _ = _consume_fifo_batches(conn, inventory_id, qty)
+        conn.execute("UPDATE inventory SET quantity = quantity - ?, updated_at = ? WHERE id = ?",
+                     (qty, _now(), inventory_id))
+        conn.execute("INSERT INTO expenses (description, amount, category, expense_date, notes) "
+                     "VALUES (?, ?, 'Stock write-off', ?, ?)",
+                     (f"{qty} x {row['product_name']}", round(cost, 2), (date or _now())[:10], reason))
+        if dry_run:
+            conn.rollback()
+        else:
+            conn.commit()
+        return {"written_off": qty, "cost": round(cost, 2)}
+    finally:
+        conn.close()
+
+
+def rebuild_fifo(inventory_id):
+    """Re-run one product's sales against its lots, oldest arrival first.
+
+    For when the lots' dates were wrong at the time the sales consumed them --
+    a bulk import dated every lot "today" -- so a sale took a later, dearer lot
+    ahead of one that had landed first. Each completed sale is replayed in sale
+    order and its cost set from the lots it now draws.
+
+    Refuses (returns None) when anything but a sale has taken stock from the
+    lots -- a write-off, a hand edit -- because replaying only the sales would
+    hand those units back. Returns {sales, cost_before, cost_after} otherwise.
+    """
+    conn = get_conn()
+    try:
+        lots = conn.execute("SELECT id, quantity_received, quantity_remaining FROM inventory_batches "
+                            "WHERE inventory_id = ?", (inventory_id,)).fetchall()
+        sales = [dict(r) for r in conn.execute(
+            "SELECT * FROM sales WHERE inventory_id = ? AND COALESCE(status, 'completed') = 'completed' "
+            "ORDER BY sale_date, id", (inventory_id,)).fetchall()]
+        used = sum(int(l["quantity_received"] or 0) - int(l["quantity_remaining"] or 0) for l in lots)
+        by_sales = conn.execute(
+            "SELECT COALESCE(SUM(x.quantity), 0) FROM sale_lot_consumption x JOIN sales s ON s.id = x.sale_id "
+            "WHERE s.inventory_id = ?", (inventory_id,)).fetchone()[0]
+        if used != by_sales or any(l["quantity_received"] is None for l in lots):
+            return None
+        before = sum(float(s["cost_price"] or 0) * int(s["quantity_sold"] or 0) for s in sales)
+        conn.execute("UPDATE inventory_batches SET quantity_remaining = quantity_received WHERE inventory_id = ?",
+                     (inventory_id,))
+        conn.execute("DELETE FROM sale_lot_consumption WHERE sale_id IN "
+                     "(SELECT id FROM sales WHERE inventory_id = ?)", (inventory_id,))
+        after = 0.0
+        now = _now()
+        for s in sales:
+            qty = int(s["quantity_sold"] or 0)
+            total, taken = _consume_fifo_batches(conn, inventory_id, qty)
+            conn.execute("UPDATE sales SET cost_price = ? WHERE id = ?",
+                         (round(total / qty, 4) if qty else 0, s["id"]))
+            conn.executemany("INSERT INTO sale_lot_consumption (sale_id, batch_id, quantity, cost_per_unit, "
+                             "created_at) VALUES (?,?,?,?,?)",
+                             [(s["id"], t["batch_id"], t["quantity"], t["cost_per_unit"], now) for t in taken])
+            after += total
+        _recompute_inventory_from_batches(conn, inventory_id)
+        conn.commit()
+        return {"sales": len(sales), "cost_before": round(before, 2), "cost_after": round(after, 2)}
+    finally:
+        conn.close()
