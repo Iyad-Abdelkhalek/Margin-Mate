@@ -131,6 +131,9 @@ def init_db():
         # loss on a small item: a $1.50 card with $1.20 postage is nearly half
         # its takings. Without it that money simply vanished from the ledger.
         "shipping_charged REAL DEFAULT 0",
+        # JSON object of eBay-synced fields the user explicitly corrected. A
+        # later order sync must not silently replace an intentional edit.
+        "sync_overrides TEXT DEFAULT '{}'",
     ):
         try:
             conn.execute(f"ALTER TABLE sales ADD COLUMN {col_def}")
@@ -903,6 +906,13 @@ class _MatchDB:
         return [dict(r) for r in self._conn.execute(
             "SELECT id, product_name FROM inventory").fetchall()]
 
+    def get_dedupe_verdicts(self):
+        rows = self._conn.execute("SELECT * FROM dedupe_verdicts").fetchall()
+        return {r["pair_key"]: {"same": bool(r["same"]),
+                                "confidence": r["confidence"],
+                                "decided_by": r["decided_by"],
+                                "reason": r["reason"]} for r in rows}
+
 
 def _queue_match_review(conn, source_name, retailer, order_id, candidates,
                         suggested_id, confidence):
@@ -1452,9 +1462,8 @@ def presale_duplicate_suggestions(groups, limit=3):
     questions. The best few are asked, and answering one brings up the next.
     """
     try:
-        from rapidfuzz import fuzz
         from inventory_dedupe import MIN_PAIR_SCORE, pair_key
-        from product_matcher import normalise
+        from product_matcher import name_similarity
     except ImportError:                       # rapidfuzz is optional at runtime
         return []
 
@@ -1465,7 +1474,7 @@ def presale_duplicate_suggestions(groups, limit=3):
             na, nb = groups[a]["product_name"], groups[b]["product_name"]
             if pair_key(na, nb) in decided:
                 continue
-            score = fuzz.token_set_ratio(normalise(na), normalise(nb))
+            score = name_similarity(na, nb)
             if score >= MIN_PAIR_SCORE:
                 out.append({"a": na, "b": nb, "score": int(score),
                             "a_available": groups[a]["available"],
@@ -1666,6 +1675,8 @@ def add_presale_bundle(data: dict):
                 total = round(float(data.get(key) or 0), 2)
             except (TypeError, ValueError):
                 raise ValueError(f"{key.replace('_', ' ').title()} must be a number")
+            if key == "deposit_amount" and total < 0:
+                raise ValueError("Amount received cannot be negative")
             for p, part in zip(prepared, _split_by_cost(total, weights)):
                 # sale_price is per unit everywhere else, so keep it that way.
                 p[key] = round(part / p["quantity"], 4) if key == "sale_price" else part
@@ -1720,6 +1731,8 @@ def add_presale(data: dict):
             payload[money] = round(float(data.get(money) or 0), 2)
         except (TypeError, ValueError):
             raise ValueError(f"{money.replace('_', ' ').title()} must be a number")
+        if money == "deposit_amount" and payload[money] < 0:
+            raise ValueError("Amount received cannot be negative")
 
     conn = get_conn()
     try:
@@ -1759,8 +1772,8 @@ def presellable_remaining():
     return {r["id"]: max(0, int(r["ordered"]) - int(r["taken"])) for r in rows}
 
 
-# The one supplier whose pre-orders are bought on a deposit, so the only one
-# where a presale can carry a real outstanding balance.
+# Keep recognising EB Games' older deposit presales even if they predate the
+# explicit amount-received field being used for other platforms.
 _DEPOSIT_RETAILER = "EB Games"
 
 
@@ -1797,19 +1810,22 @@ def get_presales(status=None):
         # unknown beats no figure, but it is flagged so it never reads as
         # settled: it can only ever come DOWN once postage is paid.
         d["shipping_unknown"] = d.get("shipping_cost") is None
-        # Only an EB Games pre-order is bought on a deposit with a balance to
-        # settle. Everything else — eBay, Kmart, Mattel, Topps — is paid for
-        # outright, so an "owed" figure there is either zero or a rounding
-        # crumb: three units of a $380.00 line at $126.67 each came to $380.01
-        # and reported a cent outstanding. The balance is still computed below,
-        # so nothing is lost; this only says whether it means anything.
-        d["owed_applies"] = _DEPOSIT_RETAILER in (
+        # Track partial payments on any platform. Ignore the old default
+        # `deposit` label when there is no recorded payment, except for EB Games
+        # rows which historically used that label to mean a real deposit.
+        is_eb_deposit = _DEPOSIT_RETAILER in (
             (d.get("retailer") or ""), (d.get("order_merchant") or ""))
+        d["owed_applies"] = (d.get("payment_type") == "partial" or
+                             (d.get("payment_type") != "full" and
+                              ((d.get("deposit_amount") or 0) > 0 or is_eb_deposit)))
         # Fees and postage are for the whole commitment, not per unit.
         d["profit"] = round(d["total_received"] - d["total_cost"]
                             - (d.get("fees") or 0) - (d.get("shipping_cost") or 0), 2)
         d["provisional"] = bool(d["shipping_unknown"])
-        d["owed"] = round(max(d["total_received"] - (d.get("deposit_amount") or 0), 0), 2)
+        amount_paid = (d["total_received"] if d.get("payment_type") == "full"
+                       else (d.get("deposit_amount") or 0))
+        d["amount_paid"] = round(min(max(float(amount_paid), 0), d["total_received"]), 2)
+        d["owed"] = round(max(d["total_received"] - d["amount_paid"], 0), 2)
         out.append(d)
     return out
 
@@ -2031,6 +2047,8 @@ def update_presale(presale_id, data: dict):
                     payload[key] = round(float(value), 2)
                 except (TypeError, ValueError):
                     return None, f"{key.replace('_', ' ').title()} must be a number"
+                if key == "deposit_amount" and payload[key] < 0:
+                    return None, "Amount received cannot be negative"
             elif key == "quantity":
                 try:
                     qty = int(value)
@@ -3401,6 +3419,116 @@ def get_sales():
     return [dict(r) for r in rows]
 
 
+def update_sale(sale_id, data):
+    """Edit a sale while keeping its FIFO stock consumption in balance.
+
+    Prices in the sales table are per unit. When a completed stock sale's
+    quantity changes, its old lots are restored and the new quantity is
+    consumed FIFO again, so both inventory and cost basis stay consistent.
+    """
+    import json
+    import math
+
+    allowed = {"quantity_sold", "sale_price", "shipping_cost", "shipping_charged",
+               "fees", "sale_date", "platform", "order_ref", "notes"}
+    edits = {k: data[k] for k in allowed if k in data}
+    if not edits:
+        return None, "No editable sale fields supplied"
+
+    conn = get_conn()
+    c = conn.cursor()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        sale = c.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone()
+        if not sale:
+            conn.rollback()
+            return None, "Sale not found"
+
+        if "quantity_sold" in edits:
+            try:
+                raw_qty = edits["quantity_sold"]
+                qty_num = float(raw_qty)
+            except (TypeError, ValueError):
+                conn.rollback()
+                return None, "Quantity must be a whole number"
+            if isinstance(raw_qty, bool) or not math.isfinite(qty_num) or not qty_num.is_integer():
+                conn.rollback()
+                return None, "Quantity must be a whole number"
+            qty = int(qty_num)
+            if qty < 1:
+                conn.rollback()
+                return None, "Quantity must be at least 1"
+            edits["quantity_sold"] = qty
+
+        for key in ("sale_price", "shipping_cost", "shipping_charged", "fees"):
+            if key not in edits or edits[key] is None or edits[key] == "":
+                if key == "shipping_cost" and key in edits:
+                    edits[key] = None
+                elif key in edits:
+                    conn.rollback()
+                    return None, f"{key.replace('_', ' ').capitalize()} must be a number"
+                continue
+            try:
+                value = float(edits[key])
+            except (TypeError, ValueError):
+                conn.rollback()
+                return None, f"{key.replace('_', ' ').capitalize()} must be a number"
+            if not math.isfinite(value) or value < 0:
+                conn.rollback()
+                return None, f"{key.replace('_', ' ').capitalize()} must be zero or more"
+            edits[key] = round(value, 4 if key == "sale_price" else 2)
+
+        changed = {k for k, v in edits.items() if k not in ("cost_price", "postage_source")
+                   and v != sale[k]}
+        old_qty = int(sale["quantity_sold"] or 1)
+        new_qty = int(edits.get("quantity_sold", old_qty))
+        completed_stock_sale = ((sale["status"] or "completed") == "completed"
+                                and sale["inventory_id"] is not None)
+        if new_qty != old_qty and completed_stock_sale:
+            if not _restore_sale_lots(conn, sale_id):
+                c.execute("UPDATE inventory SET quantity = quantity + ?, updated_at = ? WHERE id = ?",
+                          (old_qty, _now(), sale["inventory_id"]))
+            item = c.execute("SELECT * FROM inventory WHERE id = ?",
+                             (sale["inventory_id"],)).fetchone()
+            if not item:
+                conn.rollback()
+                return None, "Linked inventory item not found"
+            if int(item["quantity"] or 0) < new_qty:
+                conn.rollback()
+                return None, f"Only {item['quantity']} in stock after restoring this sale"
+            total_cost, taken = _consume_fifo_batches(conn, sale["inventory_id"], new_qty)
+            edits["cost_price"] = round(total_cost / new_qty, 4)
+            c.execute("UPDATE inventory SET quantity = quantity - ?, updated_at = ? WHERE id = ?",
+                      (new_qty, _now(), sale["inventory_id"]))
+            c.execute("DELETE FROM sale_lot_consumption WHERE sale_id = ?", (sale_id,))
+            if taken:
+                now = _now()
+                c.executemany(
+                    "INSERT INTO sale_lot_consumption (sale_id,batch_id,quantity,cost_per_unit,created_at) VALUES (?,?,?,?,?)",
+                    [(sale_id, t["batch_id"], t["quantity"], t["cost_per_unit"], now) for t in taken])
+
+        if "shipping_cost" in edits and "shipping_cost" in changed:
+            edits["postage_source"] = "manual" if edits["shipping_cost"] is not None else None
+
+        if sale["source"] == "ebay":
+            overrides = json.loads(sale["sync_overrides"] or "{}")
+            for key in ("quantity_sold", "sale_price", "fees", "shipping_charged"):
+                if key in changed:
+                    overrides[key] = True
+            edits["sync_overrides"] = json.dumps(overrides, separators=(",", ":"))
+
+        c.execute(f"UPDATE sales SET {', '.join(f'{k} = ?' for k in edits)} WHERE id = ?",
+                  list(edits.values()) + [sale_id])
+        updated = dict(c.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone())
+        conn.commit()
+        return updated, None
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def fill_missing_items(email_uid, item_description=None, order_date=None):
     """Backfill item_description and/or order_date for an already-recorded order."""
     if not item_description and not order_date:
@@ -4166,12 +4294,17 @@ def upsert_ebay_sale(data: dict):
     """
     conn = get_conn()
     row = conn.execute(
-        "SELECT id, quantity_sold FROM sales WHERE ebay_order_id = ? AND ebay_line_item_id = ?",
+        "SELECT id, quantity_sold, sync_overrides FROM sales WHERE ebay_order_id = ? AND ebay_line_item_id = ?",
         (data["ebay_order_id"], data["ebay_line_item_id"])).fetchone()
     conn.close()
 
     if row:
         sets = {k: data[k] for k in _EBAY_SALE_UPDATABLE if k in data}
+        try:
+            overrides = json.loads(row["sync_overrides"] or "{}")
+        except (TypeError, ValueError):
+            overrides = {}
+        sets = {k: v for k, v in sets.items() if not overrides.get(k)}
         if not sets:
             return False
         # sale_price arrives as the LINE TOTAL here, exactly as it does on

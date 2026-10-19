@@ -117,7 +117,9 @@ Refund and partial-cancel emails (Amazon, JB Hi-Fi, Kmart, Mattel, Target "not p
 
 **EB Games.** Supports multiple accounts (`account_configs`), reads the order-history cards, invoices and transaction pages (`apply_ebgames_history`), and takes open preorders from the *union* of the "Open Preorders" and default views (each misses some; names matched on prefix, not substring). Sync takes ~13s; it avoids reporting zero on a transient blip.
 
-**Product dedupe.** Different retailers word the same product differently. The app *asks* rather than auto-merging (string similarity is unreliable: the real pair scored 88, a genuinely different pair scored 93). Verdicts are stored and shared between presale candidate matching and the inventory dedupe tool.
+**Presale payments.** A presale can record a partial payment on any platform. The open presale shows amount received and the remaining balance; the Today queue flags the balance due. Full-payment presales do not show rounding differences as customer debt. When a presell is split across multiple purchase orders, the recorded payment is split across those rows instead of duplicated.
+
+**Product dedupe.** Different retailers word the same product differently. Candidate discovery canonicalizes common retailer aliases (for example ETB/Elite Trainer Box and Booster Display/Booster Box), ignores a small set of shelf-description terms, and tolerates truncated final title words. These rules only find candidates; Claude or the user still decides product identity, and a clear product-type conflict cannot be auto-linked. A retailer name can also reuse a user-confirmed equivalence from inventory dedupe when it resolves unambiguously to one inventory row. Duplicate inventory rows still require user confirmation to merge. Verdicts are stored and shared between presale candidate matching and the inventory dedupe tool.
 
 ## 7. Business rules / invariants (do not violate)
 

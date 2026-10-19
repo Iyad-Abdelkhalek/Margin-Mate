@@ -56,17 +56,90 @@ def normalise(name: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+# These rules are deliberately limited to candidate discovery. `normalise()`
+# remains the stable cache key, and the model/user still decides whether a
+# candidate is actually the same product.
+_NAME_ALIASES = (
+    (r"\bpokemon trading card game\b", "pokemon tcg"),
+    (r"\belite trainer boxes?\b", "etb"),
+    (r"\bultra premium collections?\b", "upc"),
+    (r"\bfirst partners\b", "first partner"),
+    (r"\bbooster display\b", "booster box"),
+    (r"\bbooster box display\b", "booster box"),
+    (r"\bsealed case\b", "case"),
+)
+_RETAILER_NOISE = re.compile(
+    r"\b(?:assorted styles?|styles vary|random(?: design)?|new|sealed)\b")
+
+
+def _candidate_name(name: str) -> str:
+    """Canonical wording for fuzzy retrieval, never for identity decisions."""
+    value = normalise(name)
+    for pattern, replacement in _NAME_ALIASES:
+        value = re.sub(pattern, replacement, value)
+    value = _RETAILER_NOISE.sub(" ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def name_similarity(name_a: str, name_b: str) -> float:
+    """Similarity that tolerates retailer aliases and truncated title words."""
+    from rapidfuzz import fuzz
+
+    a, b = _candidate_name(name_a), _candidate_name(name_b)
+    if not a or not b:
+        return 0.0
+    score = float(fuzz.token_set_ratio(a, b))
+
+    # Retailer feeds often cut the last word at a fixed character limit. Treat
+    # a 4+ character token prefix as a likely spelling completion, but only
+    # within the full token comparison so one shared prefix cannot dominate.
+    at, bt = a.split(), b.split()
+    prefix_matches = sum(1 for x in at if len(x) >= 4 and any(
+        len(y) >= 4 and (x.startswith(y) or y.startswith(x)) for y in bt))
+    if prefix_matches:
+        coverage = 100.0 * prefix_matches / max(len(at), len(bt))
+        score = max(score, min(92.0, coverage + 35.0))
+    return score
+
+
+_PRODUCT_TYPES = (
+    ("ultra premium collection", "upc"), ("upc", "upc"),
+    ("elite trainer box", "etb"), ("etb", "etb"),
+    ("booster box", "booster box"), ("booster bundle", "booster bundle"),
+    ("booster pack", "booster pack"), ("mini tin", "mini tin"),
+    ("tech sticker collection", "tech sticker collection"),
+    ("poster collection", "poster collection"),
+    ("first partner illustration collection", "first partner illustration collection"),
+    ("illustration collection", "illustration collection"),
+    ("knock out collection", "knock out collection"),
+    ("ex box", "ex box"), ("sticker blister", "sticker blister"),
+)
+
+
+def product_type(name: str):
+    """Return a recognized, explicit product type, if the title contains one."""
+    value = _candidate_name(name)
+    for phrase, kind in _PRODUCT_TYPES:
+        if re.search(r"\b" + re.escape(phrase) + r"\b", value):
+            return kind
+    return None
+
+
+def has_product_type_conflict(name_a: str, name_b: str) -> bool:
+    """A clear type mismatch is never safe to auto-link."""
+    a, b = product_type(name_a), product_type(name_b)
+    return a is not None and b is not None and a != b
+
+
 def shortlist(name: str, inventory: list, limit: int = MAX_CANDIDATES) -> list:
     """The most plausible inventory candidates, best first.
 
     token_set_ratio is used because retailer names reorder and pad words rather
     than misspell them — it ignores word order and extra tokens.
     """
-    from rapidfuzz import fuzz
-
     scored = []
     for item in inventory:
-        score = fuzz.token_set_ratio(normalise(name), normalise(item.get("product_name")))
+        score = name_similarity(name, item.get("product_name"))
         if score >= MIN_FUZZY_SCORE:
             scored.append((score, item))
     scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -132,12 +205,20 @@ def match_product(db, name: str, retailer=None, cfg=None, inventory=None) -> dic
         return {"inventory_id": None, "confidence": 0.0, "source": "empty",
                 "candidates": [], "auto": False}
 
+    inventory = inventory if inventory is not None else db.get_inventory()
     cached = db.get_product_match(key, retailer)
     if cached is not None:
+        cached_item = next((i for i in inventory
+                            if i.get("id") == cached["inventory_id"]), None)
+        if (cached_item and has_product_type_conflict(
+                name, cached_item.get("product_name", ""))):
+            candidate = {"id": cached_item["id"],
+                         "product_name": cached_item["product_name"], "fuzzy": 100.0}
+            return {"inventory_id": None, "confidence": 0.0,
+                    "source": "cached-type-conflict", "candidates": [candidate],
+                    "auto": False}
         return {"inventory_id": cached["inventory_id"], "confidence": cached["confidence"],
                 "source": "cache", "candidates": [], "auto": cached["inventory_id"] is not None}
-
-    inventory = inventory if inventory is not None else db.get_inventory()
 
     # An exact normalised match needs no model call at all.
     for item in inventory:
@@ -146,6 +227,46 @@ def match_product(db, name: str, retailer=None, cfg=None, inventory=None) -> dic
             return {"inventory_id": item["id"], "confidence": 1.0, "source": "exact",
                     "candidates": [], "auto": True}
 
+    # A user-confirmed equivalence in inventory dedupe is also useful when a
+    # later retailer uses a third name. Follow only confirmed-same edges and
+    # link only when they resolve to exactly one current inventory row.
+    get_verdicts = getattr(db, "get_dedupe_verdicts", None)
+    if get_verdicts:
+        verdicts = get_verdicts() or {}
+        graph = {}
+        for pair, verdict in verdicts.items():
+            if not verdict.get("same"):
+                continue
+            left, sep, right = pair.partition("||")
+            if not sep or not left or not right:
+                continue
+            graph.setdefault(left, set()).add(right)
+            graph.setdefault(right, set()).add(left)
+        reachable, todo = {key}, [key]
+        while todo:
+            for neighbor in graph.get(todo.pop(), ()):
+                if neighbor not in reachable:
+                    reachable.add(neighbor)
+                    todo.append(neighbor)
+        confirmed = [item for item in inventory
+                     if normalise(item.get("product_name")) in reachable]
+        # A direct user decision that two names differ overrides an indirect
+        # chain, and protects against a bad transitive equivalence.
+        direct_different = set()
+        for pair, verdict in verdicts.items():
+            if verdict.get("same"):
+                continue
+            left, sep, right = pair.partition("||")
+            if sep and key in (left, right):
+                direct_different.add(right if left == key else left)
+        confirmed = [i for i in confirmed
+                     if normalise(i.get("product_name")) not in direct_different]
+        if len(confirmed) == 1:
+            item = confirmed[0]
+            db.save_product_match(key, retailer, item["id"], 1.0, "user-alias")
+            return {"inventory_id": item["id"], "confidence": 1.0,
+                    "source": "confirmed-alias", "candidates": [], "auto": True}
+
     candidates = shortlist(name, inventory)
     if not candidates:
         # Nothing even close: a genuinely new product, not a matching failure.
@@ -153,8 +274,20 @@ def match_product(db, name: str, retailer=None, cfg=None, inventory=None) -> dic
         return {"inventory_id": None, "confidence": 1.0, "source": "fuzzy-only",
                 "candidates": [], "auto": True}
 
+    # A model can still be useful for presenting a suspected match, but a
+    # recognized product-type conflict must always go to the user for review.
+    conflicting_candidates = [c for c in candidates
+                              if has_product_type_conflict(
+                                  name, c.get("product_name", ""))]
+    safe_candidates = [c for c in candidates
+                       if not has_product_type_conflict(
+                           name, c.get("product_name", ""))]
+    if not safe_candidates:
+        return {"inventory_id": None, "confidence": 0.0, "source": "type-conflict",
+                "candidates": candidates, "auto": False}
+
     try:
-        verdict = _ask_claude(name, candidates, cfg)
+        verdict = _ask_claude(name, safe_candidates, cfg)
     except MatcherUnavailable as e:
         logger.info("matcher unavailable (%s) — queueing for review", e)
         return {"inventory_id": None, "confidence": 0.0, "source": "unavailable",
@@ -170,12 +303,21 @@ def match_product(db, name: str, retailer=None, cfg=None, inventory=None) -> dic
     # Re-validate here, not only inside _ask_claude: this is the boundary where
     # an id becomes an inventory link, and it must hold however the verdict was
     # produced (a future provider, a stub, a replayed response).
-    if verdict.get("item_id") is not None and verdict["item_id"] not in {c["id"] for c in candidates}:
+    if verdict.get("item_id") is not None and verdict["item_id"] not in {c["id"] for c in safe_candidates}:
         logger.warning("matcher returned id %r outside the shortlist — discarding",
                        verdict["item_id"])
         verdict = {"item_id": None, "confidence": 0.0}
 
-    auto = verdict["confidence"] >= AUTO_LINK_CONFIDENCE
+    # Do not auto-create a second row merely because the model saw only the
+    # safe candidates and returned null while a plausible type-conflicting row
+    # was intentionally withheld from its choices.
+    if verdict.get("item_id") is None and conflicting_candidates:
+        verdict["confidence"] = 0.0
+
+    auto = (verdict["confidence"] >= AUTO_LINK_CONFIDENCE and
+            not (verdict.get("item_id") is not None and has_product_type_conflict(
+                name, next((c["product_name"] for c in candidates
+                            if c["id"] == verdict["item_id"]), ""))))
     if auto:
         # Only cache confident decisions: a low-confidence guess must not
         # harden into a permanent wrong answer.

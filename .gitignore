@@ -60,3 +60,7 @@ config.json.tmp-*
 unmatched_sales*.csv
 # GIFs added as recap backgrounds (user data)
 recap-backgrounds/
+# brag video renders: frames and work files, regenerated on demand
+brag-output*/
+# config backups can hold credentials
+config.json.bak-*

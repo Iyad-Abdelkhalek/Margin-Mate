@@ -80,8 +80,18 @@ def test_a_name_with_no_close_candidates_is_a_new_product(db, monkeypatch):
 def test_confident_no_match_is_actionable_not_queued(db, monkeypatch):
     """A confident null means 'genuinely a new product' — asking would be noise."""
     monkeypatch.setattr(pm, "_ask_claude", lambda *a: {"item_id": None, "confidence": 0.99})
-    out = pm.match_product(db, "Pokemon Mini Tin", retailer="JBHiFi", inventory=INVENTORY)
+    # No product type in the name, so no candidate is held back as a type conflict.
+    out = pm.match_product(db, "Pokemon Surging Sparks Collection", retailer="JBHiFi", inventory=INVENTORY)
     assert out["inventory_id"] is None and out["auto"] is True
+
+
+def test_only_different_product_types_close_by_goes_to_review(db, monkeypatch):
+    """A mini tin whose nearest stock is a booster box, an ETB and a bundle is
+    never linked or created on a guess: a clear type conflict is the user's call."""
+    monkeypatch.setattr(pm, "_ask_claude", lambda *a: (_ for _ in ()).throw(
+        AssertionError("type conflicts are not put to the model")))
+    out = pm.match_product(db, "Pokemon Mini Tin", retailer="JBHiFi", inventory=INVENTORY)
+    assert out["source"] == "type-conflict" and out["auto"] is False and out["candidates"]
 
 
 def test_hallucinated_id_is_rejected(db, monkeypatch):

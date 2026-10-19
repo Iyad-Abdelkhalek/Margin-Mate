@@ -143,13 +143,14 @@ def test_every_other_supplier_does_not(db):
     assert all(r["owed_applies"] is False for r in db.get_presales())
 
 
-def test_the_balance_is_still_computed_so_nothing_is_lost(db):
-    """Only whether it is worth naming changes; the figure stays available."""
+def test_a_part_payment_on_any_platform_leaves_a_balance_owed(db):
+    """Presales record what was actually received on any platform now, so $50
+    of $200 on a Kmart presale is $150 still to come -- and it says so."""
     oid = _order(db, "Kmart thing", qty=5, merchant="Kmart")
     db.add_presale({"order_id": oid, "customer": "a", "quantity": 2, "sale_price": 100.0,
                     "payment_type": "deposit", "deposit_amount": 50.0})
     row = db.get_presales()[0]
-    assert row["owed"] == 150.0 and row["owed_applies"] is False
+    assert row["owed"] == 150.0 and row["owed_applies"] is True
 
 
 def test_a_presale_with_no_order_behind_it_names_no_balance(db):

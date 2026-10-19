@@ -664,7 +664,7 @@ const App = (() => {
       }).join("")}${open.length > 8
         ? `<button class="qmore" onclick="App.switchTab('presales')">${open.length - 8} more on Presales &rarr;</button>`
         : ""}${owing.length
-        ? `<p class="qnote">${owing.length} EB Games pre-order${owing.length === 1 ? "" : "s"} still owe you ${
+        ? `<p class="qnote">${owing.length} presale${owing.length === 1 ? "" : "s"} still due ${
             fmtMoney(owing.reduce((n, p) => n + (p.owed || 0), 0))} on collection.</p>`
         : ""}</div>`,
     });
@@ -1914,6 +1914,7 @@ const App = (() => {
           </div>
           <div class="ic-actions">
             ${isPresale ? `<button class="btn-fulfill" onclick="App.fulfillPresale(${s.id})">Fulfill</button>` : ""}
+            <button class="btn-icon" title="Edit sale" aria-label="Edit sale" onclick="App.editSale(${s.id})">✎</button>
             <button class="btn-icon" title="Delete" onclick="App.deleteSale(${s.id})">🗑</button>
           </div>
         </div>
@@ -2395,6 +2396,90 @@ const App = (() => {
       toast("Deleted", "info");
       loadInventory(); loadSalesTab(); loadStats();
     } catch(e) { toast(e.message, "error"); }
+  }
+
+  function editSale(id) {
+    const s = _sales.find(row => Number(row.id) === Number(id));
+    if (!s) { toast("Sale not found — refresh the Sales page", "error"); return; }
+    const numeric = (value, places = 2) => value == null ? "" : Number(value).toFixed(places);
+    const ebayNote = s.source === "ebay"
+      ? `<p class="hint">This sale came from eBay. Any quantity, price, fee or buyer-shipping changes you save will be kept when eBay syncs again.</p>`
+      : "";
+    const html = `<form id="edit-sale-form">
+      ${ebayNote}
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label" for="es-qty">Quantity</label>
+          <input id="es-qty" class="input input-full" type="number" min="1" step="1" required value="${esc(s.quantity_sold || 1)}" />
+        </div>
+        <div class="form-group">
+          <label class="label" for="es-price">Sale price per unit (AUD)</label>
+          <input id="es-price" class="input input-full" type="number" min="0" step="0.01" required value="${numeric(s.sale_price)}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label" for="es-shipping">Your postage cost (AUD)</label>
+          <input id="es-shipping" class="input input-full" type="number" min="0" step="0.01" placeholder="Unknown" value="${numeric(s.shipping_cost)}" />
+          <p class="hint">Leave blank if unknown; enter 0 only if postage was free.</p>
+        </div>
+        <div class="form-group">
+          <label class="label" for="es-charged">Shipping buyer paid (AUD)</label>
+          <input id="es-charged" class="input input-full" type="number" min="0" step="0.01" value="${numeric(s.shipping_charged)}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label" for="es-fees">Selling fees (AUD)</label>
+          <input id="es-fees" class="input input-full" type="number" min="0" step="0.01" value="${numeric(s.fees)}" />
+        </div>
+        <div class="form-group">
+          <label class="label" for="es-date">Sale date</label>
+          <input id="es-date" class="input input-full" type="date" value="${esc((s.sale_date || "").slice(0, 10))}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="label" for="es-platform">Platform</label>
+          <input id="es-platform" class="input input-full" value="${esc(s.platform || "")}" />
+        </div>
+        <div class="form-group">
+          <label class="label" for="es-ref">Order / reference</label>
+          <input id="es-ref" class="input input-full" value="${esc(s.order_ref || "")}" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="label" for="es-notes">Notes</label>
+        <textarea id="es-notes" class="input input-full">${esc(s.notes || "")}</textarea>
+      </div>
+      <p class="hint">Changing quantity recalculates this sale’s cost using FIFO and updates stock. The product and sale status can’t be changed here.</p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" onclick="App.closeModal()">Cancel</button>
+        <button type="submit" class="btn btn-success">Save changes</button>
+      </div>
+    </form>`;
+    showModal("Edit Sale", html);
+    document.getElementById("edit-sale-form").onsubmit = async e => {
+      e.preventDefault();
+      const rawShipping = document.getElementById("es-shipping").value.trim();
+      const body = {
+        quantity_sold: parseInt(document.getElementById("es-qty").value, 10),
+        sale_price: parseFloat(document.getElementById("es-price").value),
+        shipping_cost: rawShipping === "" ? null : parseFloat(rawShipping),
+        shipping_charged: parseFloat(document.getElementById("es-charged").value || "0"),
+        fees: parseFloat(document.getElementById("es-fees").value || "0"),
+        sale_date: document.getElementById("es-date").value || null,
+        platform: document.getElementById("es-platform").value.trim() || null,
+        order_ref: document.getElementById("es-ref").value.trim() || null,
+        notes: document.getElementById("es-notes").value.trim() || null,
+      };
+      try {
+        await api.put(`/api/sales/${id}`, body);
+        closeModal();
+        toast("Sale updated", "success");
+        loadInventory(); loadSalesTab(); loadStats();
+      } catch (err) { toast(err.message, "error"); }
+    };
   }
 
   // ── Pre-orders ─────────────────────────────────────────────────
@@ -3275,11 +3360,7 @@ const App = (() => {
     const el = document.getElementById("presale-stats");
     if (!el) return;
     const open = _presales.filter(p => p.status === "presold");
-    // Only an EB Games pre-order is bought on a deposit, so it is the only kind
-    // that can leave a real balance to collect. Summing the rest surfaced a
-    // rounding crumb as a headline: three units of a $380.00 line at $126.67
-    // each came to $380.01 and the card announced one cent outstanding.
-    const owing = open.filter(p => p.owed_applies);
+    const owing = open.filter(p => p.owed_applies && (p.owed || 0) > 0);
     const owed = owing.reduce((n, p) => n + (p.owed || 0), 0);
     const profit = open.reduce((n, p) => n + (p.profit || 0), 0);
     const overdue = _presaleCandidates.filter(c => c.overdue).length;
@@ -3307,7 +3388,7 @@ const App = (() => {
         <div class="stat-value">${open.length}</div><div class="stat-sub">awaiting arrival</div></div>
       ${owing.length ? `<div class="stat-card"><div class="stat-label">Owed by customers</div>
         <div class="stat-value">${fmtMoney(owed)}</div>
-        <div class="stat-sub">on ${owing.length} EB Games pre-order${owing.length === 1 ? "" : "s"}</div></div>` : ""}
+        <div class="stat-sub">on ${owing.length} presale${owing.length === 1 ? "" : "s"}</div></div>` : ""}
       <div class="stat-card"><div class="stat-label">Retail value ready</div>
         <div class="stat-value">${fmtMoney(readyRetail)}</div>
         <div class="stat-sub">${readyUnits} unit${readyUnits === 1 ? "" : "s"} &middot; ${
@@ -3454,8 +3535,8 @@ const App = (() => {
             ${p.sold_date ? " · sold " + fmtDate(p.sold_date) : ""}
             ${p.release_date ? " · lands " + fmtDate(p.release_date) : ""}
             ${g.some(x => x.owed_applies)
-              ? ` · ${p.payment_type === "full" ? "paid in full" : "deposit " + fmtMoney(sum("deposit_amount"))}`
-              + (sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} owed</span>` : "")
+              ? ` · paid ${fmtMoney(sum("amount_paid"))}`
+              + (sum("owed") > 0 ? ` · <span class="red">${fmtMoney(sum("owed"))} due</span>` : " · paid in full")
               : ""}
           </div>
         </div>
@@ -3527,8 +3608,8 @@ const App = (() => {
         </div>
         <div class="form-group">
           <label class="label">Payment</label>
-          <select id="ps-payment" class="select input-full" onchange="App._presellCalc()">
-            <option value="deposit">Deposit taken</option>
+          <select id="ps-payment" class="select input-full" onchange="if(this.value==='partial') document.getElementById('ps-deposit').value=''; App._presellCalc()">
+            <option value="partial">Part payment received</option>
             <option value="full">Paid in full</option>
           </select>
         </div>
@@ -3559,8 +3640,8 @@ const App = (() => {
         </div>
       </div>
       <div class="form-group" id="ps-deposit-wrap">
-        <label class="label">Deposit taken</label>
-        <input id="ps-deposit" class="input input-full" type="number" step="0.01"
+        <label class="label">Amount received so far</label>
+        <input id="ps-deposit" class="input input-full" type="number" min="0" step="0.01"
                placeholder="0.00" oninput="App._presellCalc()" />
       </div>
       <div id="ps-preview" class="muted" style="font-size:12px;margin-bottom:12px"></div>
@@ -3590,21 +3671,29 @@ const App = (() => {
           if (take > 0) { slices.push({ order_id: o.id, quantity: take }); left -= take; }
         }
         if (!slices.length) { toast("Nothing left to presell for this product", "error"); return; }
-        for (const slice of slices)
-        await api.post("/api/presales", {
-          order_id: slice.order_id,
-          customer: document.getElementById("ps-customer").value.trim(),
-          product_name: document.getElementById("ps-item").value.trim(),
-          quantity: slice.quantity,
-          platform: document.getElementById("ps-platform").value,
-          payment_type: document.getElementById("ps-payment").value,
-          deposit_amount: parseFloat(document.getElementById("ps-deposit").value) || 0,
-          cost_price: parseFloat(document.getElementById("ps-cost").value) || 0,
-          sale_price: parseFloat(document.getElementById("ps-sale").value) || 0,
-          fees: parseFloat(document.getElementById("ps-fees").value) || 0,
-          shipping_cost: parseFloat(document.getElementById("ps-shipping").value) || 0,
-          notes: document.getElementById("ps-notes").value.trim() || null,
-        });
+        const totalQty = slices.reduce((n, s) => n + s.quantity, 0);
+        const totalPaid = parseFloat(document.getElementById("ps-deposit").value) || 0;
+        let paidAllocated = 0;
+        for (const [index, slice] of slices.entries()) {
+          const paidShare = index === slices.length - 1
+            ? Math.round((totalPaid - paidAllocated) * 100) / 100
+            : Math.round((totalPaid * slice.quantity / totalQty) * 100) / 100;
+          paidAllocated += paidShare;
+          await api.post("/api/presales", {
+            order_id: slice.order_id,
+            customer: document.getElementById("ps-customer").value.trim(),
+            product_name: document.getElementById("ps-item").value.trim(),
+            quantity: slice.quantity,
+            platform: document.getElementById("ps-platform").value,
+            payment_type: document.getElementById("ps-payment").value,
+            deposit_amount: paidShare,
+            cost_price: parseFloat(document.getElementById("ps-cost").value) || 0,
+            sale_price: parseFloat(document.getElementById("ps-sale").value) || 0,
+            fees: parseFloat(document.getElementById("ps-fees").value) || 0,
+            shipping_cost: parseFloat(document.getElementById("ps-shipping").value) || 0,
+            notes: document.getElementById("ps-notes").value.trim() || null,
+          });
+        }
         _hideModal();
         toast("Marked presold — mark it arrived when the stock lands", "success");
         loadPresales();
@@ -3660,8 +3749,8 @@ const App = (() => {
         </div>
         <div class="form-group">
           <label class="label">Payment</label>
-          <select id="bl-payment" class="select input-full" onchange="App._bundleCalc()">
-            <option value="deposit">Deposit taken</option>
+          <select id="bl-payment" class="select input-full" onchange="if(this.value==='partial') document.getElementById('bl-deposit').value=''; App._bundleCalc()">
+            <option value="partial">Part payment received</option>
             <option value="full">Paid in full</option>
           </select>
         </div>
@@ -3680,8 +3769,8 @@ const App = (() => {
         </div>
       </div>
       <div class="form-group" id="bl-deposit-wrap">
-        <label class="label">Deposit taken</label>
-        <input id="bl-deposit" class="input input-full" type="number" step="0.01"
+        <label class="label">Amount received so far</label>
+        <input id="bl-deposit" class="input input-full" type="number" min="0" step="0.01"
                placeholder="0.00" oninput="App._bundleCalc()" />
       </div>
       <div id="bl-preview" class="muted" style="font-size:12px;margin-bottom:12px"></div>
@@ -3778,7 +3867,7 @@ const App = (() => {
     el.innerHTML = `<strong>${fmtMoney(price)}</strong> for ${picked.length} lines ·
       profit <span class="${profit >= 0 ? "green" : "red"}">${fmtMoney(profit)}</span>
       after ${fmtMoney(cost)} cost${fees ? " + " + fmtMoney(fees) + " fees" + breakdown : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
-      · ${fmtMoney(Math.max(price - paid, 0))} still owed
+      · ${fmtMoney(Math.max(price - paid, 0))} still due
       <div style="margin-top:6px;line-height:1.6">${rows}</div>`;
   }
 
@@ -3830,7 +3919,7 @@ const App = (() => {
     el.innerHTML = `${qty} × ${fmtMoney(sale)} = <strong>${fmtMoney(totalSale)}</strong>
       · profit <span class="${profit >= 0 ? "green" : "red"}">${fmtMoney(profit)}</span>
       after ${fmtMoney(totalCost)} cost${fees ? " + " + fmtMoney(fees) + " fees" + breakdown : ""}${ship ? " + " + fmtMoney(ship) + " postage" : ""}
-      · ${fmtMoney(Math.max(totalSale - paid, 0))} still owed`;
+      · ${fmtMoney(Math.max(totalSale - paid, 0))} still due`;
   }
 
   // Arriving is the moment the postage becomes knowable: the goods are in your
@@ -3904,9 +3993,8 @@ const App = (() => {
   // quantity. Which order it draws on is deliberately NOT editable — repointing
   // a presold row would oversell one order and free another with nothing said.
 
-  // Only an EB Games pre-order is bought on a deposit, so it is the only source
-  // where a presale can carry a balance worth naming. The backend decides
-  // (owed_applies); this just remembers it while the modal is open.
+  // The backend decides whether a real partial payment is being tracked;
+  // this remembers that while the edit modal is open.
   let _peOwedApplies = false;
 
   function openPresaleEditModal(id) {
@@ -3966,12 +4054,12 @@ const App = (() => {
           <label class="label">Payment</label>
           <select id="pe-payment" class="select input-full" onchange="App._presaleEditCalc()">
             <option value="full" ${p.payment_type === "full" ? "selected" : ""}>Paid in full</option>
-            <option value="deposit" ${p.payment_type !== "full" ? "selected" : ""}>Deposit</option>
+            <option value="partial" ${p.payment_type !== "full" ? "selected" : ""}>Part payment</option>
           </select>
         </div>
         <div class="form-group" style="flex:1">
-          <label class="label">Amount received</label>
-          <input id="pe-deposit" class="input input-full" type="number" step="0.01"
+          <label class="label">Amount received so far</label>
+          <input id="pe-deposit" class="input input-full" type="number" min="0" step="0.01"
                  value="${money(p.deposit_amount)}" oninput="App._presaleEditCalc()" />
         </div>
         <div class="form-group" style="flex:1">
@@ -7699,7 +7787,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     _onOrderSelect, clearOrderSelection, deleteSelectedOrders, bulkUpdateOrderStatus,
     openInventoryModal, deleteInventoryItem, _invSearch, _invSearchKey, _salesSearch, _salesSearchKey, openWriteOff, _writeOffPreview, _hideModal, switchInvSubtab, _pickSuggestion, _toggleOutOfStock,
     openDuplicatesModal, _scanDuplicates, mergeDuplicate, rejectDuplicate, swapDuplicate,
-    openSaleModal, deleteSale, fulfillPresale, _doFulfill,
+    openSaleModal, editSale, deleteSale, fulfillPresale, _doFulfill,
     loadEbaySyncStatus, saveEbaySyncSettings, jumpToSetting,
     openReviewQueue, resolveReview, dismissShippedReviews, _reviewUnitsChanged,
     loadPreorders, openPreorderModal, duplicatePreorder, deletePreorder, markPreorderArrived,

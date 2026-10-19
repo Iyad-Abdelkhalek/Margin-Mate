@@ -27,7 +27,7 @@ import json
 import logging
 import re
 
-from product_matcher import MatcherUnavailable, normalise
+from product_matcher import MatcherUnavailable, name_similarity, normalise
 
 logger = logging.getLogger("margin_mate.dedupe")
 
@@ -67,15 +67,12 @@ def candidate_pairs(inventory: list, min_score: int = MIN_PAIR_SCORE,
     rows at most, so the quadratic scan is microseconds and avoids the blind
     spots of a blocking key (the two names above share no rare token).
     """
-    from rapidfuzz import fuzz
-
     items = [i for i in inventory if (i.get("product_name") or "").strip()]
-    keys = {i["id"]: normalise(i["product_name"]) for i in items}
 
     pairs = []
     for idx, a in enumerate(items):
         for b in items[idx + 1:]:
-            score = fuzz.token_set_ratio(keys[a["id"]], keys[b["id"]])
+            score = name_similarity(a["product_name"], b["product_name"])
             if score >= min_score:
                 pairs.append({"a": a, "b": b, "fuzzy": round(score, 1)})
     pairs.sort(key=lambda p: p["fuzzy"], reverse=True)

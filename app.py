@@ -1262,6 +1262,14 @@ def api_record_sale():
     return jsonify({"success": True, "id": sale_id}), 201
 
 
+@app.route("/api/sales/<int:sale_id>", methods=["PUT"])
+def api_update_sale(sale_id):
+    sale, err = database.update_sale(sale_id, request.json or {})
+    if err:
+        return jsonify({"success": False, "error": err}), 404 if err == "Sale not found" else 400
+    return jsonify({"success": True, "sale": sale})
+
+
 @app.route("/api/sales/<int:sale_id>", methods=["DELETE"])
 def api_delete_sale(sale_id):
     database.delete_sale(sale_id)
