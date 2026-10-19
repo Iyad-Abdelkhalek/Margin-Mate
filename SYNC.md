@@ -12,39 +12,48 @@ round trip and the nearest region is Tokyo (165ms). Batching didn't help —
 explicit transactions and `executemany` were no faster. Importing a day of
 orders would have taken minutes.
 
-Copying the whole file is **one 240 KB transfer per session** instead.
+Copying the whole file is **one ~1 MB transfer** instead.
 
 ## Setup
 
 ### 1. Supabase Storage bucket
 In your Supabase project → **Storage** → **New bucket**, name it `marginmate`.
-Private is fine — the app authenticates.
+Private is fine — the app authenticates. (A free project pauses after a week
+unused; resume it from the dashboard if it has.)
 
-### 2. The key
-Project → **Settings → API** → copy the **`service_role`** key (not `anon` —
-`anon` can't write without opening bucket policies).
+### 2. Connect each machine
+Project → **Settings → API** gives the **Project URL** and the **`service_role`**
+key (not `anon` — `anon` can't write without opening bucket policies).
 
-Put it in `config.json` (gitignored, same as your other credentials):
+In Margin Mate: **Settings → Sync between machines → Supabase connection**, paste
+the URL and the key, bucket `marginmate`, **Save**. The key is stored in
+`config.json` (gitignored) and never shown again on the page.
 
-```json
-"sync": {
-  "supabase_url": "https://xxxxxxxxxxxxxxxxxxxx.supabase.co",
-  "supabase_key": "eyJ…service_role key…",
-  "bucket": "marginmate"
-}
-```
-
-### 3. First run
-On the PC (the machine that has the real data): **Settings → Sync → Push**.
-On the Mac: launch it once, then **Pull**.
+### 3. First sync
+On the machine that has the real data (the Mac): **Push now**.
+On the other: it pulls by itself when it opens; or press **Pull now**.
 
 ## Day to day
 
-- The app **pulls automatically on launch**.
-- **Push before you walk away.** Settings → Sync → Push.
-- Only have it open on one machine at a time.
+Nothing to press:
+- **Opening** the app pulls the latest.
+- **Closing** it pushes what you did.
+- **While it's open** it checks every 10 minutes: your changes go up, or the
+  other machine's come down — whichever side changed. A closed laptop lid
+  doesn't close the app; it catches up when it wakes.
+- Use **one machine at a time**. If both have been edited, nothing is moved
+  automatically: the app warns on launch and **Settings → Sync** lets you choose.
 
-If you forget, nothing is lost silently — see below.
+## The Windows PC
+
+1. Install **Python 3.13** from python.org — tick **Add python.exe to PATH**.
+2. Get the code: install Git for Windows and `git clone` the repo, or download
+   the repo as a ZIP from GitHub (you'll need to be signed in; it's private).
+3. Copy `config.json` from the Mac into the same folder — your email logins,
+   eBay keys and the sync connection come with it. Copy it by USB stick or a
+   private drive, not by email or chat: it holds passwords.
+4. Double-click **`start.bat`**. The first run sets itself up (a few minutes),
+   then opens Margin Mate and pulls the ledger.
 
 ## When it refuses
 
@@ -59,13 +68,11 @@ Every refusal offers an override. Forcing is safe to reconsider: the local
 database is copied to `sync-backups/` before anything overwrites it, and the
 last 5 are kept.
 
-## The Mac
+## Notes
 
-- Install **Python 3.13** (not 3.14 — some dependencies have no wheels for it).
-- `chmod +x start.command`, then double-click it. First run builds a virtualenv.
-- **EB Games sync stays on the PC.** It drives your signed-in Chrome over a
-  debug port, so it can't run from the Mac's copy. Sync afterwards and the
-  results come across.
+- Python **3.13** on both (not 3.14 — some dependencies have no wheels for it).
+- **EB Games sync runs on one machine.** It drives your signed-in Chrome over a
+  debug port, so run it where that Chrome is; the results sync across.
 
 ## If Supabase stops responding
 

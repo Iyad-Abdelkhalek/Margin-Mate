@@ -305,6 +305,56 @@ def pull(db_path, cfg=None, force=False) -> dict:
             "reason": f"Pulled {len(data) // 1024} KB from {st['holder'] or 'the shared copy'}"}
 
 
+def _read_settled(db_path) -> bytes:
+    """The database's bytes with no write half-done.
+
+    Pushes now also happen while the app is open, and a copy taken mid-write
+    would be a broken database on the other machine. Holding SQLite's write
+    lock waits out any write in progress and keeps new ones off for the read.
+    Best effort: a file SQLite can't open is read as it is.
+    """
+    import sqlite3
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=15)
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.Error:
+        if conn is not None:
+            conn.close()
+        conn = None
+    try:
+        with open(db_path, "rb") as f:
+            return f.read()
+    finally:
+        if conn is not None:
+            conn.rollback()
+            conn.close()
+
+
+def auto_sync(db_path, cfg=None, allow_pull=True) -> dict:
+    """The hands-off step, run on a timer and when the app closes.
+
+    Moves data only when exactly one side has changed: this machine's edits go
+    up, the other machine's come down. Anything that needs a decision -- both
+    changed, or a machine that has never synced -- is left for the buttons,
+    which explain it. `allow_pull=False` for closing, which must only push.
+    """
+    if get_backend(cfg) is None:
+        return {"ok": True, "action": None, "reason": "Sync isn't configured"}
+    st = status(db_path, cfg)
+    if st["error"]:
+        return {"ok": False, "action": None, "reason": st["error"]}
+    if st["never_synced"] or st["conflict"] or st["up_to_date"]:
+        return {"ok": not st["conflict"], "action": None, "conflict": st["conflict"],
+                "reason": "needs a first sync" if st["never_synced"] else
+                          "both changed" if st["conflict"] else "up to date"}
+    if st["local_changed"] and not st["remote_changed"]:
+        return {**push(db_path, cfg), "action": "push"}
+    if st["remote_changed"] and not st["local_changed"] and allow_pull:
+        return {**pull(db_path, cfg), "action": "pull"}
+    return {"ok": True, "action": None, "reason": "nothing to do"}
+
+
 def push(db_path, cfg=None, force=False) -> dict:
     """Send this machine's database up as the shared copy."""
     backend = get_backend(cfg)
@@ -329,8 +379,7 @@ def push(db_path, cfg=None, force=False) -> dict:
                 "reason": (f"{st['holder'] or 'The other machine'} pushed changes this one "
                            f"hasn't pulled. Pushing would overwrite them.")}
 
-    with open(db_path, "rb") as f:
-        data = f.read()
+    data = _read_settled(db_path)
     marker = {"machine": machine_name(), "hash": _sha256_bytes(data),
               "size": len(data), "pushed_at": time.strftime("%Y-%m-%d %H:%M:%S")}
     try:

@@ -7634,8 +7634,9 @@ const App = (() => {
     if (!el) return;
     try {
       const s = await api.get("/api/sync/status");
+      _fillSyncSetup(!s.configured);
       if (!s.configured) {
-        el.innerHTML = `<span class="muted">Not set up — add a <code>sync</code> block to config.json.</span>`;
+        el.innerHTML = `<span class="muted">Not set up yet: enter your Supabase connection below.</span>`;
         return;
       }
       if (s.error) { el.innerHTML = `<span class="red">${esc(s.error)}</span>`; return; }
@@ -7682,6 +7683,48 @@ Do it anyway? A backup of this machine's database is kept.`)) {
 
   const syncPull = () => _sync("pull", false);
   const syncPush = () => _sync("push", false);
+
+  // The connection fields, filled from what's saved. The key never comes back
+  // to the page -- only whether one is set.
+  async function _fillSyncSetup(open) {
+    try {
+      const cfg = await api.get("/api/config");
+      const sync = cfg.sync || {};
+      const url = document.getElementById("sync-url");
+      const bucket = document.getElementById("sync-bucket");
+      const key = document.getElementById("sync-key");
+      if (url && !url.value) url.value = sync.supabase_url || "";
+      if (bucket && !bucket.value) bucket.value = sync.bucket || "marginmate";
+      if (key) key.placeholder = sync.supabase_key ? "saved — leave blank to keep it" : "paste the service_role key";
+      const box = document.getElementById("sync-setup");
+      if (box && open) box.open = true;
+    } catch (e) { /* the status line already says what's wrong */ }
+  }
+
+  async function saveSyncSettings() {
+    const url = (document.getElementById("sync-url")?.value || "").trim();
+    const key = (document.getElementById("sync-key")?.value || "").trim();
+    const bucket = (document.getElementById("sync-bucket")?.value || "").trim() || "marginmate";
+    if (!/^https:\/\/.+/.test(url)) { toast("Enter the project URL, starting https://", "error"); return; }
+    const sync = { supabase_url: url, bucket };
+    if (key) sync.supabase_key = key;
+    try {
+      await api.put("/api/config", { sync });
+      document.getElementById("sync-key").value = "";
+      toast("Sync settings saved", "success");
+      loadSyncStatus();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // On launch: if both machines have edited, say so where it will be seen,
+  // rather than only on the Settings page nobody opens.
+  async function _syncWarning() {
+    try {
+      const s = await api.get("/api/sync/status");
+      if (s.conflict) toast("Sync: this machine and the other one both have changes. Settings → Sync to choose.", "error");
+      else if (s.error && s.configured) toast(`Sync: ${s.error}`, "error");
+    } catch (e) { /* offline is fine */ }
+  }
 
   // ── PWA: service worker + install prompt ───────────────────────
   let _pwaPrompt = null;
@@ -7772,6 +7815,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     const btn = document.getElementById("inv-action-btn");
     if (btn) btn.innerHTML = `<button class="btn btn-primary" onclick="App.openInventoryModal()">+ Add Item</button>`;
     if (!_prefs.onboarding_complete) openOnboarding();   // first-run gate
+    _syncWarning();
   }
 
   document.addEventListener("DOMContentLoaded", init);
@@ -7779,7 +7823,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
   // ── Public ─────────────────────────────────────────────────────
   return {
     installApp, dismissInstall,
-    loadSyncStatus, syncPull, syncPush,
+    loadSyncStatus, syncPull, syncPush, saveSyncSettings,
     recapPreview, recapDownload, recapAddGif, recapUploadGif, recapRemoveGif, recapGetLink, recapCopyLink, recapReveal,
     switchTab, switchSection, loadToday, setTheme, loadDashboard, setSidebarFilter, setSidebarMerchant, _merchantSelectChange,
     loadOrders, loadInventory, loadSalesTab,

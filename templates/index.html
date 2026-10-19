@@ -784,16 +784,33 @@
         <div class="card">
           <h3 class="card-title">Sync between machines</h3>
           <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">
-            One ledger, two computers. Pull when you sit down, push when you finish —
-            the app pulls automatically on launch. Only one machine should have it
-            open at a time; if both have edited, you'll be warned rather than
-            silently overwritten.
+            One ledger on your laptop and your PC. It pulls the latest when it opens,
+            pushes your changes when you close it, and checks every 10 minutes in
+            between. Use one machine at a time: if both have been edited it warns you
+            instead of overwriting either.
           </p>
           <div id="sync-status" style="font-size:13px;margin-bottom:12px"></div>
           <div class="form-actions" style="margin-top:4px">
-            <button class="btn btn-ghost" onclick="App.syncPull()">↓ Pull</button>
-            <button class="btn btn-primary" onclick="App.syncPush()">↑ Push</button>
+            <button class="btn btn-ghost" onclick="App.syncPull()">↓ Pull now</button>
+            <button class="btn btn-primary" onclick="App.syncPush()">↑ Push now</button>
           </div>
+          <details id="sync-setup" style="margin-top:14px">
+            <summary style="cursor:pointer;font-size:13px">Supabase connection</summary>
+            <p style="font-size:12px;color:var(--t3);margin:8px 0 10px">
+              From your Supabase project: <strong>Settings → API</strong> gives the URL and the
+              <code>service_role</code> key; <strong>Storage</strong> needs a bucket (default name
+              <code>marginmate</code>). Enter the same three on both machines.
+            </p>
+            <label class="label" for="sync-url">Project URL</label>
+            <input id="sync-url" class="input input-full" placeholder="https://xxxx.supabase.co" autocomplete="off" />
+            <label class="label" for="sync-key" style="margin-top:10px;display:block">service_role key</label>
+            <input id="sync-key" class="input input-full" type="password" placeholder="leave blank to keep the saved key" autocomplete="new-password" />
+            <label class="label" for="sync-bucket" style="margin-top:10px;display:block">Bucket</label>
+            <input id="sync-bucket" class="input input-full" placeholder="marginmate" autocomplete="off" />
+            <div class="form-actions" style="margin-top:12px">
+              <button class="btn btn-primary" onclick="App.saveSyncSettings()">Save</button>
+            </div>
+          </details>
         </div>
         <div class="card">
           <h3 class="card-title">Setup &amp; Sample Data</h3>

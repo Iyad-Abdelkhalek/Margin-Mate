@@ -301,6 +301,35 @@ def run_ebay_sync():
             pass
 
 
+def run_db_sync():
+    """Every few minutes while the app is open: send this machine's edits up,
+    or bring the other machine's down. Never raises -- it's a scheduler job."""
+    try:
+        result = db_sync.auto_sync(database.DB_PATH, load_config())
+        if result.get("action") or not result.get("ok"):
+            logging.getLogger("margin_mate").info("db sync: %s", result)
+    except Exception as e:                      # noqa: BLE001 - logged, never raised
+        logging.getLogger("margin_mate").warning("db sync failed: %s", e)
+
+
+def reschedule_db_sync(cfg):
+    if scheduler.get_job("db_sync"):
+        scheduler.remove_job("db_sync")
+    if db_sync.get_backend(cfg) is not None:
+        scheduler.add_job(run_db_sync, "interval", minutes=10, id="db_sync",
+                          max_instances=1, coalesce=True, misfire_grace_time=600)
+
+
+def _push_on_exit():
+    """Closing the app sends its edits up, so the other machine opens on them."""
+    try:
+        result = db_sync.auto_sync(database.DB_PATH, load_config(), allow_pull=False)
+        if result.get("action"):
+            print(f"Sync on close: {result.get('reason')}")
+    except Exception as e:                      # noqa: BLE001 - closing must still close
+        print(f"Sync on close failed: {e}", file=sys.stderr)
+
+
 def reschedule_ebay_sync(cfg):
     ebay = cfg.get("ebay", {})
     if scheduler.get_job("ebay_sync"):
@@ -1663,6 +1692,8 @@ def api_get_config():
     for _k in ("webhook_url", "expenses_webhook_url"):
         if masked.get("discord", {}).get(_k):
             masked["discord"][_k] = "••••••••"
+    if masked.get("sync", {}).get("supabase_key"):
+        masked["sync"]["supabase_key"] = "••••••••"
     return jsonify(masked)
 
 
@@ -1759,6 +1790,19 @@ def api_update_config():
         ebg = cfg.setdefault("ebgames", {})
         if "background" in incoming:
             ebg["background"] = bool(incoming["background"])
+    if "sync" in data:
+        incoming = data["sync"] or {}
+        sync = cfg.setdefault("sync", {})
+        for key in ("supabase_url", "bucket"):
+            if key in incoming:
+                sync[key] = (incoming[key] or "").strip().rstrip("/")
+        # The masked placeholder from GET must never clobber the stored key
+        if incoming.get("supabase_key") and incoming["supabase_key"] != "••••••••":
+            sync["supabase_key"] = incoming["supabase_key"].strip()
+        try:
+            reschedule_db_sync(cfg)
+        except Exception as e:                  # noqa: BLE001 - logged, not fatal
+            logging.getLogger("margin_mate").warning("db sync not rescheduled: %s", e)
     if "discord" in data:
         incoming = data["discord"] or {}
         dis = cfg.setdefault("discord", {})
@@ -2755,11 +2799,19 @@ def _start():
         reschedule_ebay_sync(load_config())
     except Exception as e:
         logging.getLogger("margin_mate").warning("ebay sync not scheduled at boot: %s", e)
+    try:
+        reschedule_db_sync(load_config())
+    except Exception as e:
+        logging.getLogger("margin_mate").warning("db sync not scheduled at boot: %s", e)
 scheduler.start()
 
 
 if __name__ == "__main__":
     _start()
+    # Every way the app ends -- the window closed, Ctrl+C, the launcher quitting --
+    # runs this, so the other machine opens on what was done here.
+    import atexit
+    atexit.register(_push_on_exit)
 
     # ── Desktop app mode ──────────────────────────────────────────────────────
     # Skip desktop mode only when explicitly requested (dev/debug use)

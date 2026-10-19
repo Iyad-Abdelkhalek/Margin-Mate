@@ -203,3 +203,112 @@ def test_supabase_failures_are_explained_not_just_numbered():
     assert "service_role" in b._explain(R(401))
     assert "not found" in b._explain(R(404)).lower()
     assert "pauses" in b._explain(R(503))
+
+
+# ── hands-off syncing: on a timer, and when the app closes ───────────────────
+
+def _write(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def test_auto_sync_pushes_this_machines_edits(two_machines):
+    remote, pc, mac = two_machines
+    _write(pc, b"ledger v1")
+    db_sync.push(pc)
+    db_sync.pull(mac)
+    _write(mac, b"ledger v2 from the mac")
+    out = db_sync.auto_sync(mac)
+    assert out["action"] == "push" and out["ok"]
+    assert remote.store[db_sync.REMOTE_DB] == b"ledger v2 from the mac"
+
+
+def test_auto_sync_brings_the_other_machines_edits_down(two_machines):
+    remote, pc, mac = two_machines
+    _write(pc, b"ledger v1")
+    db_sync.push(pc)
+    db_sync.pull(mac)
+    _write(pc, b"ledger v2 from the pc")
+    db_sync.push(pc)
+    out = db_sync.auto_sync(mac)
+    assert out["action"] == "pull"
+    assert open(mac, "rb").read() == b"ledger v2 from the pc"
+
+
+def test_auto_sync_leaves_a_conflict_for_a_person(two_machines):
+    remote, pc, mac = two_machines
+    _write(pc, b"ledger v1")
+    db_sync.push(pc)
+    db_sync.pull(mac)
+    _write(pc, b"pc edit"); db_sync.push(pc)
+    _write(mac, b"mac edit")
+    uploads = remote.uploads
+    out = db_sync.auto_sync(mac)
+    assert out["action"] is None and out["conflict"] is True
+    assert remote.uploads == uploads and open(mac, "rb").read() == b"mac edit"
+
+
+def test_closing_only_ever_pushes(two_machines):
+    """Closing must not pull: a pull replaces the database under a closing app."""
+    remote, pc, mac = two_machines
+    _write(pc, b"ledger v1")
+    db_sync.push(pc)
+    db_sync.pull(mac)
+    _write(pc, b"newer on the pc"); db_sync.push(pc)
+    out = db_sync.auto_sync(mac, allow_pull=False)
+    assert out["action"] is None and open(mac, "rb").read() == b"ledger v1"
+
+
+def test_a_machine_that_never_synced_is_left_to_the_buttons(two_machines):
+    remote, pc, mac = two_machines
+    _write(mac, b"fresh install")
+    assert db_sync.auto_sync(mac)["action"] is None
+    assert db_sync.REMOTE_DB not in remote.store
+
+
+def test_auto_sync_does_nothing_when_sync_is_off(tmp_path):
+    db = tmp_path / "orders.db"
+    db.write_bytes(b"x")
+    out = db_sync.auto_sync(str(db), {})
+    assert out["ok"] and out["action"] is None
+
+
+def test_a_push_waits_for_a_write_in_progress(tmp_path):
+    """Pushing while the app is open must never copy a half-done write."""
+    import sqlite3
+    import threading
+    import time
+    db = str(tmp_path / "orders.db")
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE t (v TEXT)")
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    conn.execute("INSERT INTO t VALUES ('half-done')")
+    got = {}
+    reader = threading.Thread(target=lambda: got.update(data=db_sync._read_settled(db)))
+    reader.start()
+    time.sleep(0.3)
+    assert "data" not in got                      # still waiting on the write
+    conn.commit()
+    conn.close()
+    reader.join(5)
+    copy = tmp_path / "copy.db"
+    copy.write_bytes(got["data"])
+    assert sqlite3.connect(str(copy)).execute("SELECT v FROM t").fetchall() == [("half-done",)]
+
+
+def test_the_supabase_key_is_saved_from_settings_and_never_sent_back(tmp_path, monkeypatch):
+    import app as mm
+    store = {"cfg": {"imap": {"accounts": []}}}
+    monkeypatch.setattr(mm, "load_config", lambda: json.loads(json.dumps(store["cfg"])))
+    monkeypatch.setattr(mm, "save_config", lambda cfg: store.update(cfg=cfg))
+    monkeypatch.setattr(mm, "reschedule_db_sync", lambda cfg: None)
+    client = mm.app.test_client()
+    client.put("/api/config", json={"sync": {"supabase_url": "https://abc.supabase.co/",
+                                             "supabase_key": "secret-key", "bucket": "marginmate"}})
+    assert store["cfg"]["sync"] == {"supabase_url": "https://abc.supabase.co",
+                                    "supabase_key": "secret-key", "bucket": "marginmate"}
+    assert client.get("/api/config").get_json()["sync"]["supabase_key"] == "••••••••"
+    # saving again with the masked placeholder keeps the real key
+    client.put("/api/config", json={"sync": {"supabase_key": "••••••••", "bucket": "marginmate"}})
+    assert store["cfg"]["sync"]["supabase_key"] == "secret-key"
