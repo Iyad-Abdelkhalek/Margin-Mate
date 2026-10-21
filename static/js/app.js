@@ -3219,7 +3219,7 @@ const App = (() => {
   async function loadPresales() {
     try {
       const [cand, list] = await Promise.all([
-        api.get("/api/presales/candidates"),
+        api.get("/api/presales/candidates?all=1"),     // every open order, labelled
         api.get("/api/presales"),
       ]);
       _presaleCandidates = cand.items || [];
@@ -3229,7 +3229,7 @@ const App = (() => {
       _presales = list || [];
       const sub = document.getElementById("presale-sub");
       if (sub) sub.textContent =
-        `Orders that have shipped or land within ${_presaleWindow} business days — presell them before they arrive.`;
+        `Every open order, labelled by when it lands: within ${_presaleWindow} business days, further out, or no date yet.`;
       _renderPresaleStats();
       _renderPresaleDupes();
       _renderPresaleCandidates();
@@ -3263,7 +3263,9 @@ const App = (() => {
     // products fall back to the name so the order is stable between copies.
     // Dates are ISO here, which is why comparing them as text is safe -- the
     // same reason the grouping in database.py picks the earliest with `<`.
-    const ready = (_presaleGroups || [])
+    // What the filter is showing: filter to "within" first to post only what
+    // lands soon.
+    const ready = _visiblePresaleGroups().map(x => x.g)
       .filter(g => (g.available || 0) > 0)
       .sort((a, b) => {
         const A = a.earliest_arrival || "", B = b.earliest_arrival || "";
@@ -3363,8 +3365,11 @@ const App = (() => {
     const owing = open.filter(p => p.owed_applies && (p.owed || 0) > 0);
     const owed = owing.reduce((n, p) => n + (p.owed || 0), 0);
     const profit = open.reduce((n, p) => n + (p.profit || 0), 0);
-    const overdue = _presaleCandidates.filter(c => c.overdue).length;
-    const undated = _presaleCandidates.filter(c => !c.expected_arrival).length;
+    // Every open order is listed now, but "ready" still means what it did:
+    // shipped, or landing inside the window.
+    const ready = _presaleCandidates.filter(c => c.in_window !== false);
+    const overdue = ready.filter(c => c.overdue).length;
+    const undated = ready.filter(c => !c.expected_arrival).length;
 
     // What the stock you can still sell is worth at what it cost. This is a
     // retail business — the goods are bought over the counter at Kmart, EB
@@ -3374,14 +3379,14 @@ const App = (() => {
     // Counted on available_quantity, never on quantity: units already promised
     // to a buyer are not "ready to presell", and counting them would inflate
     // this by the $901 of the 48 free units' order-mates that are already sold.
-    const readyUnits = _presaleCandidates.reduce(
+    const readyUnits = ready.reduce(
       (n, c) => n + (c.available_quantity || 0), 0);
-    const readyRetail = _presaleCandidates.reduce(
+    const readyRetail = ready.reduce(
       (n, c) => n + (c.unit_cost || 0) * (c.available_quantity || 0), 0);
-    const readyProducts = _presaleGroups.filter(g => (g.available || 0) > 0).length;
+    const readyProducts = _presaleGroups.filter(g => g.in_window !== false && (g.available || 0) > 0).length;
     el.innerHTML = `
       <div class="stat-card"><div class="stat-label">Ready to presell</div>
-        <div class="stat-value">${_presaleCandidates.length}</div>
+        <div class="stat-value">${ready.length}</div>
         <div class="stat-sub ${overdue ? "red" : ""}">${
           overdue ? overdue + " overdue" : undated ? undated + " need a date" : "in window"}</div></div>
       <div class="stat-card"><div class="stat-label">Presold (open)</div>
@@ -3438,29 +3443,96 @@ const App = (() => {
 
   function clearBundlePick() { _bundlePick.clear(); _renderPresaleCandidates(); }
 
+  // Which window the cards show, and a search over product and retailer.
+  let _presaleFilter = (() => { try { return localStorage.getItem("presaleFilter") || "all"; } catch (e) { return "all"; } })();
+  let _presaleQuery = "";
+
+  // Every window a product's orders fall in, soonest first.
+  function _windowsOf(g) { return (g.windows && g.windows.length) ? g.windows : [g.window || "within"]; }
+
+  function _windowLabel(w) {
+    const n = _presaleWindow;
+    return w === "outside" ? { cls: "outside", text: `Outside ${n} business days` }
+         : w === "undated" ? { cls: "undated", text: "No date" }
+         : { cls: "within", text: `Within ${n} business days` };
+  }
+
+  // [{g, i}] for the cards on screen; i is the index into _presaleGroups, which
+  // the Presell button needs whatever the filter hides.
+  function _visiblePresaleGroups() {
+    const words = _fold(_presaleQuery).split(/\s+/).filter(Boolean);
+    return (_presaleGroups || []).map((g, i) => ({ g, i })).filter(({ g }) => {
+      if (_presaleFilter !== "all" && !_windowsOf(g).includes(_presaleFilter)) return false;
+      if (!words.length) return true;
+      const hay = _fold(`${g.product_name} ${(g.merchants || []).join(" ")}`);
+      const initials = _fold(g.product_name).split(/[^a-z0-9]+/).filter(Boolean).map(w => w[0]).join("");
+      return words.every(w => hay.includes(w) || (w.length >= 2 && /^[a-z]+$/.test(w) && initials.includes(w)));
+    });
+  }
+
+  function _renderPresaleFilter() {
+    const el = document.getElementById("presale-filter");
+    if (!el) return;
+    const count = w => (_presaleGroups || []).filter(g => w === "all" || _windowsOf(g).includes(w)).length;
+    const chip = (w, label) => `<button class="chip ${w}${_presaleFilter === w ? " active" : ""}"
+        onclick="App.setPresaleFilter('${w}')">${w === "all" ? "" : `<span class="dot"></span>`}${label}
+        <span class="n">${count(w)}</span></button>`;
+    const focused = document.activeElement && document.activeElement.id === "presale-search";
+    el.innerHTML = chip("all", "All")
+      + chip("within", `Within ${_presaleWindow} days`)
+      + chip("undated", "No date")
+      + chip("outside", `Outside ${_presaleWindow} days`)
+      + `<input id="presale-search" class="input" type="search" placeholder="Search product or retailer"
+           value="${esc(_presaleQuery)}" oninput="App.searchPresales(this.value)" />`;
+    if (focused) {
+      const box = document.getElementById("presale-search");
+      box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+    }
+  }
+
+  function setPresaleFilter(w) {
+    _presaleFilter = w;
+    try { localStorage.setItem("presaleFilter", w); } catch (e) { /* fine */ }
+    _renderPresaleCandidates();
+  }
+
+  function searchPresales(q) {
+    _presaleQuery = q || "";
+    _renderPresaleCandidates();
+  }
+
   function _renderPresaleCandidates() {
     const el = document.getElementById("presale-candidates");
     if (!el) return;
+    _renderPresaleFilter();
     if (!_presaleGroups.length) {
-      el.innerHTML = emptyState("📅", "Nothing to presell yet",
-        `Orders appear here once they ship, or once their arrival date is within ${_presaleWindow} business days.`);
+      el.innerHTML = emptyState("📅", "No open orders",
+        "Orders show up here as soon as they're placed, labelled by when they land.");
       return;
     }
-    // One card per product. What you can presell is a property of the product,
-    // not of the purchase order it happened to arrive on — six Kmart orders of
-    // the same bundle is one thing you can sell twelve of, and splitting them
-    // made you add up your own stock before you could list anything.
-    el.innerHTML = `<div class="ic-grid">${_presaleGroups.map((g, i) => {
+    const shown = _visiblePresaleGroups();
+    if (!shown.length) {
+      el.innerHTML = emptyState("🔍", "Nothing matches",
+        "Try another label, or fewer words in the search.");
+      return;
+    }
+    // One card per product: what you can presell is a property of the product,
+    // not of the purchase order it happened to arrive on. A product whose
+    // orders land at different times carries a label for each.
+    el.innerHTML = `<div class="ic-grid">${shown.map(({ g, i }, n) => {
       const orders = g.orders || [];
       const spread = orders.length > 1
         ? `<p class="ic-sub-meta">${orders.length} orders · ${esc((g.merchants || []).join(", "))}</p>` : "";
       const when = g.earliest_arrival
-        ? `First lands ${fmtDate(g.earliest_arrival)}${g.soonest_business_days != null
+        ? `${orders.length > 1 ? "First lands" : "Lands"} ${fmtDate(g.earliest_arrival)}${g.soonest_business_days != null
             ? ` · ${g.soonest_business_days} business days` : ""}`
-        : (g.undated ? "No arrival date yet" : "");
-      return `<div class="ic" style="animation-delay:${i * 0.04}s">
+        : (orders.some(o => o.shipped) ? "Shipped · no arrival date yet" : "No arrival date yet");
+      const labels = _windowsOf(g).map(w => { const lab = _windowLabel(w);
+        return `<span class="badge badge-win-${lab.cls}"><span class="badge-dot"></span>${esc(lab.text)}</span>`; }).join("");
+      return `<div class="ic" style="animation-delay:${n * 0.04}s">
         <div class="ic-head">
           <div class="ic-head-left">
+            ${labels}
             ${(g.merchants || []).slice(0, 2).map(m =>
               `<span class="ic-badge ic-badge-src">${esc(m)}</span>`).join("")}
             ${g.overdue ? `<span class="badge badge-shipped"><span class="badge-dot"></span>Overdue</span>` : ""}
@@ -3472,7 +3544,7 @@ const App = (() => {
         <p class="ic-sub-meta">${esc(when)}</p>
         <div class="ic-stats" style="border-top:1px solid var(--b1);padding-top:12px;margin-top:4px">
           <div class="ic-stat">
-            <span class="ic-stat-label">Ready to presell</span>
+            <span class="ic-stat-label">Free to presell</span>
             <span class="ic-stat-value ${g.available ? "green" : ""}">${g.available}</span>
           </div>
           <div class="ic-stat">
@@ -7843,7 +7915,7 @@ Do it anyway? A backup of this machine's database is kept.`)) {
     loadProductCache, addCachedProduct, deleteCachedProduct, runKmartCatalogSync,
     openTool, closeUtil, checkKmartStock,
     _renderEbayTierStatus, checkEmails, checkEmailsToday, checkEmailsSince, toggleSelectAllOrders, loadSavedTheme,
-    loadPresales, openPresellModal, _presellCalc, setPresaleStatus, deletePresale,
+    loadPresales, openPresellModal, setPresaleFilter, searchPresales, _presellCalc, setPresaleStatus, deletePresale,
     copyPresalesForDiscord, resolvePresaleDupe,
     markPresaleArrived, _doPresaleArrived, setExpectedArrival, _presellFeesEdited,
     toggleBundlePick, clearBundlePick, openBundleModal, _bundleCalc, _bundleFeesEdited,

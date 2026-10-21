@@ -654,9 +654,13 @@ def api_delete_bot_income(income_id):
 
 @app.route("/api/presales/candidates", methods=["GET"])
 def api_presale_candidates():
-    """Orders you can presell against: shipped, or landing inside the window."""
+    """Orders you can presell against: shipped, or landing inside the window.
+
+    `?all=1` lists every open order instead, each labelled within / outside the
+    window or undated -- what the Presales page shows. Today asks without it.
+    """
     cfg = load_config()
-    items = database.get_presale_candidates(cfg)
+    items = database.get_presale_candidates(cfg, include_all=request.args.get("all") == "1")
     # One row per product: what you can presell is a property of the product,
     # not of the order it happens to have arrived on.
     groups = database.group_presale_candidates(items)

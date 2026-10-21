@@ -1333,6 +1333,7 @@ def group_presale_candidates(items):
     groups = {}
     for c in items:
         name = (c.get("item_description") or "").strip()
+        window = c.get("window") or "within"
         key = _re.sub(r"\s+", " ", name.lower())
         qty = int(c.get("quantity") or 0)
         presold = int(c.get("presold_quantity") or 0)
@@ -1345,6 +1346,7 @@ def group_presale_candidates(items):
                 "product_name": name, "quantity": 0, "presold": 0, "available": 0,
                 "orders": [], "merchants": [], "earliest_arrival": None,
                 "soonest_business_days": None, "overdue": False, "undated": False,
+                "window": window, "windows": [], "in_window": False,
             }
         g["quantity"] += qty
         g["presold"] += presold
@@ -1367,13 +1369,34 @@ def group_presale_candidates(items):
             g["soonest_business_days"] = bd
         g["overdue"] = g["overdue"] or bool(c.get("overdue"))
         g["undated"] = g["undated"] or not arrival
+        g["in_window"] = g["in_window"] or c.get("in_window", True)
+        if window not in g["windows"]:
+            g["windows"].append(window)
 
+    for g in groups.values():
+        _settle_windows(g)
     out = list(groups.values())
     # Then fold together the wordings the user has confirmed are one product.
     out = _fold_confirmed_duplicates(out)
-    # Most sellable first; an undated pile sinks rather than leading.
-    out.sort(key=lambda g: (-g["available"], g["product_name"].lower()))
+    out.sort(key=_presale_group_order)
     return out
+
+
+_WINDOW_ORDER = {"within": 0, "undated": 1, "outside": 2}
+
+
+def _settle_windows(g):
+    """One card per product, so it carries every window its orders fall in --
+    soonest first -- and sorts by the soonest of them."""
+    g["windows"] = sorted(set(g.get("windows") or [g.get("window") or "within"]),
+                          key=lambda w: _WINDOW_ORDER.get(w, 0))
+    g["window"] = g["windows"][0]
+
+
+def _presale_group_order(g):
+    """Ready now first, then the undated, then what lands later; within each,
+    most sellable first."""
+    return (_WINDOW_ORDER.get(g.get("window"), 0), -g["available"], g["product_name"].lower())
 
 
 
@@ -1438,6 +1461,9 @@ def _fold_confirmed_duplicates(groups):
             keep["soonest_business_days"] = g["soonest_business_days"]
         keep["overdue"] = keep["overdue"] or g["overdue"]
         keep["undated"] = keep["undated"] or g["undated"]
+        keep["in_window"] = keep.get("in_window", False) or g.get("in_window", False)
+        keep["windows"] = list(keep.get("windows") or []) + list(g.get("windows") or [])
+        _settle_windows(keep)
         # The wording carrying the most units wins the label: it is the one the
         # seller sees most of, and picking by name length would hand the title
         # to whichever retailer is wordiest.
@@ -1445,7 +1471,7 @@ def _fold_confirmed_duplicates(groups):
             keep["product_name"] = g["product_name"]
 
     out = list(merged.values())
-    out.sort(key=lambda g: (-g["available"], g["product_name"].lower()))
+    out.sort(key=_presale_group_order)
     return out
 
 
@@ -1468,12 +1494,15 @@ def presale_duplicate_suggestions(groups, limit=3):
         return []
 
     decided = set(get_dedupe_verdicts())
-    out = []
+    out, seen = [], set()
     for a in range(len(groups)):
         for b in range(a + 1, len(groups)):
             na, nb = groups[a]["product_name"], groups[b]["product_name"]
-            if pair_key(na, nb) in decided:
+            # Each pair is asked about once.
+            if na.strip().lower() == nb.strip().lower() or pair_key(na, nb) in decided \
+                    or pair_key(na, nb) in seen:
                 continue
+            seen.add(pair_key(na, nb))
             score = name_similarity(na, nb)
             if score >= MIN_PAIR_SCORE:
                 out.append({"a": na, "b": nb, "score": int(score),
@@ -1482,8 +1511,19 @@ def presale_duplicate_suggestions(groups, limit=3):
     out.sort(key=lambda p: -p["score"])
     return out[:limit]
 
-def get_presale_candidates(cfg=None, today=None):
+def presale_window_label(arrival_bdays, window):
+    """Which of the three piles an order sits in: "within" the presell window,
+    "outside" it, or "undated" when nothing knows when it lands."""
+    if arrival_bdays is None:
+        return "undated"
+    return "within" if arrival_bdays <= window else "outside"
+
+
+def get_presale_candidates(cfg=None, today=None, include_all=False):
     """Orders you could presell against: already shipped, or landing soon.
+
+    With `include_all`, every open order instead -- the Presales page lists the
+    lot, labelled -- each still marked `in_window` for what counts as ready now.
 
     Driven off orders rather than inventory — the whole point is to sell before
     the goods exist as stock, so waiting for an inventory row would be too late.
@@ -1514,12 +1554,12 @@ def get_presale_candidates(cfg=None, today=None):
             release = _dt.date.fromisoformat(arrival)
             bdays = _business_days_until(release, today)
             cal_days = (release - today).days
-        elif not shipped:
-            continue                    # nothing known and not moving yet
 
-        # Shipped goods are imminent by definition, so they qualify whatever
-        # the date says — including when there is no date at all.
-        if not shipped and bdays > window:
+        # Shipped goods are imminent by definition, so they're ready whatever
+        # the date says -- including when there is no date at all. Anything
+        # else is ready once it lands inside the window.
+        in_window = shipped or (bdays is not None and bdays <= window)
+        if not in_window and not include_all:
             continue
 
         qty = int(order.get("quantity") or 1)
@@ -1535,6 +1575,8 @@ def get_presale_candidates(cfg=None, today=None):
             "presold_quantity": sold,
             "available_quantity": max(0, qty - sold),
             "unit_cost": round(float(order.get("amount") or 0) / qty, 2) if qty else 0,
+            "window": presale_window_label(bdays, window),
+            "in_window": in_window,
         })
         out.append(order)
 
