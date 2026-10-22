@@ -338,3 +338,37 @@ def test_supabase_is_reached_through_curl_cffi_not_requests(monkeypatch):
 def test_a_new_style_secret_key_goes_in_apikey_only():
     st = db_sync.SupabaseStorage("https://abc.supabase.co", "sb_secret_abc123", "marginmate")
     assert st._headers() == {"apikey": "sb_secret_abc123"}
+
+
+def test_a_misnamed_bucket_is_named_as_the_problem(monkeypatch):
+    from curl_cffi import requests as creq
+
+    class R:
+        status_code, content = 400, b""
+        text = '{"statusCode":"404","error":"Bucket not found","message":"Bucket not found"}'
+
+    monkeypatch.setattr(creq, "request", lambda *a, **k: R())
+    st = db_sync.SupabaseStorage("https://abc.supabase.co", "k", "margin-mate")
+    with pytest.raises(db_sync.SyncError, match="Bucket 'margin-mate' not found"):
+        st.download(db_sync.REMOTE_MARKER)
+
+
+def test_only_a_real_conflict_is_reported_as_one(monkeypatch):
+    import app as mm
+    client = mm.app.test_client()
+    monkeypatch.setattr(mm, "load_config", lambda: {})
+    monkeypatch.setattr(db_sync, "push", lambda *a, **k: {"ok": False, "reason": "Bucket 'x' not found"})
+    r = client.post("/api/sync/push", json={})
+    assert r.status_code == 400 and r.get_json()["error"] == "Bucket 'x' not found"
+    monkeypatch.setattr(db_sync, "push", lambda *a, **k: {"ok": False, "conflict": True, "reason": "both changed"})
+    r = client.post("/api/sync/push", json={})
+    assert r.status_code == 409 and r.get_json()["error"] == "both changed"
+
+
+@pytest.mark.parametrize("pasted", [
+    "https://gnyx.supabase.co", "https://gnyx.supabase.co/", "https://gnyx.supabase.co/rest/v1",
+    "https://gnyx.supabase.co/rest/v1/", " https://gnyx.supabase.co/storage/v1 "])
+def test_the_project_url_works_however_it_was_pasted(pasted):
+    """The dashboard's Data API URL ends in /rest/v1; storage isn't under it."""
+    st = db_sync.SupabaseStorage(pasted, "k", "margin-mate")
+    assert st._url("orders.db") == "https://gnyx.supabase.co/storage/v1/object/margin-mate/orders.db"

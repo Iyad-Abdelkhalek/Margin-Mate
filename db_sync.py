@@ -60,6 +60,20 @@ class SyncError(Exception):
     """The transport failed — network, auth, or a missing bucket."""
 
 
+def project_url(url):
+    """https://<ref>.supabase.co, whatever was pasted.
+
+    Supabase's dashboard hands out the project address with a path on it --
+    the Data API's ends in /rest/v1 -- and storage lives at /storage/v1 beside
+    it, not under it, so anything after the host is dropped.
+    """
+    from urllib.parse import urlparse
+    u = urlparse((url or "").strip())
+    if not u.scheme or not u.netloc:
+        return (url or "").strip().rstrip("/")
+    return f"{u.scheme}://{u.netloc}"
+
+
 class SupabaseStorage:
     """Supabase Storage over its REST API.
 
@@ -68,7 +82,7 @@ class SupabaseStorage:
     """
 
     def __init__(self, url, key, bucket, prefix=""):
-        self.base = url.rstrip("/")
+        self.base = project_url(url)
         self.key = key
         self.bucket = bucket
         self.prefix = prefix.strip("/")
@@ -99,6 +113,11 @@ class SupabaseStorage:
 
     def download(self, name) -> bytes | None:
         r = self._request("GET", name, headers=self._headers())
+        # A missing bucket answers much like a missing file; only the message
+        # tells them apart, and treating it as "nothing uploaded yet" hid a
+        # misspelt bucket name until the first push failed.
+        if "bucket not found" in r.text.lower():
+            raise SyncError(f"Bucket '{self.bucket}' not found — check the name in Supabase Storage.")
         if r.status_code == 404:
             return None
         if r.status_code == 400 and "not_found" in r.text.lower():
@@ -118,8 +137,8 @@ class SupabaseStorage:
         if r.status_code in (401, 403):
             return ("Supabase rejected the key — use the service_role key or a secret "
                     "key (sb_secret_…), not the anon/publishable one, and check it's current.")
-        if r.status_code == 404:
-            return f"Bucket '{self.bucket}' not found — create it in Storage."
+        if r.status_code == 404 or "bucket not found" in r.text.lower():
+            return f"Bucket '{self.bucket}' not found — check the name in Supabase Storage."
         if r.status_code in (503, 502, 504):
             return ("Supabase isn't responding — a free project pauses after 7 days "
                     "idle; resume it in the dashboard.")

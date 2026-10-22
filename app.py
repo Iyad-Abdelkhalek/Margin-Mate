@@ -941,6 +941,18 @@ def api_sync_status():
     return jsonify(db_sync.status(database.DB_PATH, load_config()))
 
 
+def _sync_reply(result):
+    """409 only for a real conflict; any other failure says what went wrong.
+
+    Every failure used to come back as 409 with the reason in a field the page
+    doesn't read, so a misnamed bucket showed up as "CONFLICT".
+    """
+    if result.get("ok"):
+        return jsonify(result), 200
+    result = {**result, "error": result.get("reason") or "Sync failed"}
+    return jsonify(result), (409 if result.get("conflict") else 400)
+
+
 @app.route("/api/sync/pull", methods=["POST"])
 def api_sync_pull():
     """Bring the shared copy down. Refuses on a conflict unless forced; a
@@ -949,14 +961,14 @@ def api_sync_pull():
     result = db_sync.pull(database.DB_PATH, load_config(), force=force)
     if result.get("ok") and result.get("changed"):
         database.init_db()      # a pulled file may predate a schema change
-    return jsonify(result), (200 if result.get("ok") else 409)
+    return _sync_reply(result)
 
 
 @app.route("/api/sync/push", methods=["POST"])
 def api_sync_push():
     force = bool((request.json or {}).get("force"))
     result = db_sync.push(database.DB_PATH, load_config(), force=force)
-    return jsonify(result), (200 if result.get("ok") else 409)
+    return _sync_reply(result)
 
 
 
@@ -1817,6 +1829,8 @@ def api_update_config():
         for key in ("supabase_url", "bucket"):
             if key in incoming:
                 sync[key] = (incoming[key] or "").strip().rstrip("/")
+        if sync.get("supabase_url"):
+            sync["supabase_url"] = db_sync.project_url(sync["supabase_url"])
         # The masked placeholder from GET must never clobber the stored key
         if incoming.get("supabase_key") and incoming["supabase_key"] != "••••••••":
             sync["supabase_key"] = incoming["supabase_key"].strip()
