@@ -40,3 +40,27 @@ def db(tmp_path, monkeypatch, _schema_template):
     shutil.copyfile(_schema_template, dbfile)
     monkeypatch.setattr(database, "DB_PATH", str(dbfile))
     return database
+
+
+# ── Claude is never called from the tests ───────────────────────────────────
+# The app reads the real config.json, which may hold a real API key; one stray
+# path would spend money and make the suite depend on the network. Every Claude
+# call goes through product_matcher.claude_json, so that is what's stubbed --
+# tests that exercise the call itself ask for `real_claude_json`.
+import inventory_dedupe as _inventory_dedupe
+import product_matcher as _product_matcher
+
+_REAL_CLAUDE_JSON = _product_matcher.claude_json
+
+
+@pytest.fixture(autouse=True)
+def _no_claude_calls(monkeypatch):
+    def offline(*a, **k):
+        raise _product_matcher.MatcherUnavailable("No Claude API key — tests never call Claude")
+    monkeypatch.setattr(_product_matcher, "claude_json", offline)
+    monkeypatch.setattr(_inventory_dedupe, "claude_json", offline)
+
+
+@pytest.fixture
+def real_claude_json():
+    return _REAL_CLAUDE_JSON

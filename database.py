@@ -1420,7 +1420,7 @@ def _fold_confirmed_duplicates(groups):
     from inventory_dedupe import pair_key
 
     verdicts = get_dedupe_verdicts()
-    same = {k for k, v in verdicts.items() if v.get("same")}
+    same = {k for k, v in verdicts.items() if v.get("same") and _settled(v)}
     if not same or len(groups) < 2:
         return groups
 
@@ -1475,41 +1475,84 @@ def _fold_confirmed_duplicates(groups):
     return out
 
 
-def presale_duplicate_suggestions(groups, limit=3):
-    """Pairs of candidate groups that MIGHT be one product, for the user to
-    settle. Suggestions only -- see _fold_confirmed_duplicates for why nothing
-    here may act on its own.
+# How sure Claude must be before its answer stands without asking: a "same"
+# combines two products' cards, a "different" stops the question. Below it the
+# question still comes to the user, with Claude's lean shown beside it.
+AUTO_SAME_CONFIDENCE = 0.85
 
-    A pair already decided either way is never offered again, so answering
-    "different" makes the prompt go away for good rather than every sync.
 
-    Capped low on purpose. Ten products make forty-five pairs and a third of
-    them score over the threshold, which would bury the page it sits on under
-    questions. The best few are asked, and answering one brings up the next.
-    """
+def _settled(verdict):
+    """A user's answer always stands; Claude's only when it was sure."""
+    return verdict.get("decided_by") != "claude" or (verdict.get("confidence") or 0) >= AUTO_SAME_CONFIDENCE
+
+
+def _presale_name_pairs(groups):
+    """Every pair of differently worded cards similar enough to maybe be one product."""
     try:
         from inventory_dedupe import MIN_PAIR_SCORE, pair_key
         from product_matcher import name_similarity
     except ImportError:                       # rapidfuzz is optional at runtime
         return []
-
-    decided = set(get_dedupe_verdicts())
     out, seen = [], set()
     for a in range(len(groups)):
         for b in range(a + 1, len(groups)):
             na, nb = groups[a]["product_name"], groups[b]["product_name"]
-            # Each pair is asked about once.
-            if na.strip().lower() == nb.strip().lower() or pair_key(na, nb) in decided \
-                    or pair_key(na, nb) in seen:
+            key = pair_key(na, nb)
+            if na.strip().lower() == nb.strip().lower() or key in seen:
                 continue
-            seen.add(pair_key(na, nb))
+            seen.add(key)
             score = name_similarity(na, nb)
             if score >= MIN_PAIR_SCORE:
-                out.append({"a": na, "b": nb, "score": int(score),
+                out.append({"a": na, "b": nb, "key": key, "score": int(score),
                             "a_available": groups[a]["available"],
                             "b_available": groups[b]["available"]})
     out.sort(key=lambda p: -p["score"])
+    return out
+
+
+def auto_judge_presale_pairs(groups, cfg, judge=None):
+    """Let Claude answer the "same product?" questions nobody has answered yet.
+
+    One call covers every new pair, and every answer is stored, so a pair is
+    only ever asked about once. Returns how many pairs were judged; raises
+    MatcherUnavailable when there's no API key.
+    """
+    import inventory_dedupe
+    verdicts = get_dedupe_verdicts()
+    new = [p for p in _presale_name_pairs(groups) if p["key"] not in verdicts]
+    if not new:
+        return 0
+    new = new[:inventory_dedupe.MAX_PAIRS]
+    asked = [{"a": {"product_name": p["a"]}, "b": {"product_name": p["b"]}} for p in new]
+    answers = (judge or inventory_dedupe._ask_claude)(asked, cfg)
+    for idx, v in answers.items():
+        if isinstance(idx, int) and 0 <= idx < len(new):
+            save_dedupe_verdict(new[idx]["key"], v["same"], v["confidence"], "claude", v.get("reason"))
+    return len(answers)
+
+
+def presale_duplicate_suggestions(groups, limit=3):
+    """Pairs of candidate groups that MIGHT be one product, for the user to
+    settle -- those nobody has answered, or Claude answered without being sure.
+    Suggestions only -- see _fold_confirmed_duplicates for why a guess must
+    never act on its own.
+
+    Capped low on purpose. Ten products make forty-five pairs and a third of
+    them score over the threshold, which would bury the page it sits on under
+    questions. The best few are asked, and answering one brings up the next.
+    """
+    verdicts = get_dedupe_verdicts()
+    out = []
+    for p in _presale_name_pairs(groups):
+        v = verdicts.get(p["key"])
+        if v and _settled(v):
+            continue
+        item = {k: p[k] for k in ("a", "b", "score", "a_available", "b_available")}
+        if v:                                 # Claude's unsure lean, shown beside the question
+            item["claude"] = {"same": v["same"], "confidence": v["confidence"], "reason": v.get("reason") or ""}
+        out.append(item)
     return out[:limit]
+
 
 def presale_window_label(arrival_bdays, window):
     """Which of the three piles an order sits in: "within" the presell window,

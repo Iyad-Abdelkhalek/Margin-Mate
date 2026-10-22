@@ -731,10 +731,10 @@
           </div>
         <div class="card">
           <h3 class="card-title">AI Descriptions <span class="ai-spark">✦</span></h3>
-          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Powers “Generate with AI” on eBay listings. Your Claude API key is stored locally in config.json and never leaves this machine except to call Claude.</p>
+          <p style="font-size:12px;color:var(--t3);margin:-6px 0 14px">Powers “Generate with AI” on eBay listings, and matches products for you: the “Same product?” questions on Presales, new orders to your stock, and inventory duplicates. Matching uses Claude Haiku 5.5, the cheapest model, at a fraction of a cent per check, and each answer is remembered. Your Claude API key is stored locally in config.json and never leaves this machine except to call Claude.</p>
           <label class="label" for="anth-api-key">Claude API key</label>
           <input id="anth-api-key" class="input input-full" type="password" placeholder="sk-ant-…" autocomplete="off" />
-          <label class="label" for="anth-model" style="margin-top:12px;display:block">Model</label>
+          <label class="label" for="anth-model" style="margin-top:12px;display:block">Model for listing descriptions</label>
           <input id="anth-model" class="input input-full" placeholder="claude-opus-4-8" />
           <button class="btn btn-primary" onclick="App.saveAnthropicSettings()" style="margin-top:14px">Save AI Settings</button>
         </div>

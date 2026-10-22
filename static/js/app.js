@@ -3225,6 +3225,7 @@ const App = (() => {
       _presaleCandidates = cand.items || [];
       _presaleGroups = cand.groups || [];
       _presaleDupes = cand.possible_duplicates || [];
+      _presaleMatcher = cand.matcher || "claude";
       _presaleWindow = cand.window_business_days || 40;
       _presales = list || [];
       const sub = document.getElementById("presale-sub");
@@ -3322,11 +3323,21 @@ const App = (() => {
   // Sticker Collection -- different products -- scores 93. Acting on the score
   // would combine the wrong pair and advertise stock that does not exist.
   // Either answer is remembered, so a pair is only ever asked about once.
+  let _presaleMatcher = "claude";
+
   function _renderPresaleDupes() {
     const el = document.getElementById("presale-dupes");
     if (!el) return;
     if (!_presaleDupes.length) { el.innerHTML = ""; return; }
-    el.innerHTML = _presaleDupes.map((d, i) => `
+    // Claude answers these by itself; say how to switch that on when it can't.
+    const note = _presaleMatcher === "no-key"
+      ? `<p class="muted" style="font-size:12px;margin:0 0 8px">Add your Claude API key in
+           <button class="linkish" onclick="App.switchTab('settings')">Settings → AI Descriptions</button>
+           and these get answered for you.</p>`
+      : _presaleMatcher === "unavailable"
+        ? `<p class="muted" style="font-size:12px;margin:0 0 8px">Claude couldn't be reached, so these are yours to answer for now.</p>`
+        : "";
+    el.innerHTML = note + _presaleDupes.map((d, i) => `
       <div class="dupe-ask" data-i="${i}">
         <div class="dupe-ask-q">
           <span class="dupe-ask-lbl">Same product?</span>
@@ -3335,6 +3346,9 @@ const App = (() => {
             <span class="dupe-ask-plus">+</span>
             <b>${esc(d.b)}</b> <span class="muted">&times;${d.b_available}</span>
           </span>
+          ${d.claude ? `<span class="muted" style="font-size:11.5px;margin-left:8px">Claude isn't sure — leans
+            ${d.claude.same ? "same" : "different"} (${Math.round((d.claude.confidence || 0) * 100)}%)${
+            d.claude.reason ? ": " + esc(d.claude.reason) : ""}</span>` : ""}
         </div>
         <div class="dupe-ask-btns">
           <button class="btn btn-ghost btn-sm" onclick="App.resolvePresaleDupe(${i}, true)"

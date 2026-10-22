@@ -26,7 +26,11 @@ import re
 
 logger = logging.getLogger("margin_mate.matcher")
 
-DEFAULT_MODEL = "claude-sonnet-4-6"
+# Matching names is a short classification, so the cheapest current model does
+# it: Claude Haiku 5.5, $0.10 / $0.50 per million tokens, at low effort. A judge
+# call over a handful of names costs a small fraction of a cent.
+# config.json["anthropic"]["match_model"] overrides it.
+DEFAULT_MODEL = "claude-haiku-5-5"
 MAX_CANDIDATES = 12
 # Below this the shortlist entry isn't worth showing the model at all.
 MIN_FUZZY_SCORE = 45
@@ -147,38 +151,60 @@ def shortlist(name: str, inventory: list, limit: int = MAX_CANDIDATES) -> list:
             for s, i in scored[:limit]]
 
 
-def _ask_claude(name: str, candidates: list, cfg: dict) -> dict:
-    """Ask the model to pick from the shortlist. Returns {item_id, confidence}."""
-    api_key = ((cfg or {}).get("anthropic", {}) or {}).get("api_key")
-    if not api_key:
-        import os
-        api_key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("MM_ANTHROPIC_KEY")
+def has_api_key(cfg) -> bool:
+    """Whether a Claude key is set, in Settings or the environment."""
+    import os
+    return bool(((cfg or {}).get("anthropic") or {}).get("api_key")
+                or os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("MM_ANTHROPIC_KEY"))
+
+
+def claude_json(cfg, system, prompt, schema, max_tokens=1024):
+    """One Claude call whose answer must fit `schema`; returns it parsed.
+
+    Structured outputs make the reply valid JSON for the schema, so nothing has
+    to be fished out of prose. Low effort: these are quick yes/no calls, and
+    effort is where most of the cost of a short call goes. Raises
+    MatcherUnavailable when there's no key or no usable answer; API errors are
+    left to the caller, who reports them.
+    """
+    import os
+    anth = (cfg or {}).get("anthropic") or {}
+    api_key = anth.get("api_key") or os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("MM_ANTHROPIC_KEY")
     if not api_key:
         raise MatcherUnavailable("No Claude API key — add one in Settings → AI Descriptions.")
+    import anthropic
+    client = anthropic.Anthropic(api_key=api_key)
+    resp = client.messages.create(
+        model=anth.get("match_model") or DEFAULT_MODEL,
+        max_tokens=max_tokens,
+        system=system,
+        messages=[{"role": "user", "content": prompt}],
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
+    )
+    if resp.stop_reason == "refusal":
+        raise MatcherUnavailable("Claude declined to judge these names")
+    if resp.stop_reason == "max_tokens":
+        raise MatcherUnavailable("Claude's answer was cut off")
+    text = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), "")
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise MatcherUnavailable(f"Unparseable answer: {text[:120]}")
 
-    model = ((cfg or {}).get("anthropic", {}) or {}).get("match_model") or DEFAULT_MODEL
+
+def _ask_claude(name: str, candidates: list, cfg: dict) -> dict:
+    """Ask the model to pick from the shortlist. Returns {item_id, confidence}."""
     listing = "\n".join(f'{c["id"]}: {c["product_name"]}' for c in candidates)
     prompt = (
         f"Incoming product name:\n{name}\n\n"
         f"Existing inventory (id: name):\n{listing}\n\n"
-        'Respond with JSON only: {"item_id": <id or null>, "confidence": <0.0-1.0>}\n'
         "item_id must be one of the ids above, or null if none is the same product."
     )
-
-    import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
-    resp = client.messages.create(
-        model=model,
-        max_tokens=100,               # a classification, not generation
-        system=_SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
-    # Models sometimes wrap JSON in prose or a fence despite instructions.
-    m = re.search(r"\{.*\}", text, re.DOTALL)
-    if not m:
-        raise MatcherUnavailable(f"Unparseable match response: {text[:120]}")
-    data = json.loads(m.group(0))
+    data = claude_json(cfg, _SYSTEM, prompt, {
+        "type": "object",
+        "properties": {"item_id": {"type": ["integer", "null"]}, "confidence": {"type": "number"}},
+        "required": ["item_id", "confidence"], "additionalProperties": False,
+    })
 
     item_id = data.get("item_id")
     valid_ids = {c["id"] for c in candidates}

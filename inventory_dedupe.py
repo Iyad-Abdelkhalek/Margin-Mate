@@ -27,11 +27,9 @@ import json
 import logging
 import re
 
-from product_matcher import MatcherUnavailable, name_similarity, normalise
+from product_matcher import MatcherUnavailable, claude_json, name_similarity, normalise
 
 logger = logging.getLogger("margin_mate.dedupe")
-
-DEFAULT_MODEL = "claude-sonnet-4-6"
 # Below this the two names have almost nothing in common; asking is a waste.
 MIN_PAIR_SCORE = 62
 # One call covers every pair, so this is about prompt size, not cost per pair.
@@ -49,8 +47,18 @@ _SYSTEM = (
     "a 36-pack is not a single pack; different sets never match. "
     "Trailing words that only describe the retailer's shelf variant "
     "('Assorted', 'Styles Vary', 'Random') do not make it a different product. "
-    "Reply with JSON only."
+    "Judge every pair."
 )
+
+_VERDICTS_SCHEMA = {
+    "type": "object",
+    "properties": {"verdicts": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"index": {"type": "integer"}, "same": {"type": "boolean"},
+                       "confidence": {"type": "number"}, "reason": {"type": "string"}},
+        "required": ["index", "same", "confidence", "reason"], "additionalProperties": False}}},
+    "required": ["verdicts"], "additionalProperties": False,
+}
 
 
 def pair_key(name_a: str, name_b: str) -> str:
@@ -81,41 +89,17 @@ def candidate_pairs(inventory: list, min_score: int = MIN_PAIR_SCORE,
 
 def _ask_claude(pairs: list, cfg: dict) -> dict:
     """Judge every pair in one call. Returns {index: {same, confidence, reason}}."""
-    anth = ((cfg or {}).get("anthropic") or {})
-    api_key = anth.get("api_key")
-    if not api_key:
-        import os
-        api_key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("MM_ANTHROPIC_KEY")
-    if not api_key:
-        raise MatcherUnavailable(
-            "No Claude API key — add one in Settings → AI Descriptions.")
-
     listing = "\n".join(
         f'{i}. A: {p["a"]["product_name"]}\n   B: {p["b"]["product_name"]}'
         for i, p in enumerate(pairs))
     prompt = (
         f"Product name pairs:\n{listing}\n\n"
-        'Respond with a JSON array only, one object per pair, in the same order:\n'
-        '[{"index": 0, "same": true, "confidence": 0.95, "reason": "short reason"}]\n'
-        "Keep each reason under 12 words."
+        "One verdict per pair, by its index. Keep each reason under 12 words."
     )
-
-    import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
-    resp = client.messages.create(
-        model=anth.get("match_model") or DEFAULT_MODEL,
-        max_tokens=60 * len(pairs) + 200,
-        system=_SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    text = "".join(b.text for b in resp.content
-                   if getattr(b, "type", "") == "text").strip()
-    m = re.search(r"\[.*\]", text, re.DOTALL)
-    if not m:
-        raise MatcherUnavailable(f"Unparseable dedupe response: {text[:120]}")
-
+    # Every pair in one call: the instructions are paid for once, not per pair.
+    data = claude_json(cfg, _SYSTEM, prompt, _VERDICTS_SCHEMA, max_tokens=1024 + 80 * len(pairs))
     out = {}
-    for entry in json.loads(m.group(0)):
+    for entry in data.get("verdicts") or []:
         try:
             idx = int(entry.get("index"))
         except (TypeError, ValueError):

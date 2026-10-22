@@ -21,6 +21,7 @@ import courier_tracker
 import db_sync
 import drop_recap
 import product_images
+import product_matcher
 import recap_backgrounds
 
 
@@ -30,6 +31,10 @@ _RESOURCE_DIR = paths.get_resource_dir()
 _DATA_DIR = paths.get_data_dir()
 _app_port = None          # set when Flask binds its port
 CONFIG_PATH = os.path.join(_DATA_DIR, "config.json")
+
+# Several error paths log through this; it was never defined, so the error
+# handling itself would have failed with a NameError.
+logger = logging.getLogger("margin_mate")
 
 # ── Logging (write to file when running as a frozen exe with no console) ──────
 if getattr(sys, "frozen", False):
@@ -664,6 +669,17 @@ def api_presale_candidates():
     # One row per product: what you can presell is a property of the product,
     # not of the order it happens to have arrived on.
     groups = database.group_presale_candidates(items)
+    # Claude answers any new "same product?" pairs first, so a confident
+    # "same" is already combined below and only unsure ones reach the user.
+    matcher = "claude" if product_matcher.has_api_key(cfg) else "no-key"
+    try:
+        if matcher == "claude" and database.auto_judge_presale_pairs(groups, cfg):
+            groups = database.group_presale_candidates(items)
+    except product_matcher.MatcherUnavailable:
+        matcher = "unavailable"
+    except Exception as e:                      # noqa: BLE001 - the page still loads
+        logger.warning("auto-matching presale products failed: %s", e)
+        matcher = "unavailable"
     return jsonify({
         "window_business_days": database.presale_window_days(cfg),
         "items": items,
@@ -672,6 +688,7 @@ def api_presale_candidates():
         # data similarity ranks a genuinely different pair ABOVE the real
         # duplicate, so only the user can settle it.
         "possible_duplicates": database.presale_duplicate_suggestions(groups),
+        "matcher": matcher,
     })
 
 
