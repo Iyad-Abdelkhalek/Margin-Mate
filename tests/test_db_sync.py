@@ -312,3 +312,29 @@ def test_the_supabase_key_is_saved_from_settings_and_never_sent_back(tmp_path, m
     # saving again with the masked placeholder keeps the real key
     client.put("/api/config", json={"sync": {"supabase_key": "••••••••", "bucket": "marginmate"}})
     assert store["cfg"]["sync"]["supabase_key"] == "secret-key"
+
+
+def test_supabase_is_reached_through_curl_cffi_not_requests(monkeypatch):
+    """`requests` isn't a dependency: on a fresh install the old import failed
+    before a single byte reached Supabase."""
+    from curl_cffi import requests as creq
+    seen = {}
+
+    class R:
+        status_code, content, text = 200, b"ledger", ""
+
+    def fake(method, url, timeout=None, **kw):
+        seen.update(method=method, url=url, headers=kw.get("headers"))
+        return R()
+
+    monkeypatch.setattr(creq, "request", fake)
+    st = db_sync.SupabaseStorage("https://abc.supabase.co/", "service-key", "marginmate")
+    assert st.download("orders.db") == b"ledger"
+    assert seen["url"] == "https://abc.supabase.co/storage/v1/object/marginmate/orders.db"
+    assert seen["headers"]["apikey"] == "service-key"
+    assert seen["headers"]["Authorization"] == "Bearer service-key"
+
+
+def test_a_new_style_secret_key_goes_in_apikey_only():
+    st = db_sync.SupabaseStorage("https://abc.supabase.co", "sb_secret_abc123", "marginmate")
+    assert st._headers() == {"apikey": "sb_secret_abc123"}

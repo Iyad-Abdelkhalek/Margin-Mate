@@ -79,14 +79,21 @@ class SupabaseStorage:
         return f"{self.base}/storage/v1/object/{self.bucket}/{path}"
 
     def _headers(self, **extra):
-        h = {"apikey": self.key, "Authorization": f"Bearer {self.key}"}
+        h = {"apikey": self.key}
+        # The legacy service_role key is a JWT and goes in Authorization too.
+        # Supabase's newer secret keys (sb_secret_...) aren't JWTs: they go in
+        # `apikey` alone and Supabase turns them into one itself.
+        if not self.key.startswith("sb_"):
+            h["Authorization"] = f"Bearer {self.key}"
         h.update(extra)
         return h
 
     def _request(self, method, name, **kw):
-        import requests
+        # curl_cffi, as the rest of the app uses: `requests` was never a
+        # dependency, so on a fresh install this failed before reaching Supabase.
         try:
-            return requests.request(method, self._url(name), timeout=TIMEOUT, **kw)
+            from curl_cffi import requests as creq
+            return creq.request(method, self._url(name), timeout=TIMEOUT, **kw)
         except Exception as e:                  # noqa: BLE001 - surfaced, not hidden
             raise SyncError(f"Couldn't reach Supabase: {e}") from e
 
@@ -96,21 +103,21 @@ class SupabaseStorage:
             return None
         if r.status_code == 400 and "not_found" in r.text.lower():
             return None
-        if not r.ok:
+        if not 200 <= r.status_code < 300:
             raise SyncError(self._explain(r))
         return r.content
 
     def upload(self, name, data: bytes):
         r = self._request("POST", name, headers=self._headers(
             **{"Content-Type": "application/octet-stream", "x-upsert": "true"}), data=data)
-        if not r.ok:
+        if not 200 <= r.status_code < 300:
             raise SyncError(self._explain(r))
 
     def _explain(self, r) -> str:
         """Turn the common failures into something actionable."""
         if r.status_code in (401, 403):
-            return ("Supabase rejected the key (are you using the service_role key, "
-                    "and is it current?)")
+            return ("Supabase rejected the key — use the service_role key or a secret "
+                    "key (sb_secret_…), not the anon/publishable one, and check it's current.")
         if r.status_code == 404:
             return f"Bucket '{self.bucket}' not found — create it in Storage."
         if r.status_code in (503, 502, 504):
