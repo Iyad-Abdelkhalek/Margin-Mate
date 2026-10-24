@@ -309,6 +309,13 @@ def pull(db_path, cfg=None, force=False) -> dict:
                 "reason": (f"Both copies changed since the last sync — this machine and "
                            f"{st['holder'] or 'the other one'} have each been edited. "
                            f"Pulling would discard this machine's changes.")}
+    # Only this machine changed: not a conflict, but the shared copy is the
+    # OLDER one, and pulling it would throw away work that was never sent --
+    # what launching after a close that didn't push used to do.
+    if st["local_changed"] and not st["remote_changed"] and not force:
+        return {"ok": False, "unsent": True,
+                "reason": ("This machine has changes that were never sent, and the shared "
+                           "copy hasn't moved since. Push them instead of pulling.")}
 
     try:
         data = backend.download(REMOTE_DB)

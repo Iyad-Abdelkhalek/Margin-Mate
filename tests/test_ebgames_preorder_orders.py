@@ -121,7 +121,9 @@ def test_settling_is_idempotent(db):
     assert pre["amount_paid"] == 20.0      # not 40.0
 
 
-def test_delivering_fulfils_a_presale_against_it(db):
+def test_delivering_fulfils_a_presale_once_its_ebay_label_is_known(db):
+    """Landing alone no longer moves a presale (see test_presale_labels.py);
+    with its eBay label already synced, delivery is the last thing missing."""
     db.sync_ebgames_preorders([
         {"product_name": "Booster Case", "order_number": "EB-P10",
          "quantity": 24, "unit_cost": 12.95, "amount_paid": 72.0},
@@ -130,8 +132,10 @@ def test_delivering_fulfils_a_presale_against_it(db):
     pres = db.add_presale({
         "order_id": oid, "product_name": "Booster Case", "customer": "Buyer",
         "quantity": 2, "sale_price": 40.0, "platform": "eBay",
+        "notes": "eBay 01-11111-22222",
     })
     assert pres, "presale not created"
+    db.save_label_postage({"01-11111-22222": 9.5})
 
     db.update_order(oid, {"status": "delivered"})
 
@@ -141,6 +145,7 @@ def test_delivering_fulfils_a_presale_against_it(db):
     assert len(sales) == 1
     assert sales[0]["quantity_sold"] == 2
     assert sales[0]["cost_price"] == 12.95        # FIFO cost, not the deposit
+    assert sales[0]["shipping_cost"] == 9.5       # the label's cost, not a guess
 
 
 # ── Accounting ────────────────────────────────────────────────────────────────

@@ -3391,7 +3391,7 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
    Money section; here it is only context for the work underneath. */
 .today-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 1px;
   background: var(--border);
   border: 1px solid var(--border);
@@ -3585,6 +3585,8 @@ hr { border: none; border-top: 1px solid var(--b1); margin: 16px 0; }
 
 @media (max-width: 900px) {
   .today-strip { grid-template-columns: repeat(2, 1fr); }
+  /* An odd cell out would leave a hole showing the border colour. */
+  .today-strip .tstrip-cell:last-child:nth-child(odd) { grid-column: span 2; }
 }
 @media (max-width: 768px) {
   /* Change the variable, not the rail's height: the Settings jump nav

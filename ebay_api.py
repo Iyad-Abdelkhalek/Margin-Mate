@@ -165,6 +165,22 @@ def get_order(access_token, env="sandbox", order_id=None):
             time.sleep(2 ** attempt)
 
 
+def get_shipping_fulfillments(access_token, env="sandbox", order_id=None):
+    """The shipments recorded against an order: each with its tracking number,
+    carrier and when it was sent. Empty until the order has been posted."""
+    urls = _urls(env)
+    headers = {"Authorization": f"Bearer {access_token}",
+               "Content-Type": "application/json"}
+    for attempt in range(_MAX_ATTEMPTS):
+        try:
+            return _get(f"{urls['orders']}/{order_id}/shipping_fulfillment",
+                        headers).get("fulfillments", []) or []
+        except EbayRateLimited:
+            if attempt == _MAX_ATTEMPTS - 1:
+                raise
+            time.sleep(2 ** attempt)
+
+
 _MAX_ATTEMPTS = 5
 
 

@@ -81,6 +81,52 @@ def test_sold_stock_is_protected_and_warns(db):
     assert db.get_sales()[0]["cost_price"] == 25.0            # cost basis intact
 
 
+def test_undoing_a_delivery_removes_the_stock_it_added(db):
+    """A delivery email matched to the wrong order (the F40 parcel recorded as
+    the R32s) is corrected by setting the order back to shipped; the two units
+    it put on the shelf never arrived and must go with it."""
+    oid = _delivered_order(db)
+    assert _inv(db, "Booster Box")["quantity"] == 2
+
+    result = db.update_order(oid, {"status": "shipped"})
+    assert result["warning"] is None
+    assert _inv(db, "Booster Box") is None
+    order = next(o for o in db.get_orders() if o["id"] == oid)
+    assert order["status"] == "shipped"
+    assert order["delivered_at"] is None
+
+
+def test_undoing_a_delivery_keeps_other_orders_stock(db):
+    first = _delivered_order(db, order_number="A1")
+    _delivered_order(db, order_number="A2", amount=300.0)
+    assert _inv(db, "Booster Box")["quantity"] == 4
+
+    db.update_order(first, {"status": "shipped"})
+    row = _inv(db, "Booster Box")
+    assert row["quantity"] == 2
+    assert row["cost_price"] == 150.0             # only the remaining lot's cost
+
+
+def test_undoing_a_delivery_whose_stock_was_sold_warns_and_keeps_it(db):
+    oid = _delivered_order(db)
+    inv = _inv(db, "Booster Box")
+    db.record_sale({"inventory_id": inv["id"], "product_name": "Booster Box",
+                    "quantity_sold": 1, "sale_price": 150, "sale_date": "2026-07-21"})
+
+    result = db.update_order(oid, {"status": "shipped"})
+    assert result["warning"] and "already been sold" in result["warning"]
+    assert _inv(db, "Booster Box")["quantity"] == 1
+    assert db.get_sales()[0]["cost_price"] == 100.0
+
+
+def test_bulk_undoing_deliveries_removes_their_stock(db):
+    oid = _delivered_order(db)
+    assert db.bulk_update_order_status([oid], "shipped") == 1
+    assert _inv(db, "Booster Box") is None
+    order = next(o for o in db.get_orders() if o["id"] == oid)
+    assert order["delivered_at"] is None
+
+
 def test_non_stock_edits_do_not_disturb_inventory(db):
     oid = _delivered_order(db)
     result = db.update_order(oid, {"notes": "left with neighbour",

@@ -173,3 +173,60 @@ def test_accounts_never_fulfil_each_others_preorders(db):
     db.apply_ebgames_history("Adam", [{**PICKUP, "id": "9"}])
     assert _orders(db)["T1-378909"][0] == "preorder"
     assert _orders(db)["T9"] == ("delivered", 115.0)
+
+
+# ── A preorder invoice holding several products ──────────────────────────────
+# EB's deposit is a flat $20 whatever the product costs, so splitting a mixed
+# invoice by deposit split it evenly: on 23 Oct an Ascended Heroes ETB ($120)
+# and a Focused Fighters premium collection ($199) on one $319 invoice came out
+# at $159.50 each. The ETB's real price is on the invoice where it was bought
+# on its own.
+
+ETB, FF = ("Ascended Heroes Elite Trainer Box", "338826"), ("Focused Fighters Premium Collection", "385398")
+
+
+def _preorder_invoice(cid, rows, total):
+    return _card("invoice", cid, "2026-10-23", [(n, "Pending Release") for n, *_ in rows],
+                 _detail([("deposit", "deposit", [(n, s, q, 20.0) for n, s, q in rows])], total,
+                         release="December 2026"),
+                 location="EB Games - Click & Collect")
+
+
+def _line_prices(db, number):
+    conn = db.get_conn()
+    rows = conn.execute("SELECT oi.name, oi.unit_price FROM order_items oi JOIN orders o "
+                        "ON o.id = oi.order_id WHERE o.order_number = ? ORDER BY oi.name",
+                        (number,)).fetchall()
+    conn.close()
+    return {r["name"]: r["unit_price"] for r in rows}
+
+
+def test_a_mixed_preorder_takes_each_products_real_price(db):
+    db.apply_ebgames_history("Main", [_preorder_invoice("MAIN-A", [(*ETB, 1)], 120.0)])
+    db.apply_ebgames_history("Adam", [_preorder_invoice("ADAM-A", [(*ETB, 1), (*FF, 1)], 319.0)])
+    assert _line_prices(db, "ADAM-A") == {ETB[0]: 120.0, FF[0]: 199.0}
+    costs = {p["product_name"]: p["unit_cost"] for p in db.get_preorders()
+             if p["order_number"] == "ADAM-A"}
+    assert costs == {ETB[0]: 120.0, FF[0]: 199.0}
+
+
+def test_the_next_sync_corrects_one_imported_before_the_price_was_known(db):
+    """Accounts sync in turn, so the mixed invoice can land first."""
+    mixed = _preorder_invoice("ADAM-A", [(*ETB, 1), (*FF, 1)], 319.0)
+    db.apply_ebgames_history("Adam", [mixed])
+    assert _line_prices(db, "ADAM-A") == {ETB[0]: 159.5, FF[0]: 159.5}
+    db.apply_ebgames_history("Main", [_preorder_invoice("MAIN-A", [(*ETB, 1)], 120.0)])
+    db.apply_ebgames_history("Adam", [mixed])
+    assert _line_prices(db, "ADAM-A") == {ETB[0]: 120.0, FF[0]: 199.0}
+
+
+def test_with_too_little_known_it_still_splits_as_before(db):
+    db.apply_ebgames_history("Adam", [_preorder_invoice("ADAM-A", [(*ETB, 1), (*FF, 1)], 319.0)])
+    assert _line_prices(db, "ADAM-A") == {ETB[0]: 159.5, FF[0]: 159.5}
+
+
+def test_a_price_taken_from_another_split_is_not_trusted(db):
+    """Only an invoice holding that one product shows what it costs."""
+    db.apply_ebgames_history("Lial", [_preorder_invoice("LIAL-A", [(*ETB, 1), (*FF, 1)], 319.0)])
+    db.apply_ebgames_history("Adam", [_preorder_invoice("ADAM-A", [(*ETB, 1), (*FF, 1)], 319.0)])
+    assert _line_prices(db, "ADAM-A") == {ETB[0]: 159.5, FF[0]: 159.5}

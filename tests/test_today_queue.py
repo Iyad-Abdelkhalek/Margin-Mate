@@ -189,6 +189,17 @@ def test_one_dead_endpoint_costs_its_lane_not_the_page():
     assert _counts(out["today-queue"])["match"] == "2"
 
 
+def test_the_strip_shows_presales_held_beside_revenue():
+    """Cash taken for goods that haven't landed isn't revenue yet, but it is
+    money in hand, so it sits next to Revenue with what's still to collect."""
+    strip = _render(stats={**STATS, "presales_held": 15262.83,
+                           "presales_owed": 7451.25, "presales_count": 37})["today-strip"]
+    labels = re.findall(r'class="tstrip-label">([^<]*)<', strip)
+    assert labels.index("Presales held") == labels.index("Revenue") + 1
+    assert "$15,262.83" in strip
+    assert "$7,451.25 still owed" in strip
+
+
 # ── Where the eBay sync lives ────────────────────────────────────────────────
 # It used to be a button in the middle of the eBay credentials form in Settings,
 # between Save Settings and Disconnect — a thing you do every day, filed under

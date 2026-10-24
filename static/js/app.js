@@ -541,6 +541,12 @@ const App = (() => {
         cls: (s.profit || 0) < 0 ? "red" : "green",
         sub: `${(s.margin_pct || 0).toFixed(0)}% margin` },
       { label: "Revenue",     value: fmtMoney(s.revenue), sub: "all time" },
+      // Cash in hand for goods that haven't landed: not revenue until they
+      // arrive, so it sits beside that figure rather than inside it.
+      { label: "Presales held", value: fmtMoney(s.presales_held),
+        sub: (s.presales_owed || 0) > 0
+          ? `<span class="yellow">${fmtMoney(s.presales_owed)} still owed</span>`
+          : `${s.presales_count || 0} presale${s.presales_count === 1 ? "" : "s"}` },
       { label: "Stock value", value: fmtMoney(s.inventory_value),
         sub: `${s.inventory_items} product${s.inventory_items === 1 ? "" : "s"}` },
       { label: "Bot income",  value: fmtMoney(s.bot_income),
@@ -853,6 +859,7 @@ const App = (() => {
         ${s.bot_income ? part("Bot income", s.bot_income) : ""}
         ${s.expenses_total ? part("Expenses", -s.expenses_total, "yellow") : ""}
         ${part("In stock", s.inventory_value)}
+        ${s.presales_held ? part("Presales held", s.presales_held) : ""}
         <span class="mh-part"><span class="mh-part-l">Margin</span>
           <b class="mh-part-v">${(s.margin_pct || 0).toFixed(1)}%</b></span>
       </div>`;
@@ -2866,10 +2873,18 @@ const App = (() => {
         <div class="form-group">
           <label class="label">Cycle</label>
           <select id="s-cycle" class="select input-full">
-            ${["monthly","yearly","weekly"].map(c =>
-              `<option value="${c}" ${(s.cycle||"monthly")===c?"selected":""}>${c[0].toUpperCase()+c.slice(1)}</option>`).join("")}
+            ${[["monthly", "Monthly"], ["30 days", "Every 30 days"], ["yearly", "Yearly"],
+               ["weekly", "Weekly"]].map(([c, label]) =>
+              `<option value="${c}" ${(s.cycle||"monthly")===c?"selected":""}>${label}</option>`).join("")}
           </select>
         </div>
+      </div>
+      <div class="form-group">
+        <label class="label">Category</label>
+        <select id="s-category" class="select input-full">
+          ${EXPENSE_CATEGORIES.map(c =>
+            `<option ${(s.category || "Subscriptions") === c ? "selected" : ""}>${c}</option>`).join("")}
+        </select>
       </div>
       <div class="form-row">
         <div class="form-group">
@@ -2903,7 +2918,10 @@ const App = (() => {
         next_charge_date: document.getElementById("s-date").value || null,
         active: parseInt(document.getElementById("s-active").value),
         notes: document.getElementById("s-notes").value.trim() || null,
-        category: "Subscriptions",
+        // Each charge is booked as an expense under this, so it has to be the
+        // user's choice: forcing "Subscriptions" refiled every edited Whop
+        // plan away from the Whop category its past charges sit in.
+        category: document.getElementById("s-category").value,
       };
       try {
         if (isEdit) await api.put(`/api/subscriptions/${id}`, body);
@@ -5786,19 +5804,15 @@ const App = (() => {
     try {
       // All of it in one flight — the analytics half no longer waits on a
       // second tab switch.
-      const [s, fy, overall, profit, inv, chartData] = await Promise.all([
+      const [s, fy, profit, inv, chartData] = await Promise.all([
         api.get(`/api/summary?year=${_summaryYear}&month=${_summaryMonth}`),
         api.get(`/api/summary/fy?year=${_summaryYear}&month=${_summaryMonth}`),
-        // The FY endpoint reports gross_profit with fees ALREADY netted off, so
-        // revenue - gross_profit is cost PLUS fees, not cost. /api/stats keeps
-        // the two apart, which is the only way to label either line honestly.
-        api.get("/api/stats").catch(() => null),
         api.get("/api/analytics/profit").catch(() => null),
         api.get("/api/analytics/inventory").catch(() => null),
         Promise.all(chartMonths.map(({ y, m }) =>
           api.get(`/api/summary?year=${y}&month=${m}`).catch(() => null))),
       ]);
-      el.innerHTML = _renderReceipt(s, fy, overall) + _renderSummary(s, fy)
+      el.innerHTML = _renderReceipt(s, fy) + _renderSummary(s, fy)
         + (profit && inv ? _renderAnalytics(profit, inv) : "");
       _drawSummaryChart(chartMonths, chartData);
       if (profit && inv) _drawAgeChart(inv.age_buckets);
@@ -5872,7 +5886,7 @@ const App = (() => {
   // which no screen did before. Two columns because "is this month good" and
   // "is this year good" are different questions and the month alone answers
   // neither.
-  function _renderReceipt(s, fy, overall) {
+  function _renderReceipt(s, fy) {
     const money = v => (v == null ? "—" : fmtMoney(v));
     const signed = v => (v > 0 ? "+" : "") + fmtMoney(v);
     const line = (label, monthVal, fyVal, cls) => `
@@ -5882,8 +5896,13 @@ const App = (() => {
         <span class="rc-v ${cls || ""}">${fyVal}</span>
       </div>`;
 
-    // The FY endpoint reports the totals it keeps; the parts it does not break
-    // out are left blank rather than guessed at from the month.
+    // Both columns come from their own period's figures. The year column used
+    // to be back-solved from all-time cost, which mislabelled postage as fees
+    // and would have drifted the moment a second financial year began.
+    // Revenue includes the postage buyers paid, so it is split out here and
+    // the lines add up to Net.
+    const postageIn = (s.postage_in || 0) || (fy.postage_in || 0);
+    const postageOut = (s.shipping_out || 0) || (fy.shipping_out || 0);
     return `
       <div class="receipt">
         <div class="rc-head">
@@ -5891,13 +5910,14 @@ const App = (() => {
           <span class="rc-col">Month</span>
           <span class="rc-col">${esc(fy.fy_label || "Year")}</span>
         </div>
-        ${line("Resale revenue", money(s.revenue), money(fy.revenue))}
-        ${line("Cost of goods", "−" + money(s.cogs),
-               overall ? "−" + money(overall.cost) : "", "yellow")}
-        ${line("Selling fees", "−" + money(s.fees_total),
-               overall ? "−" + money(fy.revenue - fy.gross_profit - overall.cost) : "",
-               "yellow")}
-        ${s.shipping_out ? line("Postage out", "−" + money(s.shipping_out), "", "yellow") : ""}
+        ${line("Resale revenue", money(s.revenue - (s.postage_in || 0)),
+               money(fy.revenue - (fy.postage_in || 0)))}
+        ${postageIn ? line("Postage buyers paid", signed(s.postage_in || 0),
+                           signed(fy.postage_in || 0), "green") : ""}
+        ${line("Cost of goods", "−" + money(s.cogs), "−" + money(fy.cogs), "yellow")}
+        ${line("Selling fees", "−" + money(s.fees_total), "−" + money(fy.fees_total), "yellow")}
+        ${postageOut ? line("Postage out", "−" + money(s.shipping_out),
+                            "−" + money(fy.shipping_out), "yellow") : ""}
         ${line("Bot / cook income", signed(s.bot_income || 0), signed(fy.bot_income || 0), "green")}
         ${line("Expenses", "−" + money(s.expenses_total), "−" + money(fy.expenses_total), "yellow")}
         <div class="rc-line rc-total">

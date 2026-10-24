@@ -211,6 +211,19 @@ def test_charge_on_its_due_date_is_posted_and_rolled_forward(db):
     assert sub["next_charge_date"] == "2026-08-25"
 
 
+def test_a_30_day_cycle_rolls_by_30_days_not_a_calendar_month(db):
+    """Whop bills every 30 days: PokeSnipe charged 30 Jul, 29 Aug, 28 Sep. A
+    calendar month would have put the next charges on 30 Aug and 30 Sep."""
+    sid = db.add_subscription({"name": "PokeSnipe (Whop)", "amount": 100.0,
+                               "category": "Whop", "cycle": "30 days",
+                               "next_charge_date": "2026-07-30", "active": 1})
+    posted = db.post_due_subscription_charges(datetime.date(2026, 9, 28))
+    assert [p["expense_date"] for p in posted] == ["2026-07-30", "2026-08-29", "2026-09-28"]
+    assert {e["category"] for e in db.get_expenses()} == {"Whop"}
+    sub = next(s for s in db.get_subscriptions() if s["id"] == sid)
+    assert sub["next_charge_date"] == "2026-10-28"
+
+
 def test_a_charge_is_never_posted_twice(db):
     """The guard that matters: running the job repeatedly must not re-bill."""
     db.add_subscription({"name": "Lowkey", "amount": 63.0, "cycle": "monthly",

@@ -616,7 +616,7 @@ def init_db():
             name TEXT NOT NULL,
             amount REAL DEFAULT 0,
             category TEXT DEFAULT 'Subscription',
-            cycle TEXT DEFAULT 'monthly',      -- monthly | yearly | weekly
+            cycle TEXT DEFAULT 'monthly',      -- monthly | yearly | weekly | 30 days
             next_charge_date TEXT,
             active INTEGER DEFAULT 1,
             notes TEXT,
@@ -2060,6 +2060,116 @@ def mark_presale_arrived(presale_id, sale_date=None, shipping_cost=None):
     return result, None
 
 
+_EBAY_ORDER_IN_NOTES = re.compile(r"\beBay (\d{2}-\d{5}-\d{5})\b")
+
+
+def arrive_presales_with_labels(order_id=None, shipped=()):
+    """Turn eBay presales into sales once their postage is paid for on eBay.
+
+    A presale moves on its own only when both are true: its goods have landed
+    (its order is delivered, or it isn't tied to one), and a postage label
+    has been bought through eBay for its eBay order. Delivery alone used to
+    move it, which booked the sale with no postage as if its profit were
+    settled. Discord and Facebook presales have no eBay label to wait for, so
+    they only ever move by hand.
+
+    The label is known two ways. Its charge, once eBay posts it (the morning
+    after, in a daily batch), carries the cost. Before that, `shipped` names
+    the eBay orders sent with an eBay label (see ebay_sync.sync_presale_shipments):
+    those move straight away with their postage marked provisional, and the
+    cost fills in when the charge posts.
+
+    `order_id` limits the check to presales held against that order. Returns
+    the ids of the presales moved.
+    """
+    shipped = set(shipped or ())
+    conn = get_conn()
+    try:
+        labels = {r["order_id"]: r["amount"] for r in conn.execute(
+            "SELECT order_id, amount FROM ebay_label_postage WHERE amount > 0")}
+        sql = ("SELECT p.id, p.notes, p.bundle_id, p.order_id, o.status AS order_status "
+               "FROM presales p LEFT JOIN orders o ON o.id = p.order_id "
+               "WHERE p.status = 'presold' AND p.platform = 'eBay'")
+        rows = [dict(r) for r in conn.execute(
+            sql + (" AND p.order_id = ?" if order_id else ""),
+            (order_id,) if order_id else ()).fetchall()]
+        landed = {r["id"]: not r["order_id"] or r["order_status"] == "delivered"
+                  for r in conn.execute(
+                      "SELECT p.id, p.order_id, o.status AS order_status FROM presales p "
+                      "LEFT JOIN orders o ON o.id = p.order_id WHERE p.status = 'presold'")}
+        bundles = {}
+        for r in conn.execute("SELECT id, bundle_id FROM presales "
+                              "WHERE status = 'presold' AND bundle_id IS NOT NULL"):
+            bundles.setdefault(r["bundle_id"], []).append(r["id"])
+    finally:
+        conn.close()
+
+    moved, paid, pending = [], {}, []
+    for r in rows:
+        m = _EBAY_ORDER_IN_NOTES.search(r["notes"] or "")
+        if not m or r["id"] in moved or (m.group(1) not in labels
+                                        and m.group(1) not in shipped):
+            continue
+        # A bundle ships as one parcel and arrives as a whole, so every line
+        # of it has to have landed, not just this one.
+        group = bundles.get(r["bundle_id"], [r["id"]]) if r["bundle_id"] else [r["id"]]
+        if not all(landed.get(pid) for pid in group):
+            continue
+        _, err = mark_presale_arrived(r["id"])
+        if err:
+            logging.getLogger("margin_mate").warning(
+                "presale %s not moved on its eBay label: %s", r["id"], err)
+            continue
+        moved.extend(group)
+        if m.group(1) in labels:
+            paid[m.group(1)] = labels[m.group(1)]
+        else:
+            pending.extend(group)
+    if moved:
+        # A presale holds $0 postage when none was entered, which the label
+        # step would keep as if typed. The label is the real cost, so $0 is
+        # cleared to "not known" for it to fill; a figure actually entered on
+        # the presale is kept, and reported beside eBay's.
+        conn = get_conn()
+        marks = ",".join("?" for _ in moved)
+        conn.execute(
+            f"UPDATE sales SET shipping_cost = NULL WHERE COALESCE(shipping_cost, 0) = 0 "
+            f"AND postage_source IS NULL AND id IN "
+            f"(SELECT sale_id FROM presales WHERE id IN ({marks}))", moved)
+        if pending:
+            # Sent on an eBay label whose charge hasn't posted: the cost is
+            # coming, so the margin reads as provisional until it does.
+            marks = ",".join("?" for _ in pending)
+            conn.execute(
+                f"UPDATE sales SET provisional = 1 WHERE shipping_cost IS NULL AND id IN "
+                f"(SELECT sale_id FROM presales WHERE id IN ({marks}))", pending)
+        conn.commit()
+        conn.close()
+    if paid:
+        # The new sales carry the eBay order in their notes, which is how the
+        # label finds them: this puts its cost on them, split by sale value.
+        apply_label_postage(paid)
+    return moved
+
+
+def landed_ebay_presale_orders():
+    """eBay orders whose presale has landed and is still waiting on a label
+    charge: the ones worth asking eBay whether they've been sent."""
+    conn = get_conn()
+    try:
+        labelled = {r["order_id"] for r in conn.execute(
+            "SELECT order_id FROM ebay_label_postage WHERE amount > 0")}
+        rows = conn.execute(
+            "SELECT p.notes FROM presales p LEFT JOIN orders o ON o.id = p.order_id "
+            "WHERE p.status = 'presold' AND p.platform = 'eBay' "
+            "AND (p.order_id IS NULL OR o.status = 'delivered')").fetchall()
+    finally:
+        conn.close()
+    found = {m.group(1) for r in rows
+             for m in [_EBAY_ORDER_IN_NOTES.search(r["notes"] or "")] if m}
+    return sorted(found - labelled)
+
+
 def set_presale_status(presale_id, status):
     """Move a presale between open states.
 
@@ -3050,6 +3160,15 @@ def update_order(order_id, data: dict):
                         "Inventory was not updated — " + (reason or "unknown") + "."
                         if reason != "no linked stock" else None
                     )
+        elif was_delivered and not will_be_delivered:
+            # Taken back out of delivered, usually a delivery recorded against
+            # the wrong order: the stock it brought in never arrived either.
+            # Units already sold did arrive, so those are refused rather than
+            # rewriting a completed sale's cost, and the edit says so.
+            reverted, reason = _revert_order_inventory(conn, order_id)
+            if not reverted and reason != "no linked stock":
+                warning = "Stock was left in inventory — " + reason + "."
+            data.setdefault("delivered_at", None)
 
     data["updated_at"] = _now()
     allowed = [
@@ -3072,20 +3191,13 @@ def update_order(order_id, data: dict):
         _auto_add_inventory(conn, merged)
     if transitioning_to_delivered:
         _settle_preorder_for_order(conn, order_id)
-        # Presold units are owed the moment the goods land. mark_presale_arrived
-        # opens its own connection, so it cannot join this transaction: collect
-        # the ids here and run them after the close below. Stock and balance
-        # land first on purpose -- interrupted, that leaves a visible open
-        # presale, where the reverse would leave a sale with no cost basis.
-        pending_presales = [r["id"] for r in conn.execute(
-            "SELECT id FROM presales WHERE order_id = ? AND status = 'presold'",
-            (order_id,)).fetchall()]
-    else:
-        pending_presales = []
     conn.commit()
     conn.close()
-    for presale_id in pending_presales:
-        mark_presale_arrived(presale_id)
+    # Landing is half of what moves a presale; its eBay postage label is the
+    # other (see arrive_presales_with_labels). Run after the close because it
+    # opens its own connections, and after the stock is in, which it draws on.
+    if transitioning_to_delivered:
+        arrive_presales_with_labels(order_id=order_id)
     # Truthy dict on success (False on failure), so `if not update_order(...)`
     # still reads correctly while callers can surface `warning`.
     return {"updated": True, "warning": warning}
@@ -3146,11 +3258,19 @@ def bulk_update_order_status(ids: list, status: str):
         return 0
     conn = get_conn()
     placeholders = ",".join("?" for _ in ids)
+    # Same rule as update_order: an order taken back out of delivered takes
+    # its unsold stock with it. Sold stock is left where it is.
+    undelivered = [] if status == "delivered" else [r["id"] for r in conn.execute(
+        f"SELECT id FROM orders WHERE status = 'delivered' AND id IN ({placeholders})",
+        ids).fetchall()]
     conn.execute(
         f"UPDATE orders SET status = ?, updated_at = ? WHERE id IN ({placeholders})",
         [status, _now()] + list(ids),
     )
     count = conn.execute("SELECT changes()").fetchone()[0]
+    for oid in undelivered:
+        _revert_order_inventory(conn, oid)
+        conn.execute("UPDATE orders SET delivered_at = NULL WHERE id = ?", (oid,))
     if status == "delivered":
         rows = conn.execute(
             f"SELECT * FROM orders WHERE id IN ({placeholders})", ids
@@ -4352,8 +4472,10 @@ def apply_label_postage(by_order):
             for r, c in zip(rows, shares):
                 if r["shipping_cost"] is None or r["postage_source"] != "ebay_label" \
                         or abs(r["shipping_cost"] - c / 100) > 0.004:
-                    conn.execute("UPDATE sales SET shipping_cost = ?, postage_source = 'ebay_label' "
-                                 "WHERE id = ?", (c / 100, r["id"]))
+                    # With the label's cost known the margin is settled, so a
+                    # sale moved on its tracking number stops reading provisional.
+                    conn.execute("UPDATE sales SET shipping_cost = ?, postage_source = 'ebay_label', "
+                                 "provisional = 0 WHERE id = ?", (c / 100, r["id"]))
                     out["updated"] += 1
         conn.commit()
     finally:
@@ -4652,6 +4774,11 @@ def _next_cycle_date(d, cycle):
     cycle = (cycle or "monthly").lower()
     if cycle == "weekly":
         return d + _dt.timedelta(days=7)
+    # Whop bills every 30 days, not on the same date each month. Treated as
+    # monthly it drifts about five days a year, until reminders land after
+    # the charge they were meant to warn about.
+    if cycle == "30 days":
+        return d + _dt.timedelta(days=30)
     if cycle == "yearly":
         try:
             return d.replace(year=d.year + 1)
@@ -4906,7 +5033,11 @@ def get_stats():
     orders_delivered = c.execute("SELECT COUNT(*) FROM orders WHERE status='delivered'").fetchone()[0]
     orders_cancelled = c.execute("SELECT COUNT(*) FROM orders WHERE status IN ('cancelled','refunded')").fetchone()[0]
 
-    revenue = c.execute("SELECT COALESCE(SUM(sale_price * quantity_sold), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
+    # Postage the buyer paid is money received, as Products and Performance
+    # already count it. Leaving it out here while still deducting the postage
+    # we paid understated revenue and profit by every dollar of it.
+    revenue = c.execute("SELECT COALESCE(SUM(sale_price * quantity_sold + COALESCE(shipping_charged, 0)), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
+    postage_in = c.execute("SELECT COALESCE(SUM(shipping_charged), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     cost = c.execute("SELECT COALESCE(SUM(cost_price * quantity_sold), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     shipping = c.execute("SELECT COALESCE(SUM(shipping_cost), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
     fees = c.execute("SELECT COALESCE(SUM(fees), 0) FROM sales WHERE status = 'completed'").fetchone()[0]
@@ -4933,6 +5064,15 @@ def get_stats():
     inv_items = c.execute("SELECT COUNT(*) FROM inventory").fetchone()[0]
 
     conn.close()
+
+    # Money already taken for presales whose goods haven't landed. It becomes
+    # revenue only when they arrive and turn into sales, so it is reported
+    # beside revenue, never inside it. Paid-in-full and deposit rows are read
+    # the way the Presales tab reads them, so the two can't disagree.
+    waiting = get_presales("presold")
+    presales_held = sum(p["amount_paid"] for p in waiting)
+    presales_owed = sum(p["owed"] for p in waiting)
+
     return {
         "orders_total": orders_total,
         "orders_preorder": orders_preorder,
@@ -4940,7 +5080,8 @@ def get_stats():
         "orders_shipped": orders_shipped,
         "orders_delivered": orders_delivered,
         "orders_cancelled": orders_cancelled,
-        "revenue": round(revenue, 2),
+        "revenue": round(revenue, 2),                  # postage the buyer paid included
+        "postage_in": round(postage_in, 2),
         "cost": round(cost, 2),
         "profit": round(profit, 2),                    # net: both streams, less expenses
         "trading_profit": round(trading_profit, 2),    # before expenses
@@ -4951,6 +5092,9 @@ def get_stats():
         "margin_pct": round(margin, 2),
         "inventory_value": round(inv_value, 2),
         "inventory_items": inv_items,
+        "presales_held": round(presales_held, 2),      # received, goods not landed
+        "presales_owed": round(presales_owed, 2),      # still to collect on them
+        "presales_count": len(waiting),
     }
 
 
@@ -5101,11 +5245,13 @@ def get_summary(year: int, month: int):
     inv_in       += preorder_in_row[0]
     inv_in_units += preorder_in_row[1]
 
-    # Sales this month
-    revenue = c.execute("""
-        SELECT COALESCE(SUM(sale_price * quantity_sold), 0) FROM sales
+    # Sales this month, postage the buyer paid included (see get_stats)
+    revenue, postage_in = c.execute("""
+        SELECT COALESCE(SUM(sale_price * quantity_sold + COALESCE(shipping_charged, 0)), 0),
+               COALESCE(SUM(shipping_charged), 0)
+        FROM sales
         WHERE status = 'completed' AND strftime('%Y-%m', sale_date) = ?
-    """, (ym,)).fetchone()[0]
+    """, (ym,)).fetchone()
 
     cogs = c.execute("""
         SELECT COALESCE(SUM(cost_price * quantity_sold), 0) FROM sales
@@ -5173,6 +5319,7 @@ def get_summary(year: int, month: int):
         "inv_in_units":   inv_in_units,
         "units_sold":     units_sold,
         "revenue":        round(revenue, 2),
+        "postage_in":     round(postage_in, 2),
         "cogs":           round(cogs, 2),
         "shipping_out":   round(shipping_out, 2),
         "fees_total":     round(fees_total, 2),
@@ -5198,10 +5345,12 @@ def get_fy_summary(year: int, month: int):
     fy_start = f"{fy_start_year}-07-01"
     fy_end   = f"{fy_end_year}-06-30"
 
-    revenue = c.execute("""
-        SELECT COALESCE(SUM(sale_price * quantity_sold), 0) FROM sales
+    revenue, postage_in = c.execute("""
+        SELECT COALESCE(SUM(sale_price * quantity_sold + COALESCE(shipping_charged, 0)), 0),
+               COALESCE(SUM(shipping_charged), 0)
+        FROM sales
         WHERE status = 'completed' AND sale_date BETWEEN ? AND ?
-    """, (fy_start, fy_end)).fetchone()[0]
+    """, (fy_start, fy_end)).fetchone()
 
     cogs = c.execute("""
         SELECT COALESCE(SUM(cost_price * quantity_sold), 0) FROM sales
@@ -5235,6 +5384,12 @@ def get_fy_summary(year: int, month: int):
     return {
         "fy_label":       f"FY{fy_start_year}/{str(fy_end_year)[-2:]}",
         "revenue":        round(revenue, 2),
+        # The parts, so the Reports receipt can print the year's column from
+        # the year's own figures instead of back-solving them from all-time ones.
+        "postage_in":     round(postage_in, 2),
+        "cogs":           round(cogs, 2),
+        "shipping_out":   round(shipping_out, 2),
+        "fees_total":     round(fees_total, 2),
         "gross_profit":   round(gross_profit, 2),
         "bot_income":     round(bot_income, 2),
         "expenses_total": round(expenses_total, 2),
@@ -5715,18 +5870,22 @@ def get_dashboard(today=None, low_stock_threshold=3):
     conn = get_conn()
     c = conn.cursor()
 
+    # Same definition as get_stats: postage the buyer paid is revenue, and
+    # selling fees come off profit. These cards used to skip both, so "This
+    # month" read higher than the month's real profit by its whole fee bill.
     def _period(where, params):
-        revenue, cost, shipping, count, units = c.execute(f"""
+        revenue, cost, shipping, fees, count, units = c.execute(f"""
             SELECT
-              COALESCE(SUM(sale_price * quantity_sold), 0),
+              COALESCE(SUM(sale_price * quantity_sold + COALESCE(shipping_charged, 0)), 0),
               COALESCE(SUM(cost_price  * quantity_sold), 0),
               COALESCE(SUM(shipping_cost), 0),
+              COALESCE(SUM(fees), 0),
               COUNT(*),
               COALESCE(SUM(quantity_sold), 0)
             FROM sales
             WHERE status = 'completed' AND {where}
         """, params).fetchone()
-        profit = revenue - cost - shipping
+        profit = revenue - cost - shipping - fees
         margin = (profit / revenue * 100) if revenue > 0 else 0
         return {
             "revenue":     round(revenue, 2),
@@ -5773,8 +5932,10 @@ def get_dashboard(today=None, low_stock_threshold=3):
         for r in c.execute("""
             SELECT product_name,
                    COALESCE(SUM(quantity_sold), 0) AS units,
-                   COALESCE(SUM(sale_price * quantity_sold), 0) AS revenue,
                    COALESCE(SUM(sale_price * quantity_sold
+                                + COALESCE(shipping_charged, 0)), 0) AS revenue,
+                   COALESCE(SUM(sale_price * quantity_sold
+                                + COALESCE(shipping_charged, 0)
                                 - cost_price * quantity_sold
                                 - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)), 0) AS profit
             FROM sales
@@ -5789,8 +5950,10 @@ def get_dashboard(today=None, low_stock_threshold=3):
         r["d"]: r
         for r in c.execute("""
             SELECT date(sale_date) AS d,
-                   COALESCE(SUM(sale_price * quantity_sold), 0) AS revenue,
                    COALESCE(SUM(sale_price * quantity_sold
+                                + COALESCE(shipping_charged, 0)), 0) AS revenue,
+                   COALESCE(SUM(sale_price * quantity_sold
+                                + COALESCE(shipping_charged, 0)
                                 - cost_price * quantity_sold
                                 - COALESCE(shipping_cost, 0) - COALESCE(fees, 0)), 0) AS profit
             FROM sales
@@ -6409,10 +6572,18 @@ def _eb_apply_invoice(conn, account, card, d, rules=None):
     priced = all(sec["column"] == "price" and l["each"] for sec, l in raw)
     weight = sum((l["each"] or 0) * l["qty"] for _, l in raw)
     units = sum(l["qty"] for _, l in raw) or 1
+    # A preorder invoice shows only deposits, and EB's deposit is a flat $20
+    # whatever the product costs, so splitting the total by deposit split it
+    # evenly: an ETB and a premium collection on one invoice ($120 + $199)
+    # came out at $159.50 each, and that is the cost the stock would land at.
+    real = {} if priced or len(raw) < 2 else _eb_real_prices(conn, raw, goods, number)
+    real_weight = sum(real[i] * l["qty"] for i, (_, l) in enumerate(raw)) if real else 0
     lines, line_states = [], []
-    for sec, l in raw:
+    for i, (sec, l) in enumerate(raw):
         if priced:
             unit = l["each"]
+        elif real_weight:
+            unit = round(goods * real[i] / real_weight, 2)
         elif weight:
             unit = round(goods * (l["each"] or 0) / weight, 2)
         else:
@@ -6453,6 +6624,42 @@ def _eb_apply_invoice(conn, account, card, d, rules=None):
         if l["_deposit"] is not None:
             _eb_preorder(conn, oid, number, account, l, deposit_each=l["_deposit"], expected=expected,
                          status={"delivered": "arrived", "cancelled": "cancelled"}.get(st, "pending"))
+
+
+def _eb_real_prices(conn, raw, goods, number):
+    """What each line of a multi-product preorder invoice really costs.
+
+    Taken from EB orders where that product was bought on its own, so the
+    order's total is its price (an order holding several products is itself
+    a split, so it can't vouch for one). With every product known the total
+    is shared by those prices; with one unknown, it takes what's left. With
+    less to go on than that, returns {} and the caller splits as before.
+    Keys are positions in `raw`.
+    """
+    skus = sorted({l["sku"] for _, l in raw if l.get("sku")})
+    if not skus:
+        return {}
+    marks = ",".join("?" for _ in skus)
+    known = {}
+    for r in conn.execute(
+            f"SELECT oi.sku, oi.unit_price FROM order_items oi "
+            f"JOIN orders o ON o.id = oi.order_id "
+            f"WHERE o.merchant = 'EB Games' AND o.order_number != ? AND oi.unit_price > 0 "
+            f"AND oi.sku IN ({marks}) "
+            f"AND (SELECT COUNT(*) FROM order_items x WHERE x.order_id = oi.order_id) = 1 "
+            f"ORDER BY o.order_date DESC, o.id DESC", [number] + skus):
+        known.setdefault(r["sku"], r["unit_price"])
+    missing = [i for i, (_, l) in enumerate(raw) if l.get("sku") not in known]
+    if len(missing) > 1:
+        return {}
+    prices = {i: known[l["sku"]] for i, (_, l) in enumerate(raw) if i not in missing}
+    if missing:
+        i = missing[0]
+        rest = goods - sum(prices[j] * raw[j][1]["qty"] for j in prices)
+        if rest <= 0:
+            return {}
+        prices[i] = rest / raw[i][1]["qty"]
+    return prices
 
 
 def _eb_apply_transaction(conn, account, card, d, rules=None):

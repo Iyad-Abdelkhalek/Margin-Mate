@@ -372,3 +372,29 @@ def test_the_project_url_works_however_it_was_pasted(pasted):
     """The dashboard's Data API URL ends in /rest/v1; storage isn't under it."""
     st = db_sync.SupabaseStorage(pasted, "k", "margin-mate")
     assert st._url("orders.db") == "https://gnyx.supabase.co/storage/v1/object/margin-mate/orders.db"
+
+
+# ── opening the app after a close that never pushed ──────────────────────────
+# Until the push moved to the window's closing event, Quit on macOS skipped
+# it. The next launch then pulled, and with only this machine changed that
+# isn't a conflict -- so the older shared copy replaced the unsent work.
+
+def test_a_pull_will_not_throw_away_work_that_was_never_sent(two_machines):
+    remote, pc, mac = two_machines
+    _write(pc, b"ledger v1")
+    db_sync.push(pc)
+    db_sync.pull(mac)
+    _write(mac, b"mac edit, never pushed")
+    out = db_sync.pull(mac)
+    assert not out["ok"] and out.get("unsent")
+    assert open(mac, "rb").read() == b"mac edit, never pushed"
+
+
+def test_the_unsent_work_can_still_be_discarded_on_purpose(two_machines):
+    remote, pc, mac = two_machines
+    _write(pc, b"ledger v1")
+    db_sync.push(pc)
+    db_sync.pull(mac)
+    _write(mac, b"mac edit, never pushed")
+    assert db_sync.pull(mac, force=True)["ok"]
+    assert open(mac, "rb").read() == b"ledger v1"

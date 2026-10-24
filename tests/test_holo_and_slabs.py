@@ -311,24 +311,27 @@ def test_the_receipt_shows_the_month_beside_the_year():
 def test_the_receipt_does_not_derive_cost_from_gross_profit():
     """fy.gross_profit already has fees netted off, so revenue - gross_profit is
     cost PLUS fees. Labelling that "cost of goods" overstated it by the whole
-    fee bill -- $5,191.88 against a real $4,403.12."""
-    block = JS.split("function _renderReceipt")[1][:2400]
-    assert "fy.revenue - fy.gross_profit" not in block.split("Selling fees")[0], \
-        "cost of goods is being derived from gross profit again"
-    assert "overall.cost" in block, "the real cost figure is not being used"
+    fee bill -- $5,191.88 against a real $4,403.12. The fix after that took
+    all-time cost from /api/stats, which is wrong for any year but the first;
+    the year's column now prints the year's own parts."""
+    block = JS.split("function _renderReceipt")[1][:2800]
+    assert "fy.gross_profit" not in block, "a line is being back-solved from gross profit"
+    assert "overall" not in block, "the year's column is using all-time figures"
+    for part in ("fy.cogs", "fy.fees_total", "fy.shipping_out", "fy.postage_in"):
+        assert part in block, f"the year's column doesn't print {part}"
 
 
 def test_the_receipt_reconciles_on_the_real_ledger():
     """The arithmetic the receipt prints must actually close."""
     import app as mm
     c = mm.app.test_client()
-    fy = c.get("/api/summary/fy?year=2026&month=9").get_json()
-    st = c.get("/api/stats").get_json()
-    cost = st["cost"]
-    fees = fy["revenue"] - fy["gross_profit"] - cost
-    assert round(fy["revenue"] - cost - fees, 2) == round(fy["gross_profit"], 2)
-    assert round(fy["gross_profit"] + fy["bot_income"] - fy["expenses_total"], 2) \
-        == round(fy["net_profit"], 2)
+    for url in ("/api/summary/fy?year=2026&month=9", "/api/summary?year=2026&month=9"):
+        p = c.get(url).get_json()
+        assert round(p["revenue"] - p["cogs"] - p["fees_total"] - p["shipping_out"], 2) \
+            == round(p["gross_profit"], 2), url
+        net = p.get("net_profit")
+        assert round(p["gross_profit"] + p["bot_income"] - p["expenses_total"], 2) \
+            == round(net, 2), url
 
 
 # ── Expenses ──────────────────────────────────────────────────────────────────

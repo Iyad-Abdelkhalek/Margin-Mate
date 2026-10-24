@@ -667,7 +667,11 @@ def sync_label_postage(db, cfg, fetch_labels=None, now=None):
         txns = (fetch_labels or _default_fetch_labels)(ebay, since, now)
         by_order = label_postage(txns)
         db.save_label_postage(by_order)
+        # A label is what moves a landed presale into sales, so those go first
+        # and pick up their postage in the same pass.
+        moved = db.arrive_presales_with_labels()
         result = db.apply_label_postage(by_order)
+        result["presales_moved"] = len(moved)
     except Exception as e:                # noqa: BLE001 - reported, not raised
         logger.warning("eBay postage labels failed: %s", e)
         db.set_ebay_sync_state(labels_error=str(e))
@@ -675,6 +679,44 @@ def sync_label_postage(db, cfg, fetch_labels=None, now=None):
     db.set_ebay_sync_state(labels_checked_at=now.isoformat(), labels_error="")
     result["labels"] = len(txns)
     return result
+
+
+# Tracking numbers on labels bought through eBay in Australia start with this
+# (EBA00000000101000000001, EBA00000000201000000002...); one typed in from a
+# label bought elsewhere does not.
+_EBAY_LABEL_TRACKING = "EBA"
+
+
+def sync_presale_shipments(db, cfg, fetch_fulfillments=None):
+    """Move landed presales the moment they're sent on an eBay label.
+
+    eBay posts a label's charge the morning after it's bought, so waiting for
+    the charge left a sale sitting as a presale for a day after it shipped.
+    The shipment itself shows straight away, and an eBay label's tracking
+    number says it was paid for through eBay; the cost follows when the
+    charge posts. Never raises.
+    """
+    ebay = cfg.get("ebay", {})
+    fetch = fetch_fulfillments or _default_fetch_fulfillments
+    shipped, errors = set(), []
+    orders = db.landed_ebay_presale_orders()
+    for oid in orders:
+        try:
+            for f in fetch(ebay, oid):
+                if (f.get("shipmentTrackingNumber") or "").upper().startswith(_EBAY_LABEL_TRACKING):
+                    shipped.add(oid)
+        except Exception as e:              # noqa: BLE001 - one order, not the sync
+            errors.append(f"{oid}: {e}")
+    moved = db.arrive_presales_with_labels(shipped=shipped) if shipped else []
+    if errors:
+        logger.warning("presale shipment checks failed: %s", "; ".join(errors))
+    return {"checked": len(orders), "moved": len(moved), "errors": errors}
+
+
+def _default_fetch_fulfillments(ebay, order_id):
+    import ebay_api
+    return ebay_api.get_shipping_fulfillments(ebay["access_token"],
+                                              ebay.get("environment", "sandbox"), order_id)
 
 
 def _default_fetch_labels(ebay, since, until):
@@ -691,7 +733,7 @@ def _default_fetch_order(ebay, order_id):
                               order_id=order_id)
 
 
-def run_sync(db, cfg, fetch=None, fetch_labels=None):
+def run_sync(db, cfg, fetch=None, fetch_labels=None, fetch_fulfillments=None):
     """One sync pass. `fetch` is injectable so tests never touch the network.
 
     The cursor advances only on a clean pass. Moving it after a partial failure
@@ -731,6 +773,8 @@ def run_sync(db, cfg, fetch=None, fetch_labels=None):
     totals["orders"] = len(orders)
     # After the orders, so a sale recorded on this pass gets its postage too.
     totals["postage"] = sync_label_postage(db, cfg, fetch_labels)
+    # After the labels: a presale whose charge has posted has moved already.
+    totals["presales"] = sync_presale_shipments(db, cfg, fetch_fulfillments)
     return totals
 
 

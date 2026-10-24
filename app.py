@@ -325,14 +325,44 @@ def reschedule_db_sync(cfg):
                           max_instances=1, coalesce=True, misfire_grace_time=600)
 
 
+_close_push_done = threading.Event()
+# How long closing waits on the push. A dead connection must not hold the
+# window open; a push cut off part-way is safe, because the marker is only
+# replaced after the database has landed.
+CLOSE_PUSH_WAIT_SECONDS = 20
+
+
 def _push_on_exit():
-    """Closing the app sends its edits up, so the other machine opens on them."""
+    """Closing the app sends its edits up, so the other machine opens on them.
+
+    Runs once: from the window's closing event, and from atexit for the paths
+    that never had a window (browser mode, Ctrl+C)."""
+    if _close_push_done.is_set():
+        return
+    _close_push_done.set()
     try:
         result = db_sync.auto_sync(database.DB_PATH, load_config(), allow_pull=False)
-        if result.get("action"):
-            print(f"Sync on close: {result.get('reason')}")
+        # Every outcome is written, "nothing to send" included: a close that
+        # leaves no line is the only sign the push never ran at all. Flushed,
+        # because Quit on macOS ends the process without flushing Python's
+        # buffers.
+        print(f"Sync on close: {result.get('reason')}", flush=True)
     except Exception as e:                      # noqa: BLE001 - closing must still close
-        print(f"Sync on close failed: {e}", file=sys.stderr)
+        print(f"Sync on close failed: {e}", file=sys.stderr, flush=True)
+
+
+def _push_before_close():
+    """The window's closing event. Quit (Cmd+Q, the menu, the Dock) ends the
+    process from inside macOS without ever returning to Python, so atexit
+    never runs and the push on close was silently skipped. This event fires
+    for Quit and for the close button, on Mac and Windows, before either goes
+    ahead. Returns None: returning False would cancel the close."""
+    t = threading.Thread(target=_push_on_exit, daemon=True)
+    t.start()
+    t.join(CLOSE_PUSH_WAIT_SECONDS)
+    if t.is_alive():
+        print("Sync on close: still sending after "
+              f"{CLOSE_PUSH_WAIT_SECONDS}s, closing anyway", flush=True)
 
 
 def reschedule_ebay_sync(cfg):
@@ -2792,6 +2822,11 @@ def _start():
     # the network must not stop the app opening on the data you already have.
     try:
         boot = db_sync.pull(database.DB_PATH, load_config())
+        if boot.get("unsent"):
+            # The last close didn't push. Send that work now, rather than
+            # leaving the other machine to open without it.
+            boot = db_sync.auto_sync(database.DB_PATH, load_config(), allow_pull=False)
+            print(f"Startup sync: {boot.get('reason')}", flush=True)
         if boot.get("changed"):
             logger.info("startup sync: %s", boot.get("reason"))
         elif boot.get("conflict"):
@@ -2843,8 +2878,10 @@ scheduler.start()
 
 if __name__ == "__main__":
     _start()
-    # Every way the app ends -- the window closed, Ctrl+C, the launcher quitting --
-    # runs this, so the other machine opens on what was done here.
+    # The window's closing event pushes for the desktop app (see
+    # _push_before_close: Quit on macOS skips atexit entirely). This catches
+    # the ways out that have no window -- browser mode, Ctrl+C. It runs once,
+    # so a close that already pushed doesn't push again.
     import atexit
     atexit.register(_push_on_exit)
 
@@ -2883,6 +2920,7 @@ if __name__ == "__main__":
                 "Margin Mate", url,
                 width=1280, height=820, min_size=(900, 600),
             )
+            window.events.closing += _push_before_close
             webview.start()
             _webview_ok = True
         except Exception as e:
