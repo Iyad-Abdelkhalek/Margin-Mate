@@ -1088,9 +1088,24 @@ def get_orders(status=None, merchant=None, search=None):
     else:
         sql += (" ORDER BY DATE(o.order_date) DESC,"
                 " o.item_description COLLATE NOCASE ASC, o.created_at DESC")
-    rows = c.execute(sql, params).fetchall()
+    rows = [dict(r) for r in c.execute(sql, params).fetchall()]
+    # An order holding several products (an EB invoice puts everything with
+    # one release date together) carries its lines, so the list can show each
+    # product and its price instead of one name stitched from all of them.
+    lines = {}
+    for r in c.execute(
+            "SELECT order_id, name, quantity, unit_price, "
+            "COALESCE(quantity_cancelled, 0) AS cancelled FROM order_items "
+            "WHERE order_id IN (SELECT order_id FROM order_items "
+            "                   GROUP BY order_id HAVING COUNT(*) > 1) ORDER BY id"):
+        lines.setdefault(r["order_id"], []).append(
+            {"name": r["name"], "quantity": r["quantity"],
+             "unit_price": r["unit_price"], "cancelled": r["cancelled"]})
     conn.close()
-    return [dict(r) for r in rows]
+    for r in rows:
+        if r["id"] in lines:
+            r["lines"] = lines[r["id"]]
+    return rows
 
 
 def get_order(order_id):

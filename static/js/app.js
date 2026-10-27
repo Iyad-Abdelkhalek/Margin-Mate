@@ -1005,6 +1005,19 @@ const App = (() => {
     const checked   = _selectedOrders.has(o.id) ? "checked" : "";
     const abbrev    = MERCHANT_ABBREV[o.merchant] || (o.merchant||"?").slice(0,3).toUpperCase();
     const tagCls    = MERCHANT_TAG_CLS[o.merchant] || "m-def";
+    // An order holding several products lists each with its own price; the
+    // stitched "A; B ×2" title read as two of one thing.
+    const lines     = (o.lines || []).length > 1 ? o.lines : null;
+    const heading   = lines
+      ? `<div class="order-lines">${lines.map(l => {
+          const gone = l.cancelled >= l.quantity;
+          const each = l.unit_price != null ? fmtMoney(l.unit_price * l.quantity) : "";
+          return `<div class="order-line${gone ? " order-line--cancelled" : ""}" title="${esc(l.name)}">
+            <span class="order-line-name">${esc(l.name)}</span>
+            <span class="order-line-meta">${l.quantity > 1 ? `×${l.quantity} · ` : ""}${each}${gone ? " · cancelled" : ""}</span>
+          </div>`;
+        }).join("")}</div>`
+      : `<div class="order-title" title="${esc(title)}">${esc(title)}</div>`;
     return `<div class="order-card" data-order-id="${o.id}" style="animation-delay:${i*0.03}s" onclick="App.toggleOrder(${o.id})">
       <div class="order-card-main">
         <div onclick="event.stopPropagation()" style="display:flex;align-items:center;justify-content:center">
@@ -1014,11 +1027,11 @@ const App = (() => {
           <span class="order-merchant-tag ${tagCls}">${abbrev}</span>
         </div>
         <div class="order-info">
-          <div class="order-title" title="${esc(title)}">${esc(title)}</div>
+          ${heading}
           <div class="order-meta">
             ${o.order_number ? `<span class="order-num">${esc(o.order_number)}</span><span class="order-meta-sep">·</span>` : ""}
             ${o.order_date   ? `<span class="order-date-m">${fmtDate(o.order_date)}</span>` : ""}
-            ${o.quantity > 1 ? `<span class="order-meta-sep">·</span><span class="order-date-m">×${o.quantity}</span>` : ""}
+            ${o.quantity > 1 && !lines ? `<span class="order-meta-sep">·</span><span class="order-date-m">×${o.quantity}</span>` : ""}
             ${releaseChip(o)}
             ${commitChip(o)}
           </div>
