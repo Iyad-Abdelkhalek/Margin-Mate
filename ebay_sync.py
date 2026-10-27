@@ -267,6 +267,17 @@ def is_reversed(order):
     return any(li.get("refunds") for li in (order.get("lineItems") or []))
 
 
+def is_cancelled(order):
+    """The whole order is off: cancelled, or every cent paid back.
+
+    Narrower than is_reversed on purpose. A partial refund (a postage
+    difference, a goodwill discount) still leaves a sale behind it, and must
+    not cancel the presale or close the queue line it came from.
+    """
+    return ((order.get("cancelStatus") or {}).get("cancelState") in _CANCELLED
+            or (order.get("orderPaymentStatus") or "") == "FULLY_REFUNDED")
+
+
 # Titles routinely open with decoration -- a fire emoji, a tick, an asterisk
 # -- so the count is not at position 0. Strip that first, then look.
 _LEAD_JUNK_RE = re.compile(r"^[^0-9A-Za-z]+")
@@ -341,6 +352,10 @@ def apply_order(db, order, cfg=None):
         if is_reversed(order):
             if db.reverse_ebay_sale(order_id, line_id):
                 report["reversed"] += 1
+            if is_cancelled(order):
+                # Not yet a sale: waiting in the queue, or matched to a presale.
+                undone = db.cancel_ebay_line(order_id, line_id)
+                report["reversed"] += undone["review"] + undone["presales"]
             continue
 
         start = ((cfg or {}).get("ebay") or {}).get("ledger_start")

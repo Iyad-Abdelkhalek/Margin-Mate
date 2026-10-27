@@ -4581,6 +4581,42 @@ def reverse_ebay_sale(ebay_order_id, ebay_line_item_id):
     return True
 
 
+def cancel_ebay_line(ebay_order_id, ebay_line_item_id):
+    """A cancelled eBay order, undone wherever its line had got to.
+
+    reverse_ebay_sale only finds a line recorded straight from eBay as a sale.
+    A line still waiting in the review queue kept asking to be matched to
+    stock, and a presale made from it kept holding its units, so a cancelled
+    Mega Box presale left the Topps order one box short. Here the queue line
+    is closed, and a presale from that eBay order is cancelled; one that has
+    already become a sale has the sale undone first, its units going back to
+    their lots. Returns what was undone: {"review": n, "presales": n}.
+    """
+    ref = f"{ebay_order_id}:{ebay_line_item_id}"
+    conn = get_conn()
+    try:
+        closed = conn.execute(
+            "UPDATE review_items SET status = 'dismissed', reason = 'cancelled on eBay' "
+            "WHERE source = 'ebay' AND ref = ? AND status = 'open'", (ref,)).rowcount
+        conn.commit()
+        presales = [dict(r) for r in conn.execute(
+            "SELECT id, status, sale_id, notes FROM presales "
+            "WHERE platform = 'eBay' AND status IN ('presold', 'arrived') AND notes LIKE ?",
+            (f"%eBay {ebay_order_id}%",)).fetchall()]
+    finally:
+        conn.close()
+    for p in presales:
+        if p["status"] == "arrived" and p["sale_id"]:
+            delete_sale(p["sale_id"])
+        set_presale_status(p["id"], "cancelled")
+        conn = get_conn()
+        conn.execute("UPDATE presales SET sale_id = NULL, notes = ?, updated_at = ? WHERE id = ?",
+                     ((p["notes"] or "") + " · cancelled on eBay", _now(), p["id"]))
+        conn.commit()
+        conn.close()
+    return {"review": closed, "presales": len(presales)}
+
+
 def get_preorder_stats():
     conn = get_conn()
     c = conn.cursor()

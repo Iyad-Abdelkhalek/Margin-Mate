@@ -69,6 +69,9 @@ class _DB:
     def reverse_ebay_sale(self, *a):
         return False
 
+    def cancel_ebay_line(self, *a):
+        return {"review": 0, "presales": 0}
+
     def dismissed_refs(self, source="ebay"):
         return set()
 
