@@ -90,7 +90,7 @@ def test_status_follows_the_subject(subject, expected):
     assert rp.ToymateParser().parse(msg).status == expected
 
 
-def test_the_fixture_carries_no_personal_details():
+def test_the_fixture_carries_no_personal_details(private_strings):
     """It's committed to the repo, so it must not hold a real address or phone.
 
     Checked after unwrapping quoted-printable as well: those soft line breaks
@@ -100,7 +100,7 @@ def test_the_fixture_carries_no_personal_details():
     import re
     body = (FIXTURES / "confirmed.eml").read_text(encoding="utf-8", errors="replace")
     unwrapped = re.sub(r"=\r?\n", "", body)
-    for leak in ("REDACTED",):
+    for leak in private_strings("toymate"):
         assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
         assert leak.lower() not in unwrapped.lower(), f"{leak} left, hidden by line wrapping"
 

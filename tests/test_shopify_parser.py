@@ -124,12 +124,12 @@ def test_an_unnamed_sender_falls_back_to_shopify():
     assert rp.ShopifyParser().parse(msg).merchant == "Shopify"
 
 
-def test_the_fixture_carries_no_personal_details():
+def test_the_fixture_carries_no_personal_details(private_strings):
     import re
     body = (FIXTURES / "confirmed.eml").read_text(encoding="utf-8", errors="replace")
     norm = re.sub(r"=\r?\n", "", body)
     norm = re.sub(r"=[cC]2=[aA]0|=20", " ", norm)
-    for leak in ("REDACTED",):
+    for leak in private_strings("shopify"):
         assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
         assert leak.lower() not in norm.lower(), f"{leak} left, hidden by encoding"
 
@@ -184,12 +184,12 @@ def test_select_cards_domain_is_registered_for_email_scanning():
         "IMAP search uses config sender_patterns; the class tuple alone won't fetch it"
 
 
-def test_the_select_cards_fixture_carries_no_personal_details():
+def test_the_select_cards_fixture_carries_no_personal_details(private_strings):
     import re
     body = (FIXTURES / "selectcards_confirmed.eml").read_text(encoding="utf-8", errors="replace")
     norm = re.sub(r"=\r?\n", "", body)
     norm = re.sub(r"=[cC]2=[aA]0|=20", " ", norm)
-    for leak in ("REDACTED",):
+    for leak in private_strings("shopify_selectcards"):
         assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
         assert leak.lower() not in norm.lower(), f"{leak} left, hidden by encoding"
 
@@ -235,11 +235,11 @@ def test_a_foreign_currency_order_is_not_flagged_for_review():
     assert not rp.parse_order_email(_topps()).needs_review
 
 
-def test_the_topps_fixture_carries_no_personal_details():
+def test_the_topps_fixture_carries_no_personal_details(private_strings):
     import re
     body = (FIXTURES / "topps_uk_confirmed.eml").read_text(encoding="utf-8", errors="replace")
     norm = re.sub(r"=\r?\n", "", body)
     norm = re.sub(r"=[cC]2=[aA]0|=20", " ", norm)
-    for leak in ("REDACTED",):
+    for leak in private_strings("shopify_topps_uk"):
         assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
         assert leak.lower() not in norm.lower(), f"{leak} left, hidden by encoding"

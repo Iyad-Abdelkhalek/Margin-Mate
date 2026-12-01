@@ -107,13 +107,13 @@ def test_status_follows_the_subject(subject, expected):
     assert rp.MattelCreationsParser().parse(msg).status == expected
 
 
-def test_the_fixture_carries_no_personal_details():
+def test_the_fixture_carries_no_personal_details(private_strings):
     """Checked after unwrapping quoted-printable too — those soft line breaks
     land mid-word and hid a real address in the Nike fixture."""
     import re
     body = (FIXTURES / "confirmed.eml").read_text(encoding="utf-8", errors="replace")
     unwrapped = re.sub(r"=\r?\n", "", body)
-    for leak in ("REDACTED",):
+    for leak in private_strings("mattel"):
         assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
         assert leak.lower() not in unwrapped.lower(), f"{leak} left, hidden by line wrapping"
 

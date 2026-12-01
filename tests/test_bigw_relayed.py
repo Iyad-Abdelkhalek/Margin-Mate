@@ -145,11 +145,11 @@ def test_both_templates_are_read(  ):
 
 # ── The fixture carries no one's details ─────────────────────────────────────
 
-def test_the_fixture_is_scrubbed():
+def test_the_fixture_is_scrubbed(private_strings):
     """It is a real order email, so it arrived carrying a name, a home address,
     a phone number, a card's last four and two mailboxes."""
     raw = (FIXTURES / "received_relayed.eml").read_text(encoding="utf-8")
-    for leak in ("REDACTED",):
+    for leak in private_strings("bigw_relayed"):
         assert leak not in raw, leak
 
 

@@ -92,14 +92,14 @@ def test_status_follows_the_subject(subject, expected):
     assert rp.NikeParser().parse(msg).status == expected
 
 
-def test_the_fixture_carries_no_personal_details():
+def test_the_fixture_carries_no_personal_details(private_strings):
     """Checked after unwrapping quoted-printable too. This email wraps long
     lines with '=\\r\\n', which can land mid-word — the address survived a
     first scrub as '12 =\\nexample street' because of exactly that."""
     import re
     body = (FIXTURES / "confirmed.eml").read_text(encoding="utf-8", errors="replace")
     unwrapped = re.sub(r"=\r?\n", "", body)
-    for leak in ("REDACTED",):
+    for leak in private_strings("nike"):
         assert leak.lower() not in body.lower(), f"{leak} left in the fixture"
         assert leak.lower() not in unwrapped.lower(), f"{leak} left, hidden by line wrapping"
 

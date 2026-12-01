@@ -64,3 +64,25 @@ def _no_claude_calls(monkeypatch):
 @pytest.fixture
 def real_claude_json():
     return _REAL_CLAUDE_JSON
+
+
+# ── Personal details the email fixtures must not contain ────────────────────
+# The fixtures began as real order emails. Each parser's tests check that its
+# fixture no longer holds the name, address, phone or card digits it arrived
+# with. Those strings are themselves personal, so they live in
+# tests/private_strings.json, which is kept out of the repository; see
+# tests/private_strings.example.json for the shape. Without the file the
+# checks are skipped rather than passed.
+import json as _json
+import pathlib as _pathlib
+
+_PRIVATE_STRINGS = _pathlib.Path(__file__).resolve().parent / "private_strings.json"
+
+
+@pytest.fixture
+def private_strings():
+    def lookup(key):
+        if not _PRIVATE_STRINGS.exists():
+            pytest.skip("tests/private_strings.json is not present (kept out of the repository)")
+        return _json.loads(_PRIVATE_STRINGS.read_text(encoding="utf-8"))[key]
+    return lookup

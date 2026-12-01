@@ -64,3 +64,6 @@ recap-backgrounds/
 brag-output*/
 # config backups can hold credentials
 config.json.bak-*
+
+# Personal strings the fixture leak checks search for — never commit
+tests/private_strings.json
